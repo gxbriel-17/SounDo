@@ -2,7 +2,7 @@
 
 **Связанные задачи:** #2 (Epic), #7 (Design Gate), #21 (Waveform)  
 **Статус:** Доработка по замечаниям `@gxbriel-17` в PR #24  
-**Baseline 1.1:** [`baseline-1.1/`](baseline-1.1/) (`01_home_search.png`, `02_library.png`, `03_settings.png`)
+**Baseline 1.1:** [`baseline-1.1/`](baseline-1.1/) (`01_home_search.png`, `02_library.png`, `03_settings.png`, `04_full_player.png`)
 
 ---
 
@@ -78,6 +78,7 @@
   - [`baseline-1.1/01_home_search.png`](baseline-1.1/01_home_search.png) — главный экран (Поиск/Ссылка)
   - [`baseline-1.1/02_library.png`](baseline-1.1/02_library.png) — Библиотека (пустое состояние)
   - [`baseline-1.1/03_settings.png`](baseline-1.1/03_settings.png) — Настройки
+  - [`baseline-1.1/04_full_player.png`](baseline-1.1/04_full_player.png) — полноэкранный плеер (текущий линейный `Slider` / fallback seekbar)
 - **Исходный SeekBar и Fallback (1.1):** стандартный линейный `Slider` без waveform; фон плеера — однотонный `bgPrimary` без извлечения палитры обложки.
 - **Кандидат 1.2:** добавляет `UnifiedPlayerHost` с атмосферным градиентом из обложки (fallback — тёплый нейтральный градиент темы), `scrimOverlay` для контраста текста и `WaveformSeekBar` (при отсутствии реальных `peaks` — автоматический fallback на линейный `SeekBar`, см. `DesignGate12Previews.kt`).
 
