@@ -16,6 +16,7 @@ data class PlayableTrack(
     val artworkUrl: String? = null,
     val durationMs: Long = 0L,
     val bytes: Long = 0L,
+    val waveformUrl: String? = null,
 ) {
     fun formatBadgeText(context: Context): String {
         val ext = when {

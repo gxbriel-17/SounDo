@@ -13,6 +13,7 @@ import com.gxbriel.soundo.backend.SavedAudioFile
 import com.gxbriel.soundo.backend.SavedPlaylist
 import com.gxbriel.soundo.backend.SoundCloudMetadata
 import com.gxbriel.soundo.backend.SoundCloudProvider
+import com.gxbriel.soundo.backend.SoundCloudTrackRegistry
 import com.gxbriel.soundo.backend.StorageManager
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.SoundoNetworkDispatcher
@@ -1071,6 +1072,7 @@ fun TrackEntity.toPlayableTrack(): PlayableTrack =
         artworkUri = (localArtworkUri ?: artworkUrl)?.takeIf { it.isNotBlank() }?.let(Uri::parse),
         artworkUrl = artworkUrl,
         durationMs = durationMs,
+        waveformUrl = soundcloudId?.let { SoundCloudTrackRegistry.get(it)?.waveformUrl },
     )
 
 fun PlaylistEntity.previewTracks(): List<String> =

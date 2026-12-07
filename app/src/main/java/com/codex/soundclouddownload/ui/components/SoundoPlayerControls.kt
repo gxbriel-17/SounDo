@@ -71,7 +71,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -243,18 +242,12 @@ fun SoundoPlayerControls(
                 // Recreating the gesture when the track changes prevents a drag seeking the next track.
                 Column(Modifier.padding(top = 8.dp)) {
                     key(track.id) {
-                        val context = LocalContext.current
-                        var waveformPeaks by remember(track.id) {
-                            mutableStateOf(WaveformRepository.getCachedSync(track.id)?.let(::WaveformPeaks))
+                        var waveformPeaks by remember(track.id, track.waveformUrl) {
+                            mutableStateOf(WaveformRepository.getCachedSync(track.id, track.waveformUrl)?.let(::WaveformPeaks))
                         }
-                        LaunchedEffect(track.id) {
+                        LaunchedEffect(track.id, track.waveformUrl) {
                             if (waveformPeaks == null) {
-                                val fallbackUrl = WaveformRepository.getRememberedWaveformUrl(context, track.uri.toString())
-                                waveformPeaks = WaveformRepository.loadWaveform(
-                                    context = context,
-                                    trackId = track.id,
-                                    explicitWaveformUrl = fallbackUrl,
-                                )?.let(::WaveformPeaks)
+                                waveformPeaks = WaveformRepository.load(track.id, track.waveformUrl)?.let(::WaveformPeaks)
                             }
                         }
                         SoundoPlayerTimeline(state.durationMs, waveformPeaks, onSeek)
