@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -116,6 +117,8 @@ fun SoundoAtmosphericBackdrop(
 @Composable
 fun SoundoHeroHeader(
     onSettingsClick: () -> Unit,
+    onProClick: () -> Unit,
+    isPro: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -150,23 +153,53 @@ fun SoundoHeroHeader(
             )
         }
 
-        IconButton(
-            onClick = {
-                SoundoHaptics.tap(view)
-                onSettingsClick()
-            },
-            interactionSource = interactionSource,
-            modifier = Modifier
-                .size(44.dp)
-                .scale(scale)
-                .testTag("settings_button"),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = stringResource(R.string.settings),
-                tint = SoundoColors.textSecondary,
-                modifier = Modifier.size(24.dp),
-            )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Surface(
+                modifier = Modifier
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable {
+                        SoundoHaptics.tap(view)
+                        onProClick()
+                    }
+                    .semantics { contentDescription = stringResource(if (isPro) R.string.pro_active else R.string.pro_title) }
+                    .testTag("pro_header_button"),
+                shape = RoundedCornerShape(22.dp),
+                color = SoundoColors.primary.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, SoundoColors.primary.copy(alpha = 0.55f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isPro) Icons.Rounded.CheckCircle else Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = SoundoColors.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text("PRO", style = SoundoTypography.meta.copy(fontWeight = FontWeight.Bold), color = SoundoColors.primary)
+                }
+            }
+            IconButton(
+                onClick = {
+                    SoundoHaptics.tap(view)
+                    onSettingsClick()
+                },
+                interactionSource = interactionSource,
+                modifier = Modifier
+                    .size(44.dp)
+                    .scale(scale)
+                    .testTag("settings_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.settings),
+                    tint = SoundoColors.textSecondary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
     }
 }

@@ -95,6 +95,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -380,6 +381,9 @@ private fun SoundoApp() {
         SoundoSystemBars()
         var selectedTab by rememberSaveable { mutableStateOf(AppTab.Download) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
+        var showProOffer by rememberSaveable { mutableStateOf(false) }
+        // No payment entitlement is available until the server and YooKassa integration exist.
+        val isProActive = false
         var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
         var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
         val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -462,7 +466,11 @@ private fun SoundoApp() {
                         .padding(padding),
                 ) {
                     when (selectedTab) {
-                        AppTab.Download -> DownloadScreen(onSettingsClick = { showSettings = true })
+                        AppTab.Download -> DownloadScreen(
+                            onSettingsClick = { showSettings = true },
+                            onProClick = { showProOffer = true },
+                            isPro = isProActive,
+                        )
                         AppTab.Library -> LibraryScreen(
                             onSettingsClick = { showSettings = true },
                             onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
@@ -483,7 +491,14 @@ private fun SoundoApp() {
                 language = language,
                 themeMode = themeMode,
                 onDismiss = { showSettings = false },
+                onProClick = {
+                    showSettings = false
+                    showProOffer = true
+                },
             )
+        }
+        if (showProOffer) {
+            ProOfferSheet(isPro = isProActive, onDismiss = { showProOffer = false })
         }
     }
 }
@@ -516,7 +531,7 @@ private object DownloadScreenState {
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun DownloadScreen(onSettingsClick: () -> Unit) {
+private fun DownloadScreen(onSettingsClick: () -> Unit, onProClick: () -> Unit, isPro: Boolean) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
@@ -733,6 +748,8 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
         // Top minimal brand header
         SoundoHeroHeader(
             onSettingsClick = onSettingsClick,
+            onProClick = onProClick,
+            isPro = isPro,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = SoundoSpacing.headerTopGap)
@@ -4279,6 +4296,7 @@ private fun SettingsSheet(
     language: String,
     themeMode: AppThemeMode,
     onDismiss: () -> Unit,
+    onProClick: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -4308,6 +4326,16 @@ private fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
             SoundoSectionHeader(stringResource(R.string.settings), stringResource(R.string.settings_subtitle))
+
+            SettingsGroup(title = stringResource(R.string.pro_title)) {
+                SettingsOption(
+                    icon = Icons.Rounded.Lock,
+                    title = stringResource(R.string.pro_title),
+                    subtitle = stringResource(R.string.pro_settings_subtitle),
+                    onClick = onProClick,
+                    modifier = Modifier.testTag("settings_pro_entry"),
+                )
+            }
 
             // в”Ђв”Ђ Language Section в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
             SettingsGroup(title = stringResource(R.string.language)) {
@@ -4439,6 +4467,93 @@ private fun SettingsSheet(
                 ) { Text(stringResource(R.string.cancel)) }
             },
         )
+    }
+}
+
+@Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+private fun ProOfferSheet(isPro: Boolean, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = null,
+    ) {
+        SoundoSystemBars()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.l),
+            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.pro_title), style = SoundoTypography.screenTitle, color = SoundoColors.textPrimary)
+                    Text(stringResource(R.string.pro_tagline), style = SoundoTypography.body, color = SoundoColors.textSecondary)
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.close), tint = SoundoColors.textSecondary)
+                }
+            }
+
+            ProBenefit(stringResource(R.string.pro_benefit_no_ads_title), stringResource(R.string.pro_benefit_no_ads_body))
+            ProBenefit(stringResource(R.string.pro_benefit_lifetime_title), stringResource(R.string.pro_benefit_lifetime_body))
+            ProBenefit(stringResource(R.string.pro_benefit_support_title), stringResource(R.string.pro_benefit_support_body))
+
+            if (isPro) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(SoundoRadius.medium),
+                    color = SoundoColors.primary.copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        stringResource(R.string.pro_active_license),
+                        modifier = Modifier.padding(SoundoSpacing.m),
+                        style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold),
+                        color = SoundoColors.textPrimary,
+                    )
+                }
+            } else {
+                Button(
+                    onClick = { statusMessage = context.getString(R.string.pro_payment_unavailable) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("pro_purchase_button"),
+                    enabled = false,
+                    colors = ButtonDefaults.buttonColors(disabledContainerColor = SoundoColors.primary.copy(alpha = 0.30f)),
+                ) {
+                    Text(stringResource(R.string.pro_buy_price), color = SoundoColors.textPrimary)
+                }
+                Text(stringResource(R.string.pro_one_time), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
+                Text(stringResource(R.string.pro_yookassa_notice), style = SoundoTypography.meta, color = SoundoColors.textSecondary)
+                TextButton(
+                    onClick = { statusMessage = context.getString(R.string.pro_restore_unavailable) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.pro_restore)) }
+            }
+
+            Text(stringResource(R.string.pro_legal_unavailable), style = SoundoTypography.meta, color = SoundoColors.textSecondary)
+            statusMessage?.let { Text(it, style = SoundoTypography.meta, color = SoundoColors.primary) }
+            Spacer(Modifier.height(SoundoSpacing.s))
+        }
+    }
+}
+
+@Composable
+private fun ProBenefit(title: String, description: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = SoundoSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SoundoColors.primary, modifier = Modifier.size(22.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.textPrimary)
+            Text(description, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
+        }
     }
 }
 
