@@ -98,14 +98,13 @@ fun SoundoProDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = true, dismissOnClickOutside = true),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val sheetHeight = minOf(472.dp, maxHeight * 0.88f)
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f * alpha))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
             )
             Surface(
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().widthIn(max = 480.dp)
-                    .height(sheetHeight)
+                    .requiredHeight(560.dp)
                     .graphicsLayer { this.alpha = alpha; translationY = size.height * (1f - alpha) }
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                     .testTag("pro_dialog"),
@@ -117,7 +116,7 @@ fun SoundoProDialog(
                 Column(
                     Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding()
                         .verticalScroll(rememberScrollState()).padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.s),
-                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.pro_title),
@@ -130,7 +129,7 @@ fun SoundoProDialog(
                     }
                     Text(stringResource(R.string.pro_subtitle),
                         style = SoundoTypography.bodySmall.copy(fontSize = 14.sp), color = SoundoColors.textSecondary)
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         ProBenefitRow(R.string.pro_benefit_no_ads_title, R.string.pro_benefit_no_ads_description)
                         ProBenefitRow(R.string.pro_benefit_lifetime_title, R.string.pro_benefit_lifetime_description)
                         ProBenefitRow(R.string.pro_benefit_support_title, R.string.pro_benefit_support_description)
