@@ -596,20 +596,32 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                     SettingsRepository.addSearchQuery(context, trimmed)
                     coroutineScope {
                         val hmDeferred = async {
-                            runCatching { HitmoSearchProvider.search(trimmed, limit = 5) }.getOrDefault(emptyList())
+                            com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
+                                HitmoSearchProvider.search(trimmed, limit = 5)
+                            }
                         }
                         val scDeferred = async {
-                            runCatching { SoundCloudSearchProvider.search(context, trimmed, limit = 5) }.getOrDefault(emptyList())
+                            com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
+                                SoundCloudSearchProvider.search(context, trimmed, limit = 5)
+                            }
                         }
                         val rtDeferred = async {
-                            runCatching { RutubeSearchProvider.search(trimmed, limit = 5) }.getOrDefault(emptyList())
+                            com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
+                                RutubeSearchProvider.search(trimmed, limit = 5)
+                            }
                         }
-                        val hmResults = hmDeferred.await().take(5)
-                        val scResults = scDeferred.await().take(5)
-                        val rtResults = rtDeferred.await().take(5)
-                        val combined = (hmResults + scResults + rtResults).distinctBy { it.canonicalUrl }
+                        val outcomes = listOf(hmDeferred.await(), scDeferred.await(), rtDeferred.await())
+                        val combined = com.gxbriel.soundo.search.GlobalSearchMerger.mergeAndRank(
+                            query = trimmed,
+                            providerResults = outcomes.map { it.results.take(5) },
+                        )
                         if (combined.isEmpty()) {
-                            error = context.getString(R.string.search_empty_title)
+                            val allFailed = outcomes.all { it.failed }
+                            error = if (allFailed) {
+                                context.getString(R.string.metadata_error_fallback)
+                            } else {
+                                context.getString(R.string.search_empty_title)
+                            }
                         } else {
                             searchResults = combined
                         }
