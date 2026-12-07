@@ -23,6 +23,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -43,6 +46,14 @@ object PlayerRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    /**
+     * Progress-isolated state for UnifiedPlayerHost: omits frequent [positionMs] ticks
+     * so the host and artwork never recompose 4x/sec during playback.
+     */
+    val hostState: StateFlow<PlayerUiState> = _state
+        .map { it.copy(positionMs = 0L) }
+        .stateIn(scope, SharingStarted.Eagerly, PlayerUiState())
 
     private val _currentTrackState = MutableStateFlow(CurrentTrackState())
     val currentTrackState: StateFlow<CurrentTrackState> = _currentTrackState.asStateFlow()

@@ -4,6 +4,8 @@ import com.gxbriel.soundo.backend.TrackSearchResult
 import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 
+typealias ProviderSearchOutcome = GlobalSearchMerger.ProviderOutcome
+
 /**
  * Pure, testable global search merger and deduplicator across all providers.
  *
@@ -33,6 +35,7 @@ object GlobalSearchMerger {
     fun mergeAndRank(
         query: String,
         providerResults: List<List<TrackSearchResult>>,
+        limit: Int = Int.MAX_VALUE,
     ): List<TrackSearchResult> {
         val allItems = providerResults.flatten()
         if (allItems.isEmpty()) return emptyList()
@@ -78,7 +81,7 @@ object GlobalSearchMerger {
             accepted.add(item)
         }
 
-        return accepted
+        return if (limit < accepted.size) accepted.take(limit) else accepted
     }
 
     private fun isConfidentDuplicate(
