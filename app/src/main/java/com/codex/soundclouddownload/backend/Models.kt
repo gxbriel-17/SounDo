@@ -144,6 +144,7 @@ data class SoundCloudMetadata(
     val formats: List<AudioFormatOption>,
     val webpageUrl: String?,
     val sourceName: String = "Музыка",
+    val waveformUrl: String? = null,
 )
 
 @Immutable

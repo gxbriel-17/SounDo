@@ -207,6 +207,7 @@ import com.gxbriel.soundo.backend.SearchSource
 import com.gxbriel.soundo.backend.SoundCloudDownloadEngine
 import com.gxbriel.soundo.backend.SoundCloudMetadata
 import com.gxbriel.soundo.backend.SoundCloudProvider
+import com.gxbriel.soundo.backend.SoundCloudTrackRegistry
 import com.gxbriel.soundo.backend.SoundCloudSearchProvider
 import com.gxbriel.soundo.backend.TrackSearchResult
 import com.gxbriel.soundo.backend.TrackQueueItem
@@ -1103,12 +1104,6 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                                 downloadedResult = result
                                 SoundoHaptics.success(view)
                                 LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
-                                (com.gxbriel.soundo.backend.SoundCloudTrackRegistry.get(meta.id)
-                                    ?: com.gxbriel.soundo.backend.SoundCloudTrackRegistry.get(meta.normalizedUrl))
-                                    ?.waveformUrl?.let { wfUrl ->
-                                        com.gxbriel.soundo.waveform.WaveformRepository.rememberWaveformUrl(context, result.uri.toString(), wfUrl)
-                                        com.gxbriel.soundo.waveform.WaveformRepository.rememberWaveformUrl(context, meta.id, wfUrl)
-                                    }
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
                                 activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                             } catch (t: Throwable) {
@@ -1131,6 +1126,7 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                             artworkUri = meta.thumbnailUrl?.let { Uri.parse(it) },
                             artworkUrl = meta.thumbnailUrl,
                             durationMs = meta.durationSeconds.toLong() * 1000L,
+                            waveformUrl = meta.waveformUrl,
                         )
                         PlayerRepository.playTrack(context, playable)
                     },
@@ -4519,6 +4515,7 @@ private fun TrackEntity.toPlayableTrack(): PlayableTrack =
         artworkUri = (localArtworkUri ?: artworkUrl)?.takeIf { it.isNotBlank() }?.let(Uri::parse),
         artworkUrl = artworkUrl,
         durationMs = durationMs,
+        waveformUrl = soundcloudId?.let { SoundCloudTrackRegistry.get(it)?.waveformUrl },
     )
 
 private fun openUri(context: android.content.Context, uri: Uri) {
