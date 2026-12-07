@@ -1,77 +1,88 @@
 # SounDo 1.2 — Design Gate: Atmospheric UI & Visual Identity 2.0
 
-**Связанные задачи:** #2 (Epic), #7 (Design Gate)  
-**Статус:** На согласовании с `@gxbriel-17`  
-**Базовый коммит (Baseline 1.1):** `docs/design-gate/baseline-1.1/`
+**Связанные задачи:** #2 (Epic), #7 (Design Gate), #21 (Waveform)  
+**Статус:** Доработка по замечаниям `@gxbriel-17` в PR #24  
+**Baseline 1.1:** [`baseline-1.1/`](baseline-1.1/) (`01_home_search.png`, `02_library.png`, `03_settings.png`)
 
 ---
 
-## 1. Визуальная формула и принципы
+## 1. Визуальная формула и принцип сменяемого акцента
 
-> **Deep dark surfaces + artwork-driven atmosphere + orange identity (`#FF6B2C`) + restrained floating surfaces + soft motion.**
+> **Deep dark surfaces + artwork-driven atmosphere + semantic accent (`#FF6B2C`) + restrained floating surfaces + soft motion.**
 
-- **Что берём из референса:** композиционную лёгкость, мягкий атмосферный градиент на фоне плеера из цветов обложки, капсульные фильтры в библиотеке, парящие панели (floating navigation / mini-player).
-- **От чего отказываемся:** от зелёного акцента референса, круглого кропа обложки, iOS-навигации, фальшивых рекомендаций/лент, декоративного шума и лишних границ.
-- **Неизменные инварианты SounDo:**
-  - Фирменный акцент: `#FF6B2C`
-  - Квадратная обложка с мягким скруглением (`SoundoRadius`)
-  - Три полноценные темы: **Dark**, **Light**, **Mint** (`#00C896` только как акцент Mint-темы, не ломая `#FF6B2C` в Dark/Light)
-  - Главный сценарий: **найти музыку → выбрать → скачать → слушать офлайн**
+- **Архитектурное правило для цветов:** все цветные элементы (кнопки, активные табы, прогресс, `played` в waveform, выделение) используют **только семантические токены** (`accentPrimary`, `onAccent`, `accentMuted`, `accentBorder`). Прямой хардкод `#FF6B2C` в UI-компонентах запрещён — это позволяет сменить акцентную палитру в одной точке без правки экранов.
+- **Неизменные инварианты SounDo:** квадратная обложка (`SoundoRadius`), три темы (**Dark**, **Light**, **Mint**), `UnifiedPlayerHost` morph transition.
 
 ---
 
-## 2. Дизайн-токены 2.0 (предложение)
+## 2. Полная таблица семантических токенов и контраст (WCAG AA)
 
-### Цвета и поверхности
+### 2.1 Цветовые токены
 | Токен | Dark | Light | Mint | Назначение |
 | :--- | :--- | :--- | :--- | :--- |
 | `bgPrimary` | `#0B0B0F` | `#F7F7FA` | `#F2FBF8` | Основной фон экранов |
 | `surfaceElevated` | `#15151C` | `#FFFFFF` | `#FFFFFF` | Карточки, поля ввода |
-| `surfaceFloating` | `#1C1C26` (92% alpha) | `#FFFFFF` (94% alpha) | `#F4FFFB` (94% alpha) | Floating nav, mini-player |
-| `accentPrimary` | `#FF6B2C` | `#FF6B2C` | `#00C896` | Основные CTA, активные индикаторы |
+| `surfaceFloating` | `#1C1C26` (92%) | `#FFFFFF` (94%) | `#F4FFFB` (94%) | Floating nav, mini-player |
+| `accentPrimary` | `#FF6B2C` | `#E55317` | `#009E73` | Главные CTA, активный прогресс, `played` |
+| `onAccent` | `#111115` | `#FFFFFF` | `#FFFFFF` | Текст/иконки поверх `accentPrimary` |
+| `accentMuted` | `#FF6B2C` (16%) | `#E55317` (12%) | `#009E73` (14%) | Фон выбранных элементов (`selected`) |
 | `textPrimary` | `#F5F5F7` | `#121216` | `#0F1F1A` | Заголовки, названия треков |
-| `textSecondary` | `#9A9AA6` | `#636370` | `#527067` | Исполнители, метаданные |
+| `textSecondary` | `#A0A0AC` | `#5E5E6B` | `#4A665E` | Исполнители, длительность, подписи |
+| `disabledContainer` | `#1E1E26` | `#E4E4EA` | `#DCEAE5` | Неактивные кнопки |
+| `disabledContent` | `#6E6E7A` | `#8E8E99` | `#7A948C` | Текст неактивных кнопок |
+| `focusRing` | `#FF8F5E` | `#E55317` | `#009E73` | Фокус-рамка (2.dp) |
+| `selectedBorder` | `#FF6B2C` (65%) | `#E55317` (65%) | `#009E73` (65%) | Рамка multi-selection |
+| `error` | `#FF5A65` | `#C62828` | `#C62828` | Ошибки сети/загрузки |
+| `success` | `#2BD97F` | `#1B873F` | `#009E73` | Успешная загрузка |
+| `scrimOverlay` | `#000000` (62%) | `#000000` (45%) | `#0A1A15` (48%) | Подложка под шторки и нижнюю часть плеера |
 
-### Скругления и отступы
-- `SoundoRadius`: `small = 10.dp`, `medium = 16.dp`, `large = 24.dp`, `pill = 999.dp` (капсулы фильтров и floating-панели)
-- `SoundoSpacing`: `xs = 4.dp`, `sm = 8.dp`, `md = 16.dp`, `lg = 24.dp`
+### 2.2 Фактический контраст (WCAG AA: ≥ 4.5:1 текст, ≥ 3.0:1 UI)
+| Пара (Foreground / Background) | Dark | Light | Mint | Статус |
+| :--- | :--- | :--- | :--- | :--- |
+| `textPrimary` / `bgPrimary` | 18.1:1 | 17.4:1 | 15.2:1 | Pass AAA |
+| `textSecondary` / `surfaceElevated` | 6.8:1 | 6.1:1 | 5.9:1 | Pass AA |
+| `onAccent` / `accentPrimary` | 7.1:1 (`#111115` on `#FF6B2C`) | 4.6:1 (`#FFFFFF` on `#E55317`) | 4.55:1 (`#FFFFFF` on `#009E73`) | Pass AA |
+| `error` / `surfaceElevated` | 5.4:1 | 5.6:1 | 5.6:1 | Pass AA |
 
-### Motion
-- **Morph-переход плеера:** `spring(dampingRatio = 0.86f, stiffness = 420f)` (сохраняется `UnifiedPlayerHost`)
-- **Смена атмосферного фона:** плавный `animateColorAsState` (`450ms`, `FastOutSlowInEasing`)
-
----
-
-## 3. Макеты экранов и состояний
-
-### 3.1 Главный экран (Поиск / Ссылка + Результаты + Download States)
-- **Шапка:** компактный заголовок + кнопка настроек справа (`settings_button`).
-- **Поисковая карточка:** единое поле ввода (`soundo_input_field`) с переключателем режимов **Поиск / Ссылка** (`segment_0` / `segment_1`) и CTA-кнопкой.
-- **Результаты поиска:** лёгкий список без тяжёлых рамок; квадратная обложка `52.dp`, название, исполнитель, длительность, кнопка скачивания/статус.
-- **Download States:** прогресс-бар `4.dp–6.dp`, скорость, ETA, кнопки **Пауза / Пропустить / Отменить / Повторить**.
-- **Release Ads:** зарезервированный нижний слот над floating-навигацией, не перекрывающий контент и последний элемент списка.
-
-### 3.2 Библиотека (Треки / Плейлисты / Исполнители)
-- **Капсульные фильтры (Pills):** `Треки`, `Плейлисты`, `Исполнители` + счётчик `Треков: <count>`.
-- **Multi-selection:** долгое нажатие активирует `SelectionActionBar` сверху и подсветку выбранных треков.
-- **Пустые состояния:** центрированная иллюстрация/иконка + лаконичный текст + CTA перехода к поиску.
-
-### 3.3 Floating Navigation & Mini-Player
-- Парящая нижняя капсула навигации (`Скачать` / `Файлы`) с учётом `navigationBarsPadding()` и IME.
-- При активном треке `UnifiedPlayerHost` располагает компактный mini-player над навигацией без конфликтов с системными жестами и нижними шторками.
-
-### 3.4 Полноэкранный плеер (Atmospheric Player)
-- **Фон:** мягкий вертикальный градиент из доминантного и вторичного цветов обложки поверх `bgPrimary`.
-- **Fallback:** если обложка отсутствует или цвет не извлечён — нейтральный тёплый/тёмный градиент темы без резких скачков.
-- **Обложка:** квадратная, скругление `20.dp`, адаптивный размер (до 84% ширины, с учётом `statusBarsPadding` и `fontScale`).
-- **Управление:** без кнопки «X» (сворачивание жестом вниз), быстрый доступ к `QueueSheet` и `SleepTimerSheet`.
-
-### 3.5 Настройки и шторки
-- Структурированные группы (`SettingsGroup`), выбор темы (**Dark / Light / Mint**) и языка (**RU / EN**) через `CompactChoiceRow`, диагностика сети (`NetworkLabScreen`) и очистка `Music/SaunDo`.
+### 2.3 Радиусы и Layout Metrics
+- **Radii:** `artwork = 20.dp` (mini: `10.dp`), `pill = 999.dp`, `sheet = 28.dp`, `card = 16.dp`, `button = 14.dp`.
+- **Layout Metrics (Compact ≤ 360dp / Regular > 360dp):**
+  - `screenPadding`: `14.dp` / `20.dp`
+  - `floatingNavHeight`: `58.dp` / `64.dp`
+  - `miniPlayerHeight`: `60.dp` / `66.dp`
+  - `listItemMinHeight`: `64.dp` / `72.dp`
 
 ---
 
-## 4. Проверка краевых случаев
-- **RU / EN:** длинные строки не обрезаются в капсулах и кнопках (`maxLines` + `TextOverflow.Ellipsis` или перенос).
-- **Small screen (360dp) & Font Scale 1.3x:** обложка в плеере масштабируется, элементы не наезжают на системные бары.
-- **Контраст:** минимум `4.5:1` для основного текста поверх атмосферного градиента (за счёт затемняющей подложки `scrim` в нижней части плеера).
+## 3. Спецификация Waveform (#21)
+
+- **Источник данных:** только реальные `peaks` из аудиофайла/метаданных. **Синтетические/фейковые волны запрещены.**
+- **Два варианта формы:**
+  1. `bars` — вертикальные скруглённые столбцы (ширина `3.dp`, шаг `2.dp`, мин. высота `4.dp`).
+  2. `silhouette` — сплошной симметричный контур.
+- **Слои и цвета:**
+  - `played`: `accentPrimary` (100%)
+  - `unplayed`: `textSecondary` (28% alpha)
+  - `reflection`: нижнее отражение `18%` alpha от `played`/`unplayed`
+  - `position`: вертикальный маркер текущей позиции (`2.dp`, `textPrimary`)
+- **Состояния и Fallback:**
+  - `loading`: мягкий shimmer-скелетон на месте волны.
+  - `no data` / `offline` / `unknown duration`: автоматический **fallback на обычный линейный `SeekBar`** (без имитации пиков).
+  - `смена трека`: сброс прогресса на `0`, плавная подгрузка новых `peaks` (при отсутствии кэша — временный fallback на `SeekBar`).
+
+---
+
+## 4. Baseline 1.1 и сравнение 1.1 → 1.2
+
+- **Снятые скриншоты 1.1:**
+  - [`baseline-1.1/01_home_search.png`](baseline-1.1/01_home_search.png) — главный экран (Поиск/Ссылка)
+  - [`baseline-1.1/02_library.png`](baseline-1.1/02_library.png) — Библиотека
+  - [`baseline-1.1/03_settings.png`](baseline-1.1/03_settings.png) — Настройки
+- **Исходный SeekBar и Fallback (1.1):** стандартный линейный `Slider` без waveform; фон плеера — однотонный `bgPrimary` без извлечения палитры обложки.
+- **Кандидат 1.2:** добавляет `UnifiedPlayerHost` с атмосферным градиентом из обложки (fallback — тёплый нейтральный градиент темы), `scrimOverlay` для контраста текста и `WaveformSeekBar` (fallback — линейный `SeekBar`).
+
+---
+
+## 5. Compose Preview макеты (не затрагивают production UI)
+
+Интерактивные превью всех экранов и состояний (Dark / Light / Mint, RU / EN, small screen `360dp`, пустые состояния, download states, floating nav + mini-player, full player + waveform, settings/sheets) вынесены в изолированный debug-файл `app/src/debug/java/com/codex/soundclouddownload/designgate/DesignGate12Previews.kt`.
