@@ -198,6 +198,7 @@ import com.gxbriel.soundo.backend.DownloadResult
 import com.gxbriel.soundo.backend.DownloadService
 import com.gxbriel.soundo.backend.PlaylistDownloadOrchestrator
 import com.gxbriel.soundo.backend.PlaylistQueue
+import com.gxbriel.soundo.backend.SharedUrlParser
 import com.gxbriel.soundo.backend.HitmoSearchProvider
 import com.gxbriel.soundo.backend.hitmo.HitmoProvider
 import com.gxbriel.soundo.backend.RutubeProvider
@@ -338,12 +339,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun consumeSharedText(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
-        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-        val sharedUrl = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
-            .find(sharedText)
-            ?.value
-            ?.trimEnd('.', ',', ';', ')', ']', '}', '!', '?')
-            ?: return
+        val sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        val sharedUrl = SharedUrlParser.firstSupportedUrl(sharedText) ?: return
         DownloadScreenState.input = sharedUrl
         DownloadScreenState.pendingSharedUrl = sharedUrl
         intent.removeExtra(Intent.EXTRA_TEXT)
