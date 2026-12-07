@@ -373,6 +373,7 @@ object SoundCloudSearchEngine {
                 canonicalUrl = url,
                 durationMs = item.optDouble("duration", Double.NaN).takeUnless { it.isNaN() }?.times(1000)?.toLong(),
                 artworkUrl = extractArtworkUrl(item),
+                waveformUrl = item.optCleanString("waveform_url")?.takeIf { it.startsWith("https://") },
                 playbackCount = item.optLong("view_count", 0L),
                 likesCount = item.optLong("like_count", 0L),
                 publisherMetadata = item.optString("artist").takeIf { it.isNotBlank() }?.let { PublisherMetadata(artist = it) },

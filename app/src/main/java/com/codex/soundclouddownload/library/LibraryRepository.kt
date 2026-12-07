@@ -13,6 +13,7 @@ import com.gxbriel.soundo.backend.SavedAudioFile
 import com.gxbriel.soundo.backend.SavedPlaylist
 import com.gxbriel.soundo.backend.SoundCloudMetadata
 import com.gxbriel.soundo.backend.SoundCloudProvider
+import com.gxbriel.soundo.backend.SoundCloudTrackRegistry
 import com.gxbriel.soundo.backend.StorageManager
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.SoundoNetworkDispatcher
@@ -558,35 +559,41 @@ object LibraryRepository {
         }
     }
 
-    fun rememberPlaylistAsync(context: Context, playlist: SavedPlaylist, savedFiles: List<DownloadResult> = emptyList()) {
+    fun rememberPlaylistAsync(
+        context: Context,
+        playlist: SavedPlaylist,
+        savedFiles: List<DownloadResult> = emptyList(),
+        orderedTrackUris: List<String>? = null,
+    ) {
         val appContext = context.applicationContext
         scope.launch {
             val libraryDao = dao(appContext)
             val existingRelationCount = libraryDao.playlistTrackCount(playlist.id)
+            val trackUris = orderedTrackUris ?: savedFiles.map { it.uri.toString() }
             val effectivePlaylist = playlist.copy(
-                succeeded = maxOf(playlist.succeeded, savedFiles.size, existingRelationCount),
+                succeeded = maxOf(playlist.succeeded, trackUris.size, existingRelationCount),
             )
             libraryDao.upsertPlaylist(effectivePlaylist.toEntity(cacheArtwork(appContext, playlist.coverUrl)))
-            if (savedFiles.isNotEmpty()) {
-                AppLogger.i(TAG, "PLAYLIST_DB_SAVE_START playlistId=${playlist.id} tracksCount=${savedFiles.size}")
+            if (trackUris.isNotEmpty()) {
+                AppLogger.i(TAG, "PLAYLIST_DB_SAVE_START playlistId=${playlist.id} tracksCount=${trackUris.size}")
                 libraryDao.clearPlaylistTracks(playlist.id)
                 libraryDao.upsertPlaylistTracks(
-                    savedFiles.mapIndexed { index, result ->
-                        AppLogger.i(TAG, "PLAYLIST_TRACK_SAVED playlistId=${playlist.id} trackId=${result.uri} position=$index title=\"${result.displayName}\"")
+                    trackUris.mapIndexed { index, trackUri ->
+                        AppLogger.i(TAG, "PLAYLIST_TRACK_SAVED playlistId=${playlist.id} trackId=$trackUri position=$index")
                         PlaylistTrackEntity(
                             playlistId = playlist.id,
-                            trackId = result.uri.toString(),
+                            trackId = trackUri,
                             position = index,
                         )
                     },
                 )
             }
             val relationCount = libraryDao.playlistTrackCount(playlist.id)
-            val orderOk = savedFiles.takeIf { it.isNotEmpty() }?.let { expected ->
-                libraryDao.playlistTrackIds(playlist.id) == expected.map { it.uri.toString() }
+            val orderOk = trackUris.takeIf { it.isNotEmpty() }?.let { expected ->
+                libraryDao.playlistTrackIds(playlist.id) == expected
             } ?: true
             AppLogger.i(TAG, "PLAYLIST_DB_SAVE_COMPLETE playlistId=${playlist.id} tracksCount=$relationCount")
-            AppLogger.i(TAG, "PLAYLIST_ORDER_VALIDATION playlistId=${playlist.id} expected=${savedFiles.size} actual=$relationCount orderOk=$orderOk")
+            AppLogger.i(TAG, "PLAYLIST_ORDER_VALIDATION playlistId=${playlist.id} expected=${trackUris.size} actual=$relationCount orderOk=$orderOk")
             AppLogger.i(TAG, "LIBRARY_PLAYLIST_UPSERT source=download title=\"${playlist.title}\" tracks=${effectivePlaylist.succeeded}")
         }
     }
@@ -598,8 +605,14 @@ object LibraryRepository {
         }
         _syncState.value = LibrarySyncState.SYNCING
         val startMs = SystemClock.elapsedRealtime()
+        var syncCompleted = false
         try {
-            val files = StorageManager.listSavedAudioFiles(context)
+            val scan = StorageManager.scanSavedAudioFilesForLibrary(context)
+            if (!scan.isComplete) {
+                AppLogger.w(TAG, "MEDIASTORE_SYNC_SKIPPED reason=${scan.failureReason ?: "incomplete_scan"}; library left unchanged")
+                return@withContext
+            }
+            val files = scan.files
             val playlists = StorageManager.listSavedPlaylists(context)
             val libraryDao = dao(context)
             val existingTracks = libraryDao.getTracks()
@@ -644,13 +657,10 @@ object LibraryRepository {
             }
             val existingIds = existingTracks.map { it.id }.toSet()
             val currentIds = tracks.map { it.id }.toSet()
-            val idsToDelete = existingIds - currentIds
-            if (currentIds.isEmpty()) {
-                if (existingTracks.isNotEmpty()) {
-                    libraryDao.deleteAllTracks()
-                }
-            } else if (idsToDelete.isNotEmpty()) {
-                libraryDao.deleteTracksNotIn(currentIds.toList())
+            val idsToDelete = tracksMissingFromStorageScan(existingIds, currentIds, scan.isComplete)
+            if (idsToDelete.isNotEmpty()) {
+                if (currentIds.isEmpty()) libraryDao.deleteAllTracks()
+                else libraryDao.deleteTracksNotIn(currentIds.toList())
             }
 
             val existingPlaylists = libraryDao.getPlaylists().associateBy { it.id }
@@ -674,8 +684,9 @@ object LibraryRepository {
             )
             cacheArtworkForSyncedItems(context, tracks, playlists.map { it.toEntity(null) })
             updateMediaStoreSnapshot(context)
+            syncCompleted = true
         } finally {
-            lastSyncAtMs = SystemClock.elapsedRealtime()
+            if (syncCompleted) lastSyncAtMs = SystemClock.elapsedRealtime()
             syncRunning.set(false)
             _syncState.value = LibrarySyncState.READY
         }
@@ -1071,6 +1082,7 @@ fun TrackEntity.toPlayableTrack(): PlayableTrack =
         artworkUri = (localArtworkUri ?: artworkUrl)?.takeIf { it.isNotBlank() }?.let(Uri::parse),
         artworkUrl = artworkUrl,
         durationMs = durationMs,
+        waveformUrl = soundcloudId?.let { SoundCloudTrackRegistry.get(it)?.waveformUrl },
     )
 
 fun PlaylistEntity.previewTracks(): List<String> =
