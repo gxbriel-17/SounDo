@@ -13,10 +13,13 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -177,6 +180,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -229,6 +233,11 @@ import com.gxbriel.soundo.playback.RepeatMode
 import com.gxbriel.soundo.ui.NetworkLabScreen
 import com.gxbriel.soundo.ui.components.SoundoActionCard
 import com.gxbriel.soundo.ui.components.SoundoArtworkImageLoaders
+import com.gxbriel.soundo.ui.components.SoundoAtmosphericBackdrop
+import com.gxbriel.soundo.ui.components.SoundoHeroHeader
+import com.gxbriel.soundo.ui.components.SoundoHeroIntro
+import com.gxbriel.soundo.ui.components.SoundoHeroSearchCapsule
+import com.gxbriel.soundo.ui.components.SoundoPasteLinkChip
 import com.gxbriel.soundo.ui.components.SoundoBottomNavigationBar
 import com.gxbriel.soundo.ui.components.SoundoEmptyRecentHint
 import com.gxbriel.soundo.ui.userMessage
@@ -407,13 +416,16 @@ private fun SoundoApp() {
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
+            SoundoAtmosphericBackdrop(
+                glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.35f,
+            )
             Scaffold(
-                containerColor = SoundoColors.appBackground,
+                containerColor = Color.Transparent,
                 bottomBar = {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(SoundoColors.appBackground)
+                            .background(Color.Transparent)
                             .testTag("bottom_chrome")
                             .onSizeChanged { bottomChromeHeightPx = it.height }
                             .navigationBarsPadding()
@@ -424,6 +436,7 @@ private fun SoundoApp() {
                         SoundoBottomNavigationBar(
                             selectedIndex = if (selectedTab == AppTab.Download) 0 else 1,
                             onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
+                            downloadLabel = stringResource(R.string.home_tab),
                         )
                         when (selectedTab) {
                             AppTab.Download -> {
@@ -497,6 +510,7 @@ private object DownloadScreenState {
     var quickDownloadedIds by mutableStateOf(setOf<String>())
     var pendingSharedUrl by mutableStateOf<String?>(null)
     var resolveJob: kotlinx.coroutines.Job? = null
+    var hasSubmittedSearch by mutableStateOf(false)
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -587,6 +601,7 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
         keyboardController?.hide()
         focusManager.clearFocus(force = true)
         if (input.isBlank() || isDownloading) return
+        DownloadScreenState.hasSubmittedSearch = true
         DownloadScreenState.resolveJob?.cancel()
         val job = scope.launch {
             isResolving = true
@@ -655,68 +670,140 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
     }
 
     val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    val isSearchActive = DownloadScreenState.hasSubmittedSearch ||
+        isResolving ||
+        searchResults.isNotEmpty() ||
+        metadata != null ||
+        playlistQueue != null ||
+        error != null
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = SoundoSpacing.outerHorizontal,
-            top = SoundoSpacing.headerTopGap,
-            end = SoundoSpacing.outerHorizontal,
-            bottom = if (currentTrackState.currentTrack != null) 104.dp else SoundoSpacing.xxl,
-        ),
-        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
-    ) {
-        item {
-            SoundoHeader(
-                title = stringResource(R.string.app_name),
-                subtitle = stringResource(R.string.app_subtitle),
-                onSettingsClick = onSettingsClick,
-            )
+    val resetSearchToIdle: () -> Unit = {
+        DownloadScreenState.resolveJob?.cancel()
+        DownloadScreenState.hasSubmittedSearch = false
+        isResolving = false
+        error = null
+        metadata = null
+        playlistQueue = null
+        playlistItems = emptyList()
+        searchResults = emptyList()
+    }
+
+    BackHandler(enabled = isSearchActive && !isDownloading) {
+        input = ""
+        resetSearchToIdle()
+    }
+
+    val morphEasing = remember { CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f) }
+    val density = LocalDensity.current
+    val introSlidePx = remember(density) { with(density) { 24.dp.roundToPx() } }
+    val resultsSlidePx = remember(density) { with(density) { 18.dp.roundToPx() } }
+    val bottomPadding = if (currentTrackState.currentTrack != null) 104.dp else SoundoSpacing.xxl
+
+    val networkNeedsSetup = networkTestAtMs == null ||
+        networkTestProfileId.isNullOrBlank() ||
+        networkTestProfileId != currentNetworkProfileId
+    val tipDismissedForCurrentNetwork = dismissedNetworkTip &&
+        dismissedNetworkTipProfileId == currentNetworkProfileId
+    val hasCalibrationStatus = calibrationState.isRunning || calibrationState.isComplete || calibrationState.error != null
+
+    val pasteFromClipboard: () -> Unit = {
+        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        val text = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+        if (!text.isNullOrBlank()) {
+            input = text
+            resolveInput()
         }
-        if (!clipboardScUrl.isNullOrBlank() && clipboardScUrl != input && clipboardScUrl != dismissedClipboardUrl) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(SoundoRadius.medium),
-                    color = SoundoColors.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SoundoColors.primary.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val capsuleHeight = 54.dp
+        val dockedTop = SoundoSpacing.headerTopGap + 60.dp
+        val maxTop = (maxHeight - capsuleHeight - 132.dp).coerceAtLeast(dockedTop)
+        val idleTop = (maxHeight * 0.46f).coerceIn(dockedTop, maxTop)
+
+        val transition = updateTransition(isSearchActive, label = "heroSearchMorph")
+        val fieldTop by transition.animateDp(
+            transitionSpec = { tween(durationMillis = 340, easing = morphEasing) },
+            label = "heroSearchFieldTop",
+        ) { active ->
+            if (active) dockedTop else idleTop
+        }
+
+        // Top minimal brand header
+        SoundoHeroHeader(
+            onSettingsClick = onSettingsClick,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = SoundoSpacing.headerTopGap)
+                .zIndex(3f),
+        )
+
+        // Hero Intro above centered search capsule
+        AnimatedVisibility(
+            visible = !isSearchActive,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(
+                    top = (idleTop - 134.dp).coerceAtLeast(dockedTop + 4.dp),
+                    start = SoundoSpacing.outerHorizontal,
+                    end = SoundoSpacing.outerHorizontal,
+                ),
+            enter = fadeIn(tween(220)) + slideInVertically(tween(300, easing = morphEasing)) { -introSlidePx },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(260, easing = morphEasing)) { -introSlidePx },
+        ) {
+            SoundoHeroIntro()
+        }
+
+        // Secondary idle actions below centered capsule ("Вставить ссылку", clipboard hint, recent chips)
+        AnimatedVisibility(
+            visible = !isSearchActive,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(
+                    top = idleTop + capsuleHeight + 14.dp,
+                    start = SoundoSpacing.outerHorizontal,
+                    end = SoundoSpacing.outerHorizontal,
+                ),
+            enter = fadeIn(tween(240, delayMillis = 80)),
+            exit = fadeOut(tween(160)),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+            ) {
+                SoundoPasteLinkChip(onClick = pasteFromClipboard)
+
+                if (!clipboardScUrl.isNullOrBlank() && clipboardScUrl != input && clipboardScUrl != dismissedClipboardUrl) {
+                    Surface(
+                        shape = RoundedCornerShape(SoundoRadius.medium),
+                        color = SoundoColors.surface.copy(alpha = 0.9f),
+                        border = BorderStroke(1.dp, SoundoColors.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                             modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    input = clipboardScUrl ?: ""
-                                    dismissedClipboardUrl = clipboardScUrl
-                                    resolveInput()
-                                },
+                                .fillMaxWidth()
+                                .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Box(
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .background(SoundoColors.primary.copy(alpha = 0.15f), CircleShape),
-                                contentAlignment = Alignment.Center,
+                                    .weight(1f)
+                                    .clickable {
+                                        input = clipboardScUrl ?: ""
+                                        dismissedClipboardUrl = clipboardScUrl
+                                        resolveInput()
+                                    },
                             ) {
                                 Icon(
                                     Icons.Rounded.ContentPaste,
                                     contentDescription = null,
                                     tint = SoundoColors.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.smart_clipboard_sc_title),
-                                    style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
-                                    color = SoundoColors.textPrimary,
+                                    modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = clipboardScUrl.orEmpty(),
@@ -726,90 +813,38 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = {
-                                    SoundoHaptics.tap(view)
-                                    input = clipboardScUrl ?: ""
-                                    dismissedClipboardUrl = clipboardScUrl
-                                    resolveInput()
-                                },
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.smart_clipboard_sc_action),
-                                    color = SoundoColors.primary,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            IconButton(
-                                onClick = { dismissedClipboardUrl = clipboardScUrl },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.close),
-                                    tint = SoundoColors.textSecondary,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = {
+                                        SoundoHaptics.tap(view)
+                                        input = clipboardScUrl ?: ""
+                                        dismissedClipboardUrl = clipboardScUrl
+                                        resolveInput()
+                                    },
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.smart_clipboard_sc_action),
+                                        color = SoundoColors.primary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { dismissedClipboardUrl = clipboardScUrl },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.close),
+                                        tint = SoundoColors.textSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
-        item {
-            SoundoActionCard(
-                title = stringResource(R.string.download_card_title),
-                subtitle = stringResource(R.string.download_card_subtitle),
-                inputValue = input,
-                onInputChange = { input = it },
-                inputPlaceholder = stringResource(R.string.search_placeholder_input),
-                inputLeadingIcon = Icons.Rounded.Search,
-                onClear = { input = "" },
-                onPaste = {
-                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    val text = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
-                    if (!text.isNullOrBlank()) {
-                        input = text
-                        resolveInput()
-                    }
-                },
-                onPrimaryAction = { resolveInput() },
-                primaryActionText = stringResource(R.string.search_action),
-                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = { resolveInput() },
-                    onDone = { resolveInput() },
-                    onGo = { resolveInput() },
-                ),
-                loading = isResolving,
-            )
-        }
-        if (input.isEmpty() && searchResults.isEmpty() && metadata == null && playlistQueue == null && searchHistory.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.recent_searches),
-                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
-                            color = SoundoColors.textSecondary,
-                        )
-                        TextButton(
-                            onClick = { scope.launch { SettingsRepository.clearSearchHistory(context) } },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.clear),
-                                style = SoundoTypography.meta,
-                                color = SoundoColors.textSecondary,
-                            )
-                        }
-                    }
+
+                if (input.isEmpty() && searchHistory.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                         modifier = Modifier.fillMaxWidth(),
@@ -821,7 +856,7 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                                     resolveInput()
                                 },
                                 shape = RoundedCornerShape(50),
-                                color = SoundoColors.surfaceElevated,
+                                color = SoundoColors.surfaceElevated.copy(alpha = 0.85f),
                                 border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
                             ) {
                                 Row(
@@ -841,16 +876,6 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                                         color = SoundoColors.textPrimary,
                                         maxLines = 1,
                                     )
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.delete),
-                                        tint = SoundoColors.textSecondary,
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clickable {
-                                                scope.launch { SettingsRepository.removeSearchQuery(context, queryItem) }
-                                            },
-                                    )
                                 }
                             }
                         }
@@ -858,51 +883,85 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                 }
             }
         }
-        val networkNeedsSetup = networkTestAtMs == null ||
-            networkTestProfileId.isNullOrBlank() ||
-            networkTestProfileId != currentNetworkProfileId
-        val tipDismissedForCurrentNetwork = dismissedNetworkTip &&
-            dismissedNetworkTipProfileId == currentNetworkProfileId
 
-        val hasCalibrationStatus = calibrationState.isRunning || calibrationState.isComplete || calibrationState.error != null
-        if ((networkNeedsSetup || hasCalibrationStatus) &&
-            (!tipDismissedForCurrentNetwork || calibrationState.isRunning || calibrationState.isComplete) && metadata == null && playlistQueue == null
+        // Single persistent search capsule gliding smoothly between center and top
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset { IntOffset(0, fieldTop.roundToPx()) }
+                .padding(horizontal = SoundoSpacing.outerHorizontal)
+                .zIndex(2f),
         ) {
-            item {
-                SoundoNetworkTipBanner(
-                    calibrationState = calibrationState,
-                    onConfigureClick = { SoundCloudCalibrationManager.start(context) },
-                    onDetailsClick = { showNetworkLab = true },
-                    onCancelClick = { SoundCloudCalibrationManager.cancel() },
-                    onDismissClick = {
-                        scope.launch {
-                            SettingsRepository.setDismissedNetworkTipForProfile(context, currentNetworkProfileId)
-                            SoundCloudCalibrationManager.reset()
-                        }
-                    },
-                )
-            }
+            SoundoHeroSearchCapsule(
+                value = input,
+                onValueChange = { input = it },
+                onSubmit = { resolveInput() },
+                onClear = {
+                    input = ""
+                    resetSearchToIdle()
+                },
+                loading = isResolving,
+            )
         }
-        if (isResolving) {
-            item { SoundoResolvingCard() }
-        }
-        if (error != null) {
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(SoundoRadius.medium),
-                    color = SoundoColors.error.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, SoundoColors.error.copy(alpha = 0.35f)),
+
+        // Active search results, track metadata, playlist queue, error & network tip
+        AnimatedVisibility(
+            visible = isSearchActive,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = dockedTop + capsuleHeight + 12.dp),
+            enter = fadeIn(tween(220, delayMillis = 120)) +
+                slideInVertically(tween(300, delayMillis = 120, easing = morphEasing)) { resultsSlidePx },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { resultsSlidePx },
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = SoundoSpacing.outerHorizontal,
+                    top = SoundoSpacing.xs,
+                    end = SoundoSpacing.outerHorizontal,
+                    bottom = bottomPadding,
+                ),
+                verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+            ) {
+                if ((networkNeedsSetup || hasCalibrationStatus) &&
+                    (!tipDismissedForCurrentNetwork || calibrationState.isRunning || calibrationState.isComplete) && metadata == null && playlistQueue == null
                 ) {
-                    Text(
-                        text = error!!,
-                        style = SoundoTypography.bodySmall,
-                        color = SoundoColors.error,
-                        modifier = Modifier.padding(SoundoSpacing.m),
-                    )
+                    item {
+                        SoundoNetworkTipBanner(
+                            calibrationState = calibrationState,
+                            onConfigureClick = { SoundCloudCalibrationManager.start(context) },
+                            onDetailsClick = { showNetworkLab = true },
+                            onCancelClick = { SoundCloudCalibrationManager.cancel() },
+                            onDismissClick = {
+                                scope.launch {
+                                    SettingsRepository.setDismissedNetworkTipForProfile(context, currentNetworkProfileId)
+                                    SoundCloudCalibrationManager.reset()
+                                }
+                            },
+                        )
+                    }
                 }
-            }
-        }
+                if (isResolving) {
+                    item { SoundoResolvingCard() }
+                }
+                if (error != null) {
+                    item {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(SoundoRadius.medium),
+                            color = SoundoColors.error.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, SoundoColors.error.copy(alpha = 0.35f)),
+                        ) {
+                            Text(
+                                text = error!!,
+                                style = SoundoTypography.bodySmall,
+                                color = SoundoColors.error,
+                                modifier = Modifier.padding(SoundoSpacing.m),
+                            )
+                        }
+                    }
+                }
         if (searchResults.isNotEmpty() && metadata == null && playlistQueue == null) {
             item {
                 Row(
@@ -1144,6 +1203,8 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                     onShare = { uri -> shareUri(context, uri) },
                 )
             }
+        }
+        }
         }
     }
 

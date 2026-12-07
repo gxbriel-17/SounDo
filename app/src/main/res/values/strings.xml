@@ -3,6 +3,12 @@
     <string name="app_name">СаунДо</string>
     <string name="app_subtitle">Поиск и загрузка музыки</string>
     <string name="download_tab">Скачать</string>
+    <string name="home_tab">Главная</string>
+    <string name="hero_title_prefix">"Найди\nсвой "</string>
+    <string name="hero_title_accent">звук.</string>
+    <string name="hero_subtitle">Музыка, которая всегда с тобой</string>
+    <string name="hero_search_placeholder">Трек, исполнитель или ссылка</string>
+    <string name="hero_paste_link">Вставить ссылку</string>
     <string name="files_tab">Файлы</string>
     <string name="search_mode_tab">Поиск</string>
     <string name="link_mode_tab">Ссылка</string>
