@@ -50,7 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.gxbriel.soundo.ui.theme.SoundoDarkColorScheme
 import com.gxbriel.soundo.ui.components.SoundoWaveform
 import com.gxbriel.soundo.ui.components.WaveformPeaks
-import com.gxbriel.soundo.waveform.WaveformRepository
+import com.gxbriel.soundo.waveform.WaveformData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -76,7 +76,7 @@ private fun WaveformPreviewScreen() {
     LaunchedEffect(Unit) {
         peaks = withContext(Dispatchers.IO) {
             val parsed = context.assets.open("waveform_flume_say_it.json").bufferedReader().use { reader ->
-                WaveformRepository.parseAndDownsampleWaveformJson(reader.readText())
+                WaveformData.parse(reader.readText())
             }
             parsed?.let(WaveformPeaks::copyOf)
         }

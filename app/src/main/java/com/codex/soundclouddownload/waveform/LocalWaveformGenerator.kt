@@ -46,7 +46,7 @@ internal object LocalWaveformGenerator {
         fallbackDurationMs: Long,
         targetBars: Int,
     ): FloatArray? = withContext(decoderDispatcher) {
-        val bars = targetBars.coerceIn(100, 180)
+        val bars = targetBars.coerceIn(24, 256)
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         try {

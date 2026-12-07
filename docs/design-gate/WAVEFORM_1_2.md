@@ -6,7 +6,7 @@
 
 - Track: Flume — “Say It (feat. Tove Lo)”.
 - Source: public SoundCloud waveform JSON at `https://wave.sndcdn.com/xxySuwKTiCk4_m.json`.
-- The source contains 1,800 real samples. `WaveformRepository` normalizes them and max-preserving-downsamples them to 140 bars.
+- The source contains 1,800 real samples. `WaveformData` normalizes them and max-preserving-downsamples them to 144 bars.
 - The debug preview reads the checked-in waveform fixture from app assets; it does not fetch network data and does not include track audio.
 - The gradient artwork block is a layout placeholder. It is not track artwork.
 - Preview state: dark theme, 48% progress, 4:22 duration. Light, Mint, edge cases, and small-screen snapshots remain to be reviewed before closing the visual issue.
@@ -26,8 +26,8 @@
 
 - Canvas receives an immutable, normalized peak snapshot and progress state only. It never reads audio, files, or network.
 - `drawWithCache` builds bar geometry when the peak identity or drawing size changes. Playback progress updates only the draw phase.
-- Local audio peaks are derived on a dedicated, low-priority background thread. Work is single-flight, cancellable on track changes, bounded to 180 bars and 120 seconds, and stored as a small cache entry.
-- The player starts without waiting for analysis. On first use, the ordinary seekbar remains until local peaks are ready; later opens read the cached profile.
+- Local peaks are decoded on a dedicated, low-priority background thread. Work is cancellable on track changes, serialized to one decoder, defaults to 144 bars (24–256 supported), and stops after 120 seconds or for tracks longer than 3 hours. The compact profiles live in a process-only LRU capped at 64 entries.
+- The player starts without waiting for analysis. On first use, the ordinary seekbar remains until local peaks are ready; later opens in the same process read the cached profile. Peaks are not persisted to disk.
 - No device p95/frame-overrun benchmark has been run yet. The design and architecture avoid main-thread decoding, but a “no jank” claim still requires the performance gate in #22/#23.
 
 ## Implementation boundary
