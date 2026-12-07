@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "SoundCloudDownload"
 include(":app")
+include(":benchmark")
