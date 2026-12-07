@@ -138,7 +138,7 @@ fun SoundoHeroHeader(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f),
         ) {
             SoundoBrandEqualizerMark(modifier = Modifier.size(24.dp))
@@ -152,31 +152,36 @@ fun SoundoHeroHeader(
                 color = SoundoColors.textPrimary,
                 maxLines = 1,
             )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             if (onProClick != null) {
                 HeaderProBadgeButton(
                     isProActive = isProActive,
                     onClick = onProClick,
                 )
             }
-        }
-
-        IconButton(
-            onClick = {
-                SoundoHaptics.tap(view)
-                onSettingsClick()
-            },
-            interactionSource = interactionSource,
-            modifier = Modifier
-                .size(44.dp)
-                .scale(scale)
-                .testTag("settings_button"),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = stringResource(R.string.settings),
-                tint = SoundoColors.textSecondary,
-                modifier = Modifier.size(24.dp),
-            )
+            IconButton(
+                onClick = {
+                    SoundoHaptics.tap(view)
+                    onSettingsClick()
+                },
+                interactionSource = interactionSource,
+                modifier = Modifier
+                    .size(44.dp)
+                    .scale(scale)
+                    .testTag("settings_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.settings),
+                    tint = SoundoColors.textSecondary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
     }
 }

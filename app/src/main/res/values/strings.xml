@@ -393,8 +393,13 @@
     <string name="pro_one_time_badge">Разовая покупка</string>
     <string name="pro_status_active_pill">PRO активен</string>
     <string name="pro_benefit_no_ads">Без рекламы — полное отключение рекламы в приложении</string>
+    <string name="pro_benefit_no_ads_title">Без рекламы</string>
+    <string name="pro_benefit_no_ads_desc">Полное отключение рекламы в приложении</string>
     <string name="pro_benefit_lifetime">Один раз и навсегда — без подписки и повторных платежей</string>
+    <string name="pro_benefit_lifetime_title">Один раз и навсегда</string>
+    <string name="pro_benefit_lifetime_desc">Без подписки и повторных платежей</string>
     <string name="pro_benefit_support">Поддержка разработки</string>
+    <string name="pro_benefit_support_desc">Помогите развивать СаунДо</string>
     <string name="pro_buy_cta">Купить PRO за 100 ₽</string>
     <string name="pro_one_time_caption">Разовая покупка</string>
     <string name="pro_yookassa_info">Оплата через ЮKassa (будет доступна после подключения платёжного шлюза)</string>
