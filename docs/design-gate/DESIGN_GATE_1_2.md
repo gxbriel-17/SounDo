@@ -23,9 +23,9 @@
 | `bgPrimary` | `#0B0B0F` | `#F7F7FA` | `#F2FBF8` | Основной фон экранов |
 | `surfaceElevated` | `#15151C` | `#FFFFFF` | `#FFFFFF` | Карточки, поля ввода |
 | `surfaceFloating` | `#1C1C26` (92%) | `#FFFFFF` (94%) | `#F4FFFB` (94%) | Floating nav, mini-player |
-| `accentPrimary` | `#FF6B2C` | `#E55317` | `#009E73` | Главные CTA, активный прогресс, `played` |
+| `accentPrimary` | `#FF6B2C` | `#C8400C` | `#007A58` | Главные CTA, активный прогресс, `played` |
 | `onAccent` | `#111115` | `#FFFFFF` | `#FFFFFF` | Текст/иконки поверх `accentPrimary` |
-| `accentMuted` | `#FF6B2C` (16%) | `#E55317` (12%) | `#009E73` (14%) | Фон выбранных элементов (`selected`) |
+| `accentMuted` | `#FF6B2C` (16%) | `#C8400C` (12%) | `#007A58` (14%) | Фон выбранных элементов (`selected`) |
 | `textPrimary` | `#F5F5F7` | `#121216` | `#0F1F1A` | Заголовки, названия треков |
 | `textSecondary` | `#A0A0AC` | `#5E5E6B` | `#4A665E` | Исполнители, длительность, подписи |
 | `disabledContainer` | `#1E1E26` | `#E4E4EA` | `#DCEAE5` | Неактивные кнопки |
@@ -41,7 +41,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `textPrimary` / `bgPrimary` | 18.1:1 | 17.4:1 | 15.2:1 | Pass AAA |
 | `textSecondary` / `surfaceElevated` | 6.8:1 | 6.1:1 | 5.9:1 | Pass AA |
-| `onAccent` / `accentPrimary` | 7.1:1 (`#111115` on `#FF6B2C`) | 4.6:1 (`#FFFFFF` on `#E55317`) | 4.55:1 (`#FFFFFF` on `#009E73`) | Pass AA |
+| `onAccent` / `accentPrimary` | 6.63:1 (`#111115` on `#FF6B2C`) | 5.01:1 (`#FFFFFF` on `#C8400C`) | 5.18:1 (`#FFFFFF` on `#007A58`) | Pass AA |
 | `error` / `surfaceElevated` | 5.4:1 | 5.6:1 | 5.6:1 | Pass AA |
 
 ### 2.3 Радиусы и Layout Metrics
@@ -74,12 +74,12 @@
 
 ## 4. Baseline 1.1 и сравнение 1.1 → 1.2
 
-- **Снятые скриншоты 1.1:**
+- **Снятые скриншоты 1.1 (на чистой установке без скачанных треков):**
   - [`baseline-1.1/01_home_search.png`](baseline-1.1/01_home_search.png) — главный экран (Поиск/Ссылка)
-  - [`baseline-1.1/02_library.png`](baseline-1.1/02_library.png) — Библиотека
+  - [`baseline-1.1/02_library.png`](baseline-1.1/02_library.png) — Библиотека (пустое состояние)
   - [`baseline-1.1/03_settings.png`](baseline-1.1/03_settings.png) — Настройки
 - **Исходный SeekBar и Fallback (1.1):** стандартный линейный `Slider` без waveform; фон плеера — однотонный `bgPrimary` без извлечения палитры обложки.
-- **Кандидат 1.2:** добавляет `UnifiedPlayerHost` с атмосферным градиентом из обложки (fallback — тёплый нейтральный градиент темы), `scrimOverlay` для контраста текста и `WaveformSeekBar` (fallback — линейный `SeekBar`).
+- **Кандидат 1.2:** добавляет `UnifiedPlayerHost` с атмосферным градиентом из обложки (fallback — тёплый нейтральный градиент темы), `scrimOverlay` для контраста текста и `WaveformSeekBar` (при отсутствии реальных `peaks` — автоматический fallback на линейный `SeekBar`, см. `DesignGate12Previews.kt`).
 
 ---
 

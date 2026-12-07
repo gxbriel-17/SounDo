@@ -57,9 +57,9 @@ private val LightGatePalette = DesignGatePalette(
     bgPrimary = Color(0xFFF7F7FA),
     surfaceElevated = Color(0xFFFFFFFF),
     surfaceFloating = Color(0xF0FFFFFF),
-    accentPrimary = Color(0xFFE55317),
+    accentPrimary = Color(0xFFC8400C),
     onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x1FE55317),
+    accentMuted = Color(0x1FC8400C),
     textPrimary = Color(0xFF121216),
     textSecondary = Color(0xFF5E5E6B),
     error = Color(0xFFC62828),
@@ -71,18 +71,24 @@ private val MintGatePalette = DesignGatePalette(
     bgPrimary = Color(0xFFF2FBF8),
     surfaceElevated = Color(0xFFFFFFFF),
     surfaceFloating = Color(0xF0F4FFFB),
-    accentPrimary = Color(0xFF009E73),
+    accentPrimary = Color(0xFF007A58),
     onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x24009E73),
+    accentMuted = Color(0x24007A58),
     textPrimary = Color(0xFF0F1F1A),
     textSecondary = Color(0xFF4A665E),
     error = Color(0xFFC62828),
-    success = Color(0xFF009E73),
+    success = Color(0xFF007A58),
     scrimOverlay = Color(0x7A0A1A15),
 )
 
+private enum class GateScreenState { NORMAL, LOADING, EMPTY, ERROR, OFFLINE }
+
 @Composable
-private fun HomeSearchGateMock(palette: DesignGatePalette, isRu: Boolean) {
+private fun HomeSearchGateMock(
+    palette: DesignGatePalette,
+    isRu: Boolean,
+    state: GateScreenState = GateScreenState.NORMAL,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -97,12 +103,7 @@ private fun HomeSearchGateMock(palette: DesignGatePalette, isRu: Boolean) {
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
             )
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(palette.surfaceElevated),
-            )
+            Box(Modifier.size(36.dp).clip(CircleShape).background(palette.surfaceElevated))
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -138,24 +139,53 @@ private fun HomeSearchGateMock(palette: DesignGatePalette, isRu: Boolean) {
             }
         }
 
-        // Download state card
-        Surface(
-            color = palette.surfaceElevated,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = if (isRu) "Скачивание плейлиста (4/12)" else "Downloading playlist (4/12)",
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.Medium,
-                )
-                LinearProgressIndicator(
-                    progress = { 0.35f },
-                    color = palette.accentPrimary,
-                    trackColor = palette.accentMuted,
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
-                )
+        when (state) {
+            GateScreenState.LOADING -> {
+                Surface(color = palette.surfaceElevated, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (isRu) "Поиск треков…" else "Searching tracks…", color = palette.textSecondary)
+                        LinearProgressIndicator(
+                            color = palette.accentPrimary,
+                            trackColor = palette.accentMuted,
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                        )
+                    }
+                }
+            }
+            GateScreenState.ERROR, GateScreenState.OFFLINE -> {
+                Surface(
+                    color = palette.surfaceElevated,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, palette.error.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
+                ) {
+                    Text(
+                        text = when {
+                            state == GateScreenState.OFFLINE && isRu -> "Нет подключения к сети"
+                            state == GateScreenState.OFFLINE -> "No network connection"
+                            isRu -> "Не удалось загрузить данные"
+                            else -> "Failed to load data"
+                        },
+                        color = palette.error,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
+            }
+            else -> {
+                Surface(color = palette.surfaceElevated, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (isRu) "Скачивание плейлиста (4/12)" else "Downloading playlist (4/12)",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        LinearProgressIndicator(
+                            progress = { 0.35f },
+                            color = palette.accentPrimary,
+                            trackColor = palette.accentMuted,
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                        )
+                    }
+                }
             }
         }
 
@@ -165,15 +195,104 @@ private fun HomeSearchGateMock(palette: DesignGatePalette, isRu: Boolean) {
 }
 
 @Composable
-private fun FullPlayerGateMock(palette: DesignGatePalette, useWaveform: Boolean) {
+private fun LibraryGateMock(palette: DesignGatePalette, isRu: Boolean, empty: Boolean = false) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bgPrimary)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = if (isRu) "Библиотека" else "Library",
+            color = palette.textPrimary,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillChip(if (isRu) "Треки" else "Tracks", selected = true, palette = palette)
+            PillChip(if (isRu) "Плейлисты" else "Playlists", selected = false, palette = palette)
+            PillChip(if (isRu) "Исполнители" else "Artists", selected = false, palette = palette)
+        }
+
+        if (empty) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (isRu) "Ваша медиатека пуста" else "Your library is empty",
+                    color = palette.textSecondary,
+                )
+            }
+        } else {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) { idx ->
+                    Surface(
+                        color = if (idx == 0) palette.accentMuted else palette.surfaceElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(palette.accentPrimary.copy(alpha = 0.25f)))
+                            Column {
+                                Text("Track ${idx + 1}", color = palette.textPrimary, fontWeight = FontWeight.Medium)
+                                Text("Artist", color = palette.textSecondary, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mini-player + Floating Nav
+        Surface(color = palette.surfaceFloating, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Now Playing — Track 1", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.size(28.dp).clip(CircleShape).background(palette.accentPrimary))
+            }
+        }
+        FloatingNavMock(palette, isRu)
+    }
+}
+
+@Composable
+private fun SettingsGateMock(palette: DesignGatePalette, isRu: Boolean) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bgPrimary)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = if (isRu) "Настройки" else "Settings",
+            color = palette.textPrimary,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Surface(color = palette.surfaceElevated, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (isRu) "Тема" else "Theme", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillChip(if (isRu) "Тёмная" else "Dark", selected = palette == DarkGatePalette, palette = palette)
+                    PillChip(if (isRu) "Светлая" else "Light", selected = palette == LightGatePalette, palette = palette)
+                    PillChip(if (isRu) "Мятная" else "Mint", selected = palette == MintGatePalette, palette = palette)
+                }
+            }
+        }
+        Surface(color = palette.surfaceElevated, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (isRu) "Диагностика сети" else "Network diagnostics", color = palette.textPrimary, fontWeight = FontWeight.Medium)
+                Text(if (isRu) "Очистить Music/SaunDo" else "Clear Music/SaunDo", color = palette.error, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullPlayerGateMock(palette: DesignGatePalette) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(palette.accentMuted, palette.bgPrimary, palette.bgPrimary),
-                ),
-            )
+            .background(Brush.verticalGradient(listOf(palette.accentMuted, palette.bgPrimary, palette.bgPrimary)))
             .padding(20.dp),
     ) {
         Column(
@@ -181,14 +300,7 @@ private fun FullPlayerGateMock(palette: DesignGatePalette, useWaveform: Boolean)
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box(
-                modifier = Modifier
-                    .width(40.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.textSecondary.copy(alpha = 0.4f)),
-            )
-
+            Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(999.dp)).background(palette.textSecondary.copy(alpha = 0.4f)))
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.84f)
@@ -197,43 +309,21 @@ private fun FullPlayerGateMock(palette: DesignGatePalette, useWaveform: Boolean)
                     .background(palette.surfaceElevated)
                     .border(1.dp, palette.accentPrimary.copy(alpha = 0.35f), RoundedCornerShape(20.dp)),
             )
-
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Midnight Echoes", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text("Artist Name", color = palette.textSecondary, fontSize = 14.sp)
             }
-
-            if (useWaveform) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(36.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val peaks = listOf(0.3f, 0.6f, 0.9f, 0.5f, 0.8f, 0.4f, 0.7f, 0.95f, 0.6f, 0.3f, 0.5f, 0.8f)
-                    peaks.forEachIndexed { idx, p ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(p)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (idx < 6) palette.accentPrimary else palette.textSecondary.copy(alpha = 0.28f)),
-                        )
-                    }
-                }
-            } else {
+            // Honest SeekBar fallback (no synthetic waveform peaks)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LinearProgressIndicator(
-                    progress = { 0.5f },
+                    progress = { 0.45f },
                     color = palette.accentPrimary,
                     trackColor = palette.textSecondary.copy(alpha = 0.25f),
                     modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
                 )
+                Text("SeekBar fallback (no real peaks fixture)", color = palette.textSecondary, fontSize = 11.sp)
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).clip(CircleShape).background(palette.surfaceElevated))
                 Box(Modifier.size(56.dp).clip(CircleShape).background(palette.accentPrimary))
                 Box(Modifier.size(40.dp).clip(CircleShape).background(palette.surfaceElevated))
@@ -262,16 +352,8 @@ private fun PillChip(label: String, selected: Boolean, palette: DesignGatePalett
 
 @Composable
 private fun FloatingNavMock(palette: DesignGatePalette, isRu: Boolean) {
-    Surface(
-        color = palette.surfaceFloating,
-        shape = RoundedCornerShape(999.dp),
-        modifier = Modifier.fillMaxWidth().height(58.dp),
-    ) {
-        Row(
-            Modifier.fillMaxSize().padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    Surface(color = palette.surfaceFloating, shape = RoundedCornerShape(999.dp), modifier = Modifier.fillMaxWidth().height(58.dp)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
             Text(if (isRu) "Скачать" else "Download", color = palette.accentPrimary, fontWeight = FontWeight.SemiBold)
             Text(if (isRu) "Файлы" else "Files", color = palette.textSecondary)
         }
@@ -290,10 +372,26 @@ private fun PreviewHomeLightEn() = HomeSearchGateMock(LightGatePalette, isRu = f
 @Composable
 private fun PreviewHomeMintRu() = HomeSearchGateMock(MintGatePalette, isRu = true)
 
-@Preview(name = "Full Player Waveform", widthDp = 360, heightDp = 720, showBackground = true)
+@Preview(name = "Home Loading", widthDp = 360, heightDp = 720, showBackground = true)
 @Composable
-private fun PreviewFullPlayerWaveform() = FullPlayerGateMock(DarkGatePalette, useWaveform = true)
+private fun PreviewHomeLoading() = HomeSearchGateMock(DarkGatePalette, isRu = true, state = GateScreenState.LOADING)
+
+@Preview(name = "Home Offline", widthDp = 360, heightDp = 720, showBackground = true)
+@Composable
+private fun PreviewHomeOffline() = HomeSearchGateMock(DarkGatePalette, isRu = false, state = GateScreenState.OFFLINE)
+
+@Preview(name = "Library + MiniPlayer Dark RU", widthDp = 360, heightDp = 720, showBackground = true)
+@Composable
+private fun PreviewLibraryDarkRu() = LibraryGateMock(DarkGatePalette, isRu = true, empty = false)
+
+@Preview(name = "Library Empty Mint EN (Font 1.3x)", widthDp = 360, heightDp = 720, fontScale = 1.3f, showBackground = true)
+@Composable
+private fun PreviewLibraryEmptyFontScale() = LibraryGateMock(MintGatePalette, isRu = false, empty = true)
+
+@Preview(name = "Settings Light RU", widthDp = 360, heightDp = 720, showBackground = true)
+@Composable
+private fun PreviewSettingsLightRu() = SettingsGateMock(LightGatePalette, isRu = true)
 
 @Preview(name = "Full Player SeekBar Fallback", widthDp = 360, heightDp = 720, showBackground = true)
 @Composable
-private fun PreviewFullPlayerFallback() = FullPlayerGateMock(DarkGatePalette, useWaveform = false)
+private fun PreviewFullPlayerFallback() = FullPlayerGateMock(DarkGatePalette)
