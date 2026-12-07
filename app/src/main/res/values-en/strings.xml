@@ -391,8 +391,13 @@
     <string name="pro_one_time_badge">One-time purchase</string>
     <string name="pro_status_active_pill">PRO active</string>
     <string name="pro_benefit_no_ads">No ads — completely removes all ads in the app</string>
+    <string name="pro_benefit_no_ads_title">No ads</string>
+    <string name="pro_benefit_no_ads_desc">Completely removes all ads in the app</string>
     <string name="pro_benefit_lifetime">Once and forever — no subscription or recurring fees</string>
+    <string name="pro_benefit_lifetime_title">Once and forever</string>
+    <string name="pro_benefit_lifetime_desc">No subscription or recurring fees</string>
     <string name="pro_benefit_support">Support app development</string>
+    <string name="pro_benefit_support_desc">Help SounDo grow</string>
     <string name="pro_buy_cta">Buy PRO for 100 ₽</string>
     <string name="pro_one_time_caption">One-time purchase</string>
     <string name="pro_yookassa_info">Payment via YooKassa (will be available once payment gateway is connected)</string>
