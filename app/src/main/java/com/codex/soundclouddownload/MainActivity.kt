@@ -396,6 +396,13 @@ private fun SoundoApp() {
             }
         }
 
+        LaunchedEffect(DownloadScreenState.pendingSharedUrl) {
+            if (DownloadScreenState.pendingSharedUrl != null) {
+                selectedTab = AppTab.Download
+                playerPresentation = PlayerPresentationState.COLLAPSED
+            }
+        }
+
         BackHandler(enabled = playerPresentation == PlayerPresentationState.EXPANDED) {
             playerPresentation = PlayerPresentationState.COLLAPSED
         }
@@ -490,6 +497,7 @@ private object DownloadScreenState {
     var quickQueueIds by mutableStateOf(setOf<String>())
     var quickDownloadedIds by mutableStateOf(setOf<String>())
     var pendingSharedUrl by mutableStateOf<String?>(null)
+    var resolveJob: kotlinx.coroutines.Job? = null
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -547,6 +555,16 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
 
     LaunchedEffect(Unit) {
         currentNetworkProfileId = NetworkFingerprint.fromContext(context).profileId
+        if (DownloadScreenState.playlistQueue == null) {
+            runCatching { PlaylistDownloadOrchestrator.restoreActiveSessions(context).firstOrNull() }
+                .onFailure { AppLogger.e("UI", "Failed to restore playlist session: ${it.message}", it) }
+                .getOrNull()
+                ?.let { restoredQueue ->
+                    playlistQueue = restoredQueue
+                    playlistItems = restoredQueue.items
+                    AppLogger.i("UI", "PLAYLIST_SESSION_RESTORED title=\"${restoredQueue.title}\" tasks=${restoredQueue.items.size}")
+                }
+        }
         runCatching {
             val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val text = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
@@ -569,8 +587,9 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
     fun resolveInput() {
         keyboardController?.hide()
         focusManager.clearFocus(force = true)
-        if (input.isBlank() || isResolving || isDownloading) return
-        scope.launch {
+        if (input.isBlank() || isDownloading) return
+        DownloadScreenState.resolveJob?.cancel()
+        val job = scope.launch {
             isResolving = true
             error = null
             metadata = null
@@ -593,48 +612,25 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                     metadata = SoundCloudProvider.fetchMetadata(context, trimmed)
                 } else {
                     SettingsRepository.addSearchQuery(context, trimmed)
-                    coroutineScope {
-                        val outcomesChannel = kotlinx.coroutines.channels.Channel<com.gxbriel.soundo.search.GlobalSearchMerger.ProviderOutcome>(3)
-                        launch {
-                            outcomesChannel.send(
-                                com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
-                                    HitmoSearchProvider.search(trimmed, limit = 5)
-                                }
-                            )
+                    val finalState = com.gxbriel.soundo.search.GlobalSearchMerger.executeProgressiveSearch(
+                        query = trimmed,
+                        providers = listOf(
+                            { HitmoSearchProvider.search(trimmed, limit = 5) },
+                            { SoundCloudSearchProvider.search(context, trimmed, limit = 5) },
+                            { RutubeSearchProvider.search(trimmed, limit = 5) },
+                        ),
+                        perProviderLimit = 5,
+                        totalLimit = 15,
+                    ) { state ->
+                        if (state.results.isNotEmpty()) {
+                            searchResults = state.results
                         }
-                        launch {
-                            outcomesChannel.send(
-                                com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
-                                    SoundCloudSearchProvider.search(context, trimmed, limit = 5)
-                                }
-                            )
-                        }
-                        launch {
-                            outcomesChannel.send(
-                                com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
-                                    RutubeSearchProvider.search(trimmed, limit = 5)
-                                }
-                            )
-                        }
-                        val completedOutcomes = mutableListOf<com.gxbriel.soundo.search.GlobalSearchMerger.ProviderOutcome>()
-                        var combined: List<TrackSearchResult> = emptyList()
-                        repeat(3) {
-                            completedOutcomes.add(outcomesChannel.receive())
-                            combined = com.gxbriel.soundo.search.GlobalSearchMerger.mergeAndRank(
-                                query = trimmed,
-                                providerResults = completedOutcomes.map { it.results.take(5) },
-                            )
-                            if (combined.isNotEmpty()) {
-                                searchResults = combined
-                            }
-                        }
-                        if (combined.isEmpty()) {
-                            val allFailed = completedOutcomes.all { it.failed }
-                            error = if (allFailed) {
-                                context.getString(R.string.metadata_error_fallback)
-                            } else {
-                                context.getString(R.string.search_empty_title)
-                            }
+                    }
+                    if (finalState.results.isEmpty()) {
+                        error = if (finalState.status == com.gxbriel.soundo.backend.SearchStatus.ERROR) {
+                            context.getString(R.string.metadata_error_fallback)
+                        } else {
+                            context.getString(R.string.search_empty_title)
                         }
                     }
                 }
@@ -644,9 +640,12 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                 SoundoHaptics.error(view)
                 AppLogger.e("UI", "Resolve failed: ${t.message}", t)
             } finally {
-                isResolving = false
+                if (DownloadScreenState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
+                    isResolving = false
+                }
             }
         }
+        DownloadScreenState.resolveJob = job
     }
 
     LaunchedEffect(DownloadScreenState.pendingSharedUrl) {
@@ -1340,6 +1339,9 @@ private fun PlaylistPreviewCard(
     val completedCount = items.count { it.downloadState == TrackQueueState.COMPLETED }
     val skippedCount = items.count { it.downloadState == TrackQueueState.SKIPPED_EXISTS }
     val failedCount = items.count { it.downloadState == TrackQueueState.FAILED }
+    val pendingCount = items.count {
+        it.downloadState != TrackQueueState.COMPLETED && it.downloadState != TrackQueueState.SKIPPED_EXISTS
+    }
     val doneCount = completedCount + skippedCount
     val remainingCount = (totalTracks - doneCount - failedCount).coerceAtLeast(0)
     val isComplete = !isDownloading && doneCount > 0 && doneCount + failedCount >= totalTracks
@@ -1610,7 +1612,7 @@ private fun PlaylistPreviewCard(
                     }
                 } else {
                     SoundoPrimaryButton(
-                        text = stringResource(R.string.playlist_download_count, items.size),
+                        text = stringResource(R.string.playlist_download_count, pendingCount),
                         onClick = onDownload,
                         enabled = true,
                         loading = false,

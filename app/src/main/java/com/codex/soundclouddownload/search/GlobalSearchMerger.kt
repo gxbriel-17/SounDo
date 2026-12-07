@@ -1,7 +1,12 @@
 package com.gxbriel.soundo.search
 
+import com.gxbriel.soundo.backend.SearchStatus
 import com.gxbriel.soundo.backend.TrackSearchResult
+import com.gxbriel.soundo.backend.TrackSearchState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 typealias ProviderSearchOutcome = GlobalSearchMerger.ProviderOutcome
@@ -29,6 +34,70 @@ object GlobalSearchMerger {
             throw ce
         } catch (_: Throwable) {
             ProviderOutcome(results = emptyList(), failed = true)
+        }
+    }
+
+    /**
+     * Runs [providers] concurrently and emits progressive [TrackSearchState] updates
+     * (`SEARCHING` -> `PARTIAL_RESULTS` -> `RESULTS`/`EMPTY`/`ERROR`) as each provider completes.
+     */
+    suspend fun executeProgressiveSearch(
+        query: String,
+        providers: List<suspend () -> List<TrackSearchResult>>,
+        perProviderLimit: Int = 5,
+        totalLimit: Int = 15,
+        onState: (TrackSearchState) -> Unit = {},
+    ): TrackSearchState {
+        if (providers.isEmpty()) {
+            val emptyState = TrackSearchState(query = query, status = SearchStatus.EMPTY)
+            onState(emptyState)
+            return emptyState
+        }
+
+        onState(TrackSearchState(query = query, status = SearchStatus.SEARCHING))
+
+        return coroutineScope {
+            val channel = Channel<ProviderOutcome>(providers.size)
+            for (provider in providers) {
+                launch {
+                    channel.send(runProviderSafely(provider))
+                }
+            }
+
+            val completed = ArrayList<ProviderOutcome>(providers.size)
+            var latestMerged: List<TrackSearchResult> = emptyList()
+
+            repeat(providers.size) { index ->
+                completed.add(channel.receive())
+                latestMerged = mergeAndRank(
+                    query = query,
+                    providerResults = completed.map { it.results.take(perProviderLimit) },
+                    limit = totalLimit,
+                )
+                val isLast = index == providers.size - 1
+                if (!isLast && latestMerged.isNotEmpty()) {
+                    onState(
+                        TrackSearchState(
+                            query = query,
+                            status = SearchStatus.PARTIAL_RESULTS,
+                            results = latestMerged,
+                        ),
+                    )
+                }
+            }
+
+            val finalStatus = when {
+                latestMerged.isNotEmpty() -> SearchStatus.RESULTS
+                completed.all { it.failed } -> SearchStatus.ERROR
+                else -> SearchStatus.EMPTY
+            }
+            val finalState = TrackSearchState(
+                query = query,
+                status = finalStatus,
+                results = latestMerged,
+            )
+            onState(finalState)
+            finalState
         }
     }
 
@@ -101,7 +170,10 @@ object GlobalSearchMerger {
 
             val d1 = candidate.durationMs
             val d2 = existing.durationMs
-            if (d1 != null && d2 != null && d1 > 0L && d2 > 0L && abs(d1 - d2) > DURATION_TOLERANCE_MS) {
+            if (d1 == null || d2 == null || d1 <= 0L || d2 <= 0L) {
+                continue
+            }
+            if (abs(d1 - d2) > DURATION_TOLERANCE_MS) {
                 continue
             }
             return true
