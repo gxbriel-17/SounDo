@@ -55,7 +55,7 @@ class PlaylistPersistenceAndSafetyTest {
     }
 
     @Test
-    fun `process death recovery resets interrupted downloading task to queued and preserves completed`() {
+    fun `recovery rebuilds queue states from persisted tasks and keeps completed work`() {
         val now = System.currentTimeMillis()
         val sessionId = "https://soundcloud.com/user/sets/crash-recovery-playlist"
 
@@ -85,26 +85,98 @@ class PlaylistPersistenceAndSafetyTest {
             )
         }
 
-        // Simulate crash recovery: reset interrupted tasks ("DOWNLOADING" -> "QUEUED")
-        val recoveredTasks = initialTasks.map { task ->
-            if (task.status == "DOWNLOADING") {
-                task.copy(status = "QUEUED", updatedAtMs = now + 1000L)
-            } else {
-                task
-            }
-        }
-
-        val completedCount = recoveredTasks.count { it.status == "COMPLETED" }
-        val queuedCount = recoveredTasks.count { it.status == "QUEUED" }
-        val downloadingCount = recoveredTasks.count { it.status == "DOWNLOADING" }
+        val session = PlaylistDownloadSessionEntity(
+            id = sessionId,
+            playlistUrl = sessionId,
+            title = "Crash recovery playlist",
+            author = "SoundCloud Creator",
+            coverUrl = null,
+            totalTracks = initialTasks.size,
+            completedTracks = 437,
+            failedTracks = 0,
+            skippedTracks = 0,
+            status = "DOWNLOADING",
+            createdAtMs = now,
+            updatedAtMs = now,
+        )
+        val interruptedTask = initialTasks[437].copy(status = "QUEUED", updatedAtMs = now + 1000L)
+        val recoveredTasks = initialTasks.toMutableList().apply { set(437, interruptedTask) }
+        val recoveredQueue = PlaylistSessionRecovery.toQueue(session, recoveredTasks)
+        val completedCount = recoveredQueue.items.count { it.downloadState == TrackQueueState.COMPLETED }
+        val queuedCount = recoveredQueue.items.count { it.downloadState == TrackQueueState.WAITING }
+        val downloadingCount = recoveredQueue.items.count { it.downloadState == TrackQueueState.DOWNLOADING }
 
         assertEquals(437, completedCount)
         assertEquals(563, queuedCount) // 1 reset + 562 remaining
         assertEquals(0, downloadingCount)
-        
-        // Task 438 is now queued and ready to be resumed without re-downloading 1..437
-        assertEquals("QUEUED", recoveredTasks[437].status) // index 437 = position 438
-        assertEquals("COMPLETED", recoveredTasks[436].status) // index 436 = position 437
+
+        // Task 438 is now waiting while tasks 1..437 remain completed.
+        assertEquals(438, recoveredQueue.items[437].position)
+        assertEquals(TrackQueueState.WAITING, recoveredQueue.items[437].downloadState)
+        assertEquals(TrackQueueState.COMPLETED, recoveredQueue.items[436].downloadState)
+    }
+
+    @Test
+    fun `session status remains resumable after cancel or partial failure`() {
+        val completed = TrackQueueItem(1, "track-1", "one", null, null, 100, downloadState = TrackQueueState.COMPLETED)
+        val waiting = TrackQueueItem(2, "track-2", "two", null, null, 100)
+        val failed = TrackQueueItem(3, "track-3", "three", null, null, 100, downloadState = TrackQueueState.FAILED)
+
+        assertEquals("PAUSED", PlaylistSessionRecovery.statusAfterRun(listOf(completed, waiting)))
+        assertEquals("FAILED", PlaylistSessionRecovery.statusAfterRun(listOf(completed, failed)))
+        assertEquals("COMPLETED", PlaylistSessionRecovery.statusAfterRun(listOf(completed)))
+    }
+
+    @Test
+    fun `recovery preserves skipped and failed tasks and resets active task to waiting`() {
+        val now = System.currentTimeMillis()
+        val sessionId = "playlist-session"
+        val session = PlaylistDownloadSessionEntity(
+            id = sessionId,
+            playlistUrl = "https://soundcloud.com/user/sets/test",
+            title = "Test playlist",
+            author = null,
+            coverUrl = null,
+            totalTracks = 4,
+            completedTracks = 1,
+            failedTracks = 1,
+            skippedTracks = 1,
+            status = "DOWNLOADING",
+            createdAtMs = now,
+            updatedAtMs = now,
+        )
+        val statuses = listOf("COMPLETED", "SKIPPED_EXISTS", "FAILED", "DOWNLOADING")
+        val queue = PlaylistSessionRecovery.toQueue(
+            session,
+            statuses.mapIndexed { index, status ->
+                PlaylistDownloadTaskEntity(
+                    sessionId = sessionId,
+                    position = index + 1,
+                    trackUrl = "https://soundcloud.com/user/track-$index",
+                    trackId = null,
+                    title = "Track $index",
+                    artist = null,
+                    artworkUrl = null,
+                    durationSeconds = 180,
+                    status = status,
+                    error = if (status == "FAILED") "network" else null,
+                    fileUri = null,
+                    bytes = null,
+                    updatedAtMs = now,
+                )
+            },
+        )
+
+        assertEquals(
+            listOf(
+                TrackQueueState.COMPLETED,
+                TrackQueueState.SKIPPED_EXISTS,
+                TrackQueueState.FAILED,
+                TrackQueueState.WAITING,
+            ),
+            queue.items.map { it.downloadState },
+        )
+        assertEquals("network", queue.items[2].error)
     }
 
     @Test

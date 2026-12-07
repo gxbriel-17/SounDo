@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -131,7 +132,7 @@ interface LibraryDao {
     @Query("SELECT * FROM playlist_download_sessions WHERE id = :sessionId LIMIT 1")
     suspend fun getPlaylistSession(sessionId: String): PlaylistDownloadSessionEntity?
 
-    @Query("SELECT * FROM playlist_download_sessions WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED') ORDER BY updatedAtMs DESC")
+    @Query("SELECT * FROM playlist_download_sessions WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED', 'FAILED') ORDER BY updatedAtMs DESC")
     suspend fun getActivePlaylistSessions(): List<PlaylistDownloadSessionEntity>
 
     @Query("UPDATE playlist_download_sessions SET status = :status, updatedAtMs = :updatedAtMs WHERE id = :sessionId")
@@ -144,11 +145,24 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylistTasks(tasks: List<PlaylistDownloadTaskEntity>)
 
+    @Transaction
+    suspend fun replacePlaylistSession(
+        session: PlaylistDownloadSessionEntity,
+        tasks: List<PlaylistDownloadTaskEntity>,
+    ) {
+        upsertPlaylistSession(session)
+        deletePlaylistTasksForSession(session.id)
+        upsertPlaylistTasks(tasks)
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylistTask(task: PlaylistDownloadTaskEntity)
 
     @Query("SELECT * FROM playlist_download_tasks WHERE sessionId = :sessionId ORDER BY position ASC")
     suspend fun getTasksForSession(sessionId: String): List<PlaylistDownloadTaskEntity>
+
+    @Query("DELETE FROM playlist_download_tasks WHERE sessionId = :sessionId")
+    suspend fun deletePlaylistTasksForSession(sessionId: String)
 
     @Query("UPDATE playlist_download_tasks SET status = :status, error = :error, fileUri = :fileUri, bytes = :bytes, updatedAtMs = :updatedAtMs WHERE sessionId = :sessionId AND position = :position")
     suspend fun updatePlaylistTaskState(sessionId: String, position: Int, status: String, error: String?, fileUri: String?, bytes: Long?, updatedAtMs: Long)
