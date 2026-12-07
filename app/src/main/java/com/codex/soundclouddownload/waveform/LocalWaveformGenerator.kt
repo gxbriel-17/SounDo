@@ -19,7 +19,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import kotlin.math.abs
-import kotlin.math.max
 
 /** Decodes local audio off the UI thread and retains only a small peak profile. */
 internal object LocalWaveformGenerator {
@@ -28,8 +27,9 @@ internal object LocalWaveformGenerator {
     private const val DEFAULT_CHANNEL_COUNT = 2
     private const val MAX_DURATION_US = 3L * 60L * 60L * 1_000_000L
     private const val MAX_DECODE_TIME_MS = 120_000L
-    private const val PCM_24BIT_PACKED = 0x60000000
-    private const val PCM_32BIT = 0x50000000
+    // Standard Android AudioFormat constants (available in API 31+ SDK, kept numeric for minSdk 24 parity)
+    private const val PCM_24BIT_PACKED = 21 // AudioFormat.ENCODING_PCM_24BIT_PACKED
+    private const val PCM_32BIT = 22 // AudioFormat.ENCODING_PCM_32BIT
 
     private val decoderDispatcher: CoroutineDispatcher by lazy {
         Executors.newSingleThreadExecutor { runnable ->
@@ -167,11 +167,13 @@ internal object LocalWaveformGenerator {
         pcmEncoding: Int,
         peaks: FloatArray,
     ) {
+        if (durationUs <= 0L || peaks.isEmpty() || channels <= 0) return
         val bytesPerSample = when (pcmEncoding) {
             AudioFormat.ENCODING_PCM_8BIT -> 1
+            AudioFormat.ENCODING_PCM_16BIT -> 2
             PCM_24BIT_PACKED -> 3
             AudioFormat.ENCODING_PCM_FLOAT, PCM_32BIT -> 4
-            else -> 2
+            else -> return // Do not misinterpret unknown PCM encodings as 16-bit
         }
         val frameSize = bytesPerSample * channels
         if (frameSize <= 0 || size < frameSize) return
@@ -179,36 +181,76 @@ internal object LocalWaveformGenerator {
         val buffer = outputBuffer.duplicate().order(ByteOrder.nativeOrder())
         val end = (offset + size).coerceAtMost(buffer.capacity())
         val frameCount = (end - offset) / frameSize
-        val safeSampleRate = sampleRate.coerceAtLeast(1)
-        for (frame in 0 until frameCount) {
-            val frameTimeUs = presentationTimeUs + frame.toLong() * 1_000_000L / safeSampleRate
-            val bucket = ((frameTimeUs.coerceAtLeast(0L) * peaks.size) / durationUs)
-                .toInt()
-                .coerceIn(0, peaks.lastIndex)
-            val frameOffset = offset + frame * frameSize
-            var framePeak = 0f
-            for (channel in 0 until channels) {
-                framePeak = max(framePeak, readAbsoluteSample(buffer, frameOffset + channel * bytesPerSample, pcmEncoding))
-            }
-            if (framePeak > peaks[bucket]) peaks[bucket] = framePeak
-        }
-    }
+        if (frameCount <= 0) return
 
-    private fun readAbsoluteSample(buffer: ByteBuffer, offset: Int, pcmEncoding: Int): Float {
-        val value = when (pcmEncoding) {
-            AudioFormat.ENCODING_PCM_8BIT -> ((buffer.get(offset).toInt() and 0xFF) - 128) / 128f
-            AudioFormat.ENCODING_PCM_FLOAT -> buffer.getFloat(offset)
-            PCM_24BIT_PACKED -> {
-                var sample = (buffer.get(offset).toInt() and 0xFF) or
-                    ((buffer.get(offset + 1).toInt() and 0xFF) shl 8) or
-                    ((buffer.get(offset + 2).toInt() and 0xFF) shl 16)
-                if (sample and 0x800000 != 0) sample = sample or -0x1000000
-                sample / 8_388_608f
+        val safeSampleRate = sampleRate.coerceAtLeast(1)
+        val usPerFrame = 1_000_000.0 / safeSampleRate
+        val bucketCount = peaks.size
+        val startUs = presentationTimeUs.coerceAtLeast(0L).toDouble()
+        val bucketsPerUs = bucketCount.toDouble() / durationUs.toDouble()
+
+        var frame = 0
+        while (frame < frameCount) {
+            val bucket = ((startUs + frame * usPerFrame) * bucketsPerUs).toInt().coerceIn(0, bucketCount - 1)
+            val nextBucketStartUs = (bucket + 1) / bucketsPerUs
+            val nextBucketFrame = ((nextBucketStartUs - startUs) / usPerFrame).toInt()
+                .coerceIn(frame + 1, frameCount)
+
+            var bucketPeak = peaks[bucket]
+            val startPos = offset + frame * frameSize
+            val endPos = offset + nextBucketFrame * frameSize
+            when (pcmEncoding) {
+                AudioFormat.ENCODING_PCM_16BIT -> {
+                    var pos = startPos
+                    while (pos < endPos) {
+                        val s = abs(buffer.getShort(pos) / 32_768f)
+                        if (s > bucketPeak) bucketPeak = s
+                        pos += 2
+                    }
+                }
+                AudioFormat.ENCODING_PCM_8BIT -> {
+                    var pos = startPos
+                    while (pos < endPos) {
+                        val s = abs(((buffer.get(pos).toInt() and 0xFF) - 128) / 128f)
+                        if (s > bucketPeak) bucketPeak = s
+                        pos += 1
+                    }
+                }
+                AudioFormat.ENCODING_PCM_FLOAT -> {
+                    var pos = startPos
+                    while (pos < endPos) {
+                        val v = buffer.getFloat(pos)
+                        if (v.isFinite()) {
+                            val s = abs(v)
+                            if (s > bucketPeak) bucketPeak = s
+                        }
+                        pos += 4
+                    }
+                }
+                PCM_24BIT_PACKED -> {
+                    var pos = startPos
+                    while (pos < endPos) {
+                        var sample = (buffer.get(pos).toInt() and 0xFF) or
+                            ((buffer.get(pos + 1).toInt() and 0xFF) shl 8) or
+                            ((buffer.get(pos + 2).toInt() and 0xFF) shl 16)
+                        if (sample and 0x800000 != 0) sample = sample or -0x1000000
+                        val s = abs(sample / 8_388_608f)
+                        if (s > bucketPeak) bucketPeak = s
+                        pos += 3
+                    }
+                }
+                PCM_32BIT -> {
+                    var pos = startPos
+                    while (pos < endPos) {
+                        val s = abs((buffer.getInt(pos).toDouble() / 2_147_483_648.0).toFloat())
+                        if (s > bucketPeak) bucketPeak = s
+                        pos += 4
+                    }
+                }
             }
-            PCM_32BIT -> (buffer.getInt(offset).toDouble() / 2_147_483_648.0).toFloat()
-            else -> buffer.getShort(offset) / 32_768f
+            peaks[bucket] = bucketPeak.coerceAtMost(1f)
+            frame = nextBucketFrame
         }
-        return if (value.isFinite()) abs(value).coerceAtMost(1f) else 0f
     }
 
     private fun MediaFormat.intOrDefault(key: String, default: Int): Int =

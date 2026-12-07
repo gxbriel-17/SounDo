@@ -46,6 +46,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -240,19 +243,22 @@ fun SoundoPlayerControls(
                     key(track.id) {
                         val context = LocalContext.current
                         var waveformPeaks by remember(track.id, track.uri, track.waveformUrl) {
-                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri)
                             val remoteCached = WaveformRepository.getCachedSync(track.id, track.waveformUrl)
-                            mutableStateOf((localCached ?: remoteCached)?.let(WaveformPeaks::copyOf))
+                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri)
+                            mutableStateOf((remoteCached ?: localCached)?.let(WaveformPeaks::copyOf))
                         }
                         LaunchedEffect(track.id, track.uri, track.waveformUrl) {
                             if (waveformPeaks == null) {
-                                val localPeaks = WaveformRepository.loadOrGenerateLocalWaveform(
+                                // Prefer cheap precomputed CDN peaks when available; fall back to local decode.
+                                val remotePeaks = if (WaveformRepository.isAllowedUrl(track.waveformUrl)) {
+                                    WaveformRepository.load(track.id, track.waveformUrl)
+                                } else null
+                                val peaks = remotePeaks ?: WaveformRepository.loadOrGenerateLocalWaveform(
                                     context = context,
                                     trackId = track.id,
                                     audioUri = track.uri,
                                     durationMs = track.durationMs,
                                 )
-                                val peaks = localPeaks ?: WaveformRepository.load(track.id, track.waveformUrl)
                                 waveformPeaks = peaks?.let(WaveformPeaks::copyOf)
                             }
                         }
@@ -389,7 +395,17 @@ private fun SoundoPlayerTimeline(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .semantics { contentDescription = seekLabel }
+                .semantics {
+                    contentDescription = seekLabel
+                    progressBarRangeInfo = ProgressBarRangeInfo(displayedRatio, 0f..1f)
+                    if (duration > 0L) {
+                        setProgress { target ->
+                            val clamped = target.coerceIn(0f, 1f)
+                            onSeek((clamped * duration).toLong().coerceIn(0L, duration))
+                            true
+                        }
+                    }
+                }
                 .testTag("player_seek")
                 .pointerInput(duration) {
                     if (duration <= 0L) return@pointerInput
