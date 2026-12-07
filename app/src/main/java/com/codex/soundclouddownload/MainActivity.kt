@@ -379,6 +379,9 @@ private fun SoundoApp() {
         SoundoSystemBars()
         var selectedTab by rememberSaveable { mutableStateOf(AppTab.Download) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
+        var showProDialog by rememberSaveable { mutableStateOf(false) }
+        val proStatus by com.gxbriel.soundo.pro.ProEntitlementRepository.status.collectAsState()
+        val isProActive = proStatus is com.gxbriel.soundo.pro.ProLicenseStatus.Pro
         var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
         var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
         val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -461,7 +464,11 @@ private fun SoundoApp() {
                         .padding(padding),
                 ) {
                     when (selectedTab) {
-                        AppTab.Download -> DownloadScreen(onSettingsClick = { showSettings = true })
+                        AppTab.Download -> DownloadScreen(
+                            onSettingsClick = { showSettings = true },
+                            isProActive = isProActive,
+                            onProClick = { showProDialog = true },
+                        )
                         AppTab.Library -> LibraryScreen(
                             onSettingsClick = { showSettings = true },
                             onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
@@ -481,7 +488,24 @@ private fun SoundoApp() {
             SettingsSheet(
                 language = language,
                 themeMode = themeMode,
+                isProActive = isProActive,
+                onOpenPro = {
+                    showSettings = false
+                    showProDialog = true
+                },
                 onDismiss = { showSettings = false },
+            )
+        }
+
+        if (showProDialog) {
+            com.gxbriel.soundo.ui.components.SoundoProDialog(
+                status = proStatus,
+                onBuyClick = { com.gxbriel.soundo.pro.ProEntitlementRepository.requestPurchase() },
+                onRestoreClick = { com.gxbriel.soundo.pro.ProEntitlementRepository.requestRestore() },
+                onDismiss = {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.clearNotice()
+                    showProDialog = false
+                },
             )
         }
     }
@@ -515,7 +539,11 @@ private object DownloadScreenState {
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun DownloadScreen(onSettingsClick: () -> Unit) {
+private fun DownloadScreen(
+    onSettingsClick: () -> Unit,
+    isProActive: Boolean = false,
+    onProClick: (() -> Unit)? = null,
+) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
@@ -732,6 +760,8 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
         // Top minimal brand header
         SoundoHeroHeader(
             onSettingsClick = onSettingsClick,
+            isProActive = isProActive,
+            onProClick = onProClick,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = SoundoSpacing.headerTopGap)
@@ -4282,6 +4312,8 @@ private fun ExpandedPlayerContent(
 private fun SettingsSheet(
     language: String,
     themeMode: AppThemeMode,
+    isProActive: Boolean,
+    onOpenPro: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -4312,6 +4344,39 @@ private fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
             SoundoSectionHeader(stringResource(R.string.settings), stringResource(R.string.settings_subtitle))
+
+            // SounDo PRO Entry
+            SettingsGroup(title = stringResource(R.string.pro_title)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(SoundoRadius.small))
+                        .clickable { onOpenPro() }
+                        .padding(vertical = SoundoSpacing.s, horizontal = SoundoSpacing.xs)
+                        .testTag("settings_pro_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.pro_title),
+                            style = SoundoTypography.cardTitle,
+                            color = SoundoColors.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(
+                                if (isProActive) R.string.pro_settings_subtitle_active else R.string.pro_settings_subtitle_free,
+                            ),
+                            style = SoundoTypography.bodySmall,
+                            color = SoundoColors.textSecondary,
+                        )
+                    }
+                    com.gxbriel.soundo.ui.components.HeaderProBadgeButton(
+                        isProActive = isProActive,
+                        onClick = onOpenPro,
+                    )
+                }
+            }
 
             // в”Ђв”Ђ Language Section в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
             SettingsGroup(title = stringResource(R.string.language)) {

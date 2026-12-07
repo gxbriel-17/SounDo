@@ -116,6 +116,8 @@ fun SoundoAtmosphericBackdrop(
 @Composable
 fun SoundoHeroHeader(
     onSettingsClick: () -> Unit,
+    isProActive: Boolean = false,
+    onProClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -136,7 +138,8 @@ fun SoundoHeroHeader(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
         ) {
             SoundoBrandEqualizerMark(modifier = Modifier.size(24.dp))
             Text(
@@ -147,7 +150,14 @@ fun SoundoHeroHeader(
                     letterSpacing = (-0.3).sp,
                 ),
                 color = SoundoColors.textPrimary,
+                maxLines = 1,
             )
+            if (onProClick != null) {
+                HeaderProBadgeButton(
+                    isProActive = isProActive,
+                    onClick = onProClick,
+                )
+            }
         }
 
         IconButton(
