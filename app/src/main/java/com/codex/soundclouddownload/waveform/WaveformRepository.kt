@@ -1,6 +1,7 @@
 package com.gxbriel.soundo.waveform
 
 import android.content.Context
+import android.net.Uri
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.network.SoundoNetworkDispatcher
 import kotlinx.coroutines.CancellationException
@@ -10,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -47,6 +49,7 @@ object WaveformRepository {
         }
     }
     private val inFlight = ConcurrentHashMap<String, Deferred<FloatArray?>>()
+    private val localGenerationSemaphore = Semaphore(permits = 1)
 
     private fun getFromMemory(key: String): FloatArray? = synchronized(memoryCache) { memoryCache[key] }
 
@@ -140,6 +143,47 @@ object WaveformRepository {
         } catch (t: Throwable) {
             AppLogger.w(TAG, "Waveform load failed for $id: ${t.message}")
             null
+        }
+    }
+
+    /**
+     * Loads a cached profile or derives it from a local audio file. Decoding runs
+     * on a dedicated background thread and only the compact peak array is cached.
+     */
+    suspend fun loadOrGenerateLocalWaveform(
+        context: Context,
+        trackId: String,
+        audioUri: Uri,
+        durationMs: Long = 0L,
+        targetBars: Int = DEFAULT_BARS,
+    ): FloatArray? = withContext(Dispatchers.IO) {
+        val id = trackId.trim()
+        if (id.isEmpty() || audioUri.scheme !in setOf("content", "file")) return@withContext null
+        val appContext = context.applicationContext
+        val bars = targetBars.coerceIn(MIN_BARS, MAX_BARS)
+        val key = cacheKey(id, bars)
+
+        getFromMemory(key)?.let { return@withContext it }
+        readFromDisk(appContext, key)?.let { diskPeaks ->
+            putInMemory(key, diskPeaks)
+            return@withContext diskPeaks
+        }
+
+        localGenerationSemaphore.acquire()
+        try {
+            getFromMemory(key)?.let { return@withContext it }
+            readFromDisk(appContext, key)?.let { diskPeaks ->
+                putInMemory(key, diskPeaks)
+                return@withContext diskPeaks
+            }
+
+            val peaks = LocalWaveformGenerator.generate(appContext, audioUri, durationMs, bars)
+                ?: return@withContext null
+            putInMemory(key, peaks)
+            writeToDisk(appContext, key, peaks)
+            peaks
+        } finally {
+            localGenerationSemaphore.release()
         }
     }
 
