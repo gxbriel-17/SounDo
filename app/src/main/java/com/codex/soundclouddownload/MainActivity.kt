@@ -4488,11 +4488,25 @@ private fun ProOfferSheet(isPro: Boolean, onDismiss: () -> Unit) {
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.l),
-            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+                .padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.m),
+            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        shape = RoundedCornerShape(SoundoRadius.pill),
+                        color = SoundoColors.primary.copy(alpha = 0.12f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = SoundoColors.primary, modifier = Modifier.size(16.dp))
+                            Text(stringResource(R.string.pro_one_time), style = SoundoTypography.meta.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.primary)
+                        }
+                    }
+                    Spacer(Modifier.height(SoundoSpacing.s))
                     Text(stringResource(R.string.pro_title), style = SoundoTypography.screenTitle, color = SoundoColors.textPrimary)
                     Text(stringResource(R.string.pro_tagline), style = SoundoTypography.body, color = SoundoColors.textSecondary)
                 }
@@ -4501,9 +4515,20 @@ private fun ProOfferSheet(isPro: Boolean, onDismiss: () -> Unit) {
                 }
             }
 
-            ProBenefit(stringResource(R.string.pro_benefit_no_ads_title), stringResource(R.string.pro_benefit_no_ads_body))
-            ProBenefit(stringResource(R.string.pro_benefit_lifetime_title), stringResource(R.string.pro_benefit_lifetime_body))
-            ProBenefit(stringResource(R.string.pro_benefit_support_title), stringResource(R.string.pro_benefit_support_body))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(SoundoRadius.medium),
+                color = SoundoColors.surfaceElevated,
+            ) {
+                Column(
+                    modifier = Modifier.padding(SoundoSpacing.m),
+                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                ) {
+                    ProBenefit(stringResource(R.string.pro_benefit_no_ads_title), stringResource(R.string.pro_benefit_no_ads_body))
+                    ProBenefit(stringResource(R.string.pro_benefit_lifetime_title), stringResource(R.string.pro_benefit_lifetime_body))
+                    ProBenefit(stringResource(R.string.pro_benefit_support_title), stringResource(R.string.pro_benefit_support_body))
+                }
+            }
 
             if (isPro) {
                 Surface(
@@ -4522,21 +4547,30 @@ private fun ProOfferSheet(isPro: Boolean, onDismiss: () -> Unit) {
                 Button(
                     onClick = { statusMessage = context.getString(R.string.pro_payment_unavailable) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("pro_purchase_button"),
-                    enabled = false,
-                    colors = ButtonDefaults.buttonColors(disabledContainerColor = SoundoColors.primary.copy(alpha = 0.30f)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SoundoColors.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                 ) {
-                    Text(stringResource(R.string.pro_buy_price), color = SoundoColors.textPrimary)
+                    Text(stringResource(R.string.pro_buy_price))
                 }
-                Text(stringResource(R.string.pro_one_time), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
-                Text(stringResource(R.string.pro_yookassa_notice), style = SoundoTypography.meta, color = SoundoColors.textSecondary)
+                statusMessage?.let {
+                    Text(it, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = SoundoTypography.meta, color = SoundoColors.primary)
+                }
+                Text(stringResource(R.string.pro_yookassa_notice), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
                 TextButton(
                     onClick = { statusMessage = context.getString(R.string.pro_restore_unavailable) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text(stringResource(R.string.pro_restore)) }
             }
 
-            Text(stringResource(R.string.pro_legal_unavailable), style = SoundoTypography.meta, color = SoundoColors.textSecondary)
-            statusMessage?.let { Text(it, style = SoundoTypography.meta, color = SoundoColors.primary) }
+            Text(
+                stringResource(R.string.pro_legal_unavailable),
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+                style = SoundoTypography.meta,
+                color = SoundoColors.textSecondary,
+            )
             Spacer(Modifier.height(SoundoSpacing.s))
         }
     }
@@ -4549,7 +4583,7 @@ private fun ProBenefit(title: String, description: String) {
         horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SoundoColors.primary, modifier = Modifier.size(22.dp))
+        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SoundoColors.primary, modifier = Modifier.size(22.dp).padding(top = 2.dp))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.textPrimary)
             Text(description, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
