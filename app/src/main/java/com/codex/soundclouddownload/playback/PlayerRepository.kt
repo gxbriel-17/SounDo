@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -144,7 +145,7 @@ object PlayerRepository {
             shuffleEnabled = false
             publishPlaybackControls()
             applyPlaybackModes(player)
-            persistQueue(context, startIndex, 0L)
+            persistQueue(context, startIndex, 0L, queueContentsChanged = true)
             player.setMediaItems(queueTracks.map { toMediaItem(it, context.applicationContext) }, startIndex, 0L)
             player.prepare()
             player.play()
@@ -168,7 +169,7 @@ object PlayerRepository {
             shuffleEnabled = shuffle
             publishPlaybackControls()
             applyPlaybackModes(player)
-            persistQueue(context, 0, 0L)
+            persistQueue(context, 0, 0L, queueContentsChanged = true)
             player.setMediaItems(nextQueue.map { toMediaItem(it, context.applicationContext) }, 0, 0L)
             player.prepare()
             player.play()
@@ -309,7 +310,7 @@ object PlayerRepository {
         if (requestedNextTrackId == trackId) requestedNextTrackId = null
         player.removeMediaItem(itemIndex)
         applyPlaybackModes(player)
-        persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true)
+        persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true, queueContentsChanged = true)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_QUEUE_REMOVE trackId=$trackId queueSize=${queue.size}")
     }
@@ -332,7 +333,7 @@ object PlayerRepository {
         player.moveMediaItem(fromIndex, toIndex)
         requestedNextTrackId = null
         applyPlaybackModes(player)
-        persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true)
+        persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true, queueContentsChanged = true)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_QUEUE_MOVE from=$fromIndex to=$toIndex")
     }
@@ -358,7 +359,7 @@ object PlayerRepository {
             updatedQueue.forEachIndexed { index, track ->
                 if (track.id == trackId) player.replaceMediaItem(index, toMediaItem(track, appContextRef))
             }
-            persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true)
+            persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true, queueContentsChanged = true)
             updateState(player)
         }
     }
@@ -405,7 +406,7 @@ object PlayerRepository {
         )
         _currentTrackState.value = CurrentTrackState()
         _playerProgressState.value = PlayerProgressState()
-        persistQueue(null, 0, 0L, force = true)
+        persistQueue(null, 0, 0L, force = true, queueContentsChanged = true)
         AppLogger.i(TAG, "PLAYER_QUEUE_CLEAR")
     }
 
@@ -511,7 +512,7 @@ object PlayerRepository {
         player.shuffleModeEnabled = false
         if (existing >= 0) player.moveMediaItem(existing, adjustedInsert)
         else player.addMediaItem(adjustedInsert, toMediaItem(track, context.applicationContext))
-        persistQueue(context, player.currentMediaItemIndex, player.currentPosition, force = true)
+        persistQueue(context, player.currentMediaItemIndex, player.currentPosition, force = true, queueContentsChanged = true)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_PLAY_NEXT trackId=${track.id}")
     }
@@ -525,7 +526,7 @@ object PlayerRepository {
         queue = queue + track
         originalQueue = originalQueue + track
         player.addMediaItem(toMediaItem(track, context.applicationContext))
-        persistQueue(context, player.currentMediaItemIndex, player.currentPosition, force = true)
+        persistQueue(context, player.currentMediaItemIndex, player.currentPosition, force = true, queueContentsChanged = true)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_ADD_TO_QUEUE trackId=${track.id}")
     }
@@ -543,7 +544,7 @@ object PlayerRepository {
         removedIndices.asReversed().forEach(player::removeMediaItem)
         if (queue.isEmpty()) player.stop()
         applyPlaybackModes(player)
-        persistQueue(null, player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition, force = true)
+        persistQueue(null, player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition, force = true, queueContentsChanged = true)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_FORGET_UNAVAILABLE_QUEUE removed=${removedIndices.size}")
     }
@@ -778,32 +779,41 @@ object PlayerRepository {
         }
     }
 
-    private fun persistQueue(context: Context?, index: Int, positionMs: Long, force: Boolean = false) {
+    private fun persistQueue(
+        context: Context?,
+        index: Int,
+        positionMs: Long,
+        force: Boolean = false,
+        queueContentsChanged: Boolean = false,
+    ) {
         val appContext = context?.applicationContext ?: appContextRef ?: return
         val persistedQueue = originalQueue.ifEmpty { queue }
-        val currentSignature = "${persistedQueue.size}:${persistedQueue.firstOrNull()?.id}:${persistedQueue.lastOrNull()?.id}:$shuffleEnabled:${repeatMode.name}"
-        val queueChanged = currentSignature != lastPersistedQueueSignature || index != lastPersistedIndex
-        if (!queueChanged && !force) return
+        val currentSignature = queueSignature(persistedQueue)
+        val shouldWriteQueue = queueContentsChanged || currentSignature != lastPersistedQueueSignature
+        val cursorChanged = index != lastPersistedIndex
+        if (!shouldWriteQueue && !cursorChanged && !force) return
 
         lastPersistedQueueSignature = currentSignature
         lastPersistedIndex = index
-        val array = JSONArray().apply {
-            persistedQueue.forEach { track ->
-                put(
-                    JSONObject().apply {
-                        put("id", track.id)
-                        put("title", track.title)
-                        put("artist", track.artist)
-                        put("uri", track.uri.toString())
-                        track.artworkUri?.let { put("artworkUri", it.toString()) }
-                        track.artworkUrl?.let { put("artworkUrl", it) }
-                    },
-                )
+        val editor = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (shouldWriteQueue) {
+            val array = JSONArray().apply {
+                persistedQueue.forEach { track ->
+                    put(
+                        JSONObject().apply {
+                            put("id", track.id)
+                            put("title", track.title)
+                            put("artist", track.artist)
+                            put("uri", track.uri.toString())
+                            track.artworkUri?.let { put("artworkUri", it.toString()) }
+                            track.artworkUrl?.let { put("artworkUrl", it) }
+                        },
+                    )
+                }
             }
+            editor.putString(KEY_QUEUE, array.toString())
         }
-        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_QUEUE, array.toString())
+        editor
             .putInt(KEY_INDEX, index)
             .putLong(KEY_POSITION, positionMs)
             .putBoolean(KEY_SHUFFLE, shuffleEnabled)
@@ -811,6 +821,9 @@ object PlayerRepository {
             .putString(KEY_PLAY_NEXT, requestedNextTrackId)
             .apply()
     }
+
+    private fun queueSignature(tracks: List<PlayableTrack>): String =
+        "${tracks.size}:${tracks.firstOrNull()?.id}:${tracks.lastOrNull()?.id}"
 
     private fun persistPlaybackPosition(
         player: Player,
@@ -847,29 +860,31 @@ object PlayerRepository {
     @Volatile
     private var appContextRef: Context? = null
 
-    private fun restoreQueue(context: Context, player: MediaController) {
+    private suspend fun restoreQueue(context: Context, player: MediaController) {
         appContextRef = context.applicationContext
         if (player.mediaItemCount > 0) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val restored = runCatching {
-            val array = JSONArray(prefs.getString(KEY_QUEUE, "[]") ?: "[]")
-            buildList {
-                for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    val uri = item.optString("uri").takeIf { it.isNotBlank() } ?: continue
-                    add(
-                        PlayableTrack(
-                            id = item.optString("id").ifBlank { uri },
-                            title = item.optString("title"),
-                            artist = item.optString("artist"),
-                            uri = Uri.parse(uri),
-                            artworkUri = item.optString("artworkUri").takeIf { it.isNotBlank() }?.let(Uri::parse),
-                            artworkUrl = item.optString("artworkUrl").takeIf { it.isNotBlank() },
-                        ),
-                    )
+        val restored = withContext(Dispatchers.IO) {
+            runCatching {
+                val array = JSONArray(prefs.getString(KEY_QUEUE, "[]") ?: "[]")
+                buildList {
+                    for (i in 0 until array.length()) {
+                        val item = array.optJSONObject(i) ?: continue
+                        val uri = item.optString("uri").takeIf { it.isNotBlank() } ?: continue
+                        add(
+                            PlayableTrack(
+                                id = item.optString("id").ifBlank { uri },
+                                title = item.optString("title"),
+                                artist = item.optString("artist"),
+                                uri = Uri.parse(uri),
+                                artworkUri = item.optString("artworkUri").takeIf { it.isNotBlank() }?.let(Uri::parse),
+                                artworkUrl = item.optString("artworkUrl").takeIf { it.isNotBlank() },
+                            ),
+                        )
+                    }
                 }
-            }
-        }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList())
+        }
         if (restored.isEmpty()) return
         originalQueue = restored
         shuffleEnabled = prefs.getBoolean(KEY_SHUFFLE, false)
@@ -880,6 +895,8 @@ object PlayerRepository {
         queue = restored
         requestedNextTrackId = prefs.getString(KEY_PLAY_NEXT, null)?.takeIf { id -> restored.any { it.id == id } }
         val index = prefs.getInt(KEY_INDEX, 0).coerceIn(0, restored.lastIndex)
+        lastPersistedQueueSignature = queueSignature(restored)
+        lastPersistedIndex = index
         val position = prefs.getLong(KEY_POSITION, 0L).coerceAtLeast(0L)
         applyPlaybackModes(player)
         player.setMediaItems(queue.map { toMediaItem(it, context.applicationContext) }, index, position)
