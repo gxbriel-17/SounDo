@@ -329,11 +329,6 @@ private data class ArtistUiModel(
 )
 
 class MainActivity : AppCompatActivity() {
-    override fun onStart() {
-        super.onStart()
-        PlayerRepository.connect(this)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         consumeSharedText(intent)
@@ -397,6 +392,9 @@ private fun SoundoApp() {
 
         LaunchedEffect(Unit) {
             withFrameNanos { }
+            if (BuildConfig.ENABLE_ADS) {
+                AdManager.initialize(context)
+            }
             PlayerRepository.connect(context)
             LibraryRepository.syncFromStorageAsync(context, force = true)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

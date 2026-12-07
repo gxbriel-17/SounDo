@@ -23,9 +23,6 @@ class SoundCloudDownloadApp : Application(), SingletonImageLoader.Factory {
         Log.i("SounDoApp", "Application started")
         AnalyticsManager.initialize(this)
         AdManager.enabled = BuildConfig.ENABLE_ADS
-        if (BuildConfig.ENABLE_ADS) {
-            AdManager.initialize(this)
-        }
     }
 
     override fun newImageLoader(context: coil3.PlatformContext): ImageLoader {
