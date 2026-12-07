@@ -85,7 +85,7 @@ object CrossSourceDeduplicator {
                     val durationMatch = if (dur1 != null && dur2 != null) {
                         abs(dur1 - dur2) <= 12L // within 12 seconds
                     } else {
-                        true
+                        false
                     }
 
                     if (variantsMatch && artistMatch && titleMatch && durationMatch) {
