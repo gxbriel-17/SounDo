@@ -6,14 +6,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -26,6 +25,7 @@ object SoundoMotion {
     const val FastMillis: Int = 120
     const val NormalMillis: Int = 200
     const val EmphasisMillis: Int = 280
+    const val AtmosphericMillis: Int = 450
     const val PressScale: Float = 0.97f
 
     val FastFloatSpec: androidx.compose.animation.core.FiniteAnimationSpec<Float> =
@@ -37,12 +37,12 @@ object SoundoMotion {
     val DpNormalSpec: AnimationSpec<Dp> = tween(durationMillis = NormalMillis, easing = FastOutSlowInEasing)
     val ColorNormalSpec: AnimationSpec<Color> = tween(durationMillis = NormalMillis, easing = FastOutSlowInEasing)
     val SpringLow: AnimationSpec<Float> = spring(stiffness = Spring.StiffnessMediumLow)
-    val PlayerSpring: AnimationSpec<Float> = spring(dampingRatio = 0.86f, stiffness = 400f)
+    val PlayerSpring: AnimationSpec<Float> = spring(dampingRatio = 0.86f, stiffness = 420f)
     val FluidPillSpring: AnimationSpec<Dp> = spring(dampingRatio = 0.78f, stiffness = 480f)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Spacing (identical scale to ЮтуДо)
+// Spacing
 // ─────────────────────────────────────────────────────────────────────────────
 object SoundoSpacing {
     val xs: Dp = 4.dp
@@ -64,9 +64,13 @@ object SoundoSpacing {
 // ─────────────────────────────────────────────────────────────────────────────
 object SoundoRadius {
     val small: Dp = 12.dp
+    val button: Dp = 14.dp
+    val card: Dp = 16.dp
     val medium: Dp = 18.dp
-    val large: Dp = 24.dp
     val artwork: Dp = 20.dp
+    val large: Dp = 24.dp
+    val sheet: Dp = 28.dp
+    val pill: Dp = 999.dp
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -79,68 +83,89 @@ object SoundoHeight {
     val settingsButton: Dp = 44.dp
     val listItem: Dp = 72.dp
     val bottomBar: Dp = 64.dp
+    val miniPlayer: Dp = 64.dp
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Color Schemes  (orange accent instead of ЮтуДо red)
+// Central Accent Tokens (swap here to re-theme accents globally)
+// ─────────────────────────────────────────────────────────────────────────────
+private object SoundoAccentTokens {
+    val darkPrimary = Color(0xFFFF6B2C)
+    val darkOnPrimary = Color(0xFF111115) // 6.63:1 WCAG AA
+    val darkPrimaryContainer = Color(0xFF4A1B00)
+    val darkOnPrimaryContainer = Color(0xFFFFDDCF)
+
+    val lightPrimary = Color(0xFFC8400C)
+    val lightOnPrimary = Color(0xFFFFFFFF) // 5.01:1 WCAG AA
+    val lightPrimaryContainer = Color(0xFFFFE3D7)
+    val lightOnPrimaryContainer = Color(0xFF7C2200)
+
+    val mintPrimary = Color(0xFF007A58)
+    val mintOnPrimary = Color(0xFFFFFFFF) // 5.35:1 WCAG AA
+    val mintPrimaryContainer = Color(0xFFCFF7EA)
+    val mintOnPrimaryContainer = Color(0xFF004D39)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Color Schemes
 // ─────────────────────────────────────────────────────────────────────────────
 val SoundoLightColorScheme = lightColorScheme(
-    background = Color(0xFFF6F2ED),
+    background = Color(0xFFF7F7FA),
     surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFF0ECE7),
-    surfaceDim = Color(0xFFE7E1DA),
+    surfaceVariant = Color(0xFFF0F0F5),
+    surfaceDim = Color(0xFFE5E5EC),
     surfaceBright = Color(0xFFFFFFFF),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF6F2ED),
-    surfaceContainer = Color(0xFFF0ECE7),
-    surfaceContainerHigh = Color(0xFFE7E1DA),
-    surfaceContainerHighest = Color(0xFFDED7D0),
-    surfaceTint = Color(0xFFFF6B2C),
+    surfaceContainerLow = Color(0xFFF7F7FA),
+    surfaceContainer = Color(0xFFF0F0F5),
+    surfaceContainerHigh = Color(0xFFE5E5EC),
+    surfaceContainerHighest = Color(0xFFDADAE3),
+    surfaceTint = SoundoAccentTokens.lightPrimary,
 
-    primary = Color(0xFFFF6B2C),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFE3D7),
-    onPrimaryContainer = Color(0xFF7C2200),
+    primary = SoundoAccentTokens.lightPrimary,
+    onPrimary = SoundoAccentTokens.lightOnPrimary,
+    primaryContainer = SoundoAccentTokens.lightPrimaryContainer,
+    onPrimaryContainer = SoundoAccentTokens.lightOnPrimaryContainer,
 
-    onBackground = Color(0xFF17181B),
-    onSurface = Color(0xFF17181B),
-    onSurfaceVariant = Color(0xFF65615D),
+    onBackground = Color(0xFF121216),
+    onSurface = Color(0xFF121216),
+    onSurfaceVariant = Color(0xFF5E5E6B),
 
-    outline = Color(0xFFD7CFC8),
-    outlineVariant = Color(0xFFE7E1DA),
+    outline = Color(0xFFD7D7E0),
+    outlineVariant = Color(0xFFE8E8EF),
 
-    error = Color(0xFFD92D3A),
+    error = Color(0xFFC62828),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFDE8E9),
     onErrorContainer = Color(0xFF801018),
 )
 
 val SoundoMintColorScheme = lightColorScheme(
-    background = Color(0xFFF4FAF8),
+    background = Color(0xFFF2FBF8),
     surface = Color(0xFFFFFFFF),
     surfaceVariant = Color(0xFFE7F4EF),
     surfaceDim = Color(0xFFD8EEE6),
     surfaceBright = Color(0xFFFFFFFF),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF4FAF8),
+    surfaceContainerLow = Color(0xFFF2FBF8),
     surfaceContainer = Color(0xFFE7F4EF),
     surfaceContainerHigh = Color(0xFFD8EEE6),
     surfaceContainerHighest = Color(0xFFCBE2D9),
-    surfaceTint = Color(0xFF00C896),
+    surfaceTint = SoundoAccentTokens.mintPrimary,
 
-    primary = Color(0xFF00C896),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFCFF7EA),
-    onPrimaryContainer = Color(0xFF004D39),
+    primary = SoundoAccentTokens.mintPrimary,
+    onPrimary = SoundoAccentTokens.mintOnPrimary,
+    primaryContainer = SoundoAccentTokens.mintPrimaryContainer,
+    onPrimaryContainer = SoundoAccentTokens.mintOnPrimaryContainer,
 
-    onBackground = Color(0xFF101820),
-    onSurface = Color(0xFF101820),
-    onSurfaceVariant = Color(0xFF5E6B69),
+    onBackground = Color(0xFF0F1F1A),
+    onSurface = Color(0xFF0F1F1A),
+    onSurfaceVariant = Color(0xFF4A665E),
 
     outline = Color(0xFFCDE2DB),
     outlineVariant = Color(0xFFD8EEE6),
 
-    error = Color(0xFFD92D3A),
+    error = Color(0xFFC62828),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFDE8E9),
     onErrorContainer = Color(0xFF801018),
@@ -148,30 +173,30 @@ val SoundoMintColorScheme = lightColorScheme(
 
 val SoundoDarkColorScheme = darkColorScheme(
     background = Color(0xFF0B0B0F),
-    surface = Color(0xFF15151B),
-    surfaceVariant = Color(0xFF1B1B22),
-    surfaceDim = Color(0xFF15151B),
+    surface = Color(0xFF14141A),
+    surfaceVariant = Color(0xFF1C1C24),
+    surfaceDim = Color(0xFF14141A),
     surfaceBright = Color(0xFF33333E),
     surfaceContainerLowest = Color(0xFF0B0B0F),
-    surfaceContainerLow = Color(0xFF15151B),
-    surfaceContainer = Color(0xFF1B1B22),
-    surfaceContainerHigh = Color(0xFF22222B),
-    surfaceContainerHighest = Color(0xFF2C2C36),
-    surfaceTint = Color(0xFFFF6B2C),
+    surfaceContainerLow = Color(0xFF14141A),
+    surfaceContainer = Color(0xFF1C1C24),
+    surfaceContainerHigh = Color(0xFF24242E),
+    surfaceContainerHighest = Color(0xFF2E2E3A),
+    surfaceTint = SoundoAccentTokens.darkPrimary,
 
-    primary = Color(0xFFFF6B2C),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF4A1B00),
-    onPrimaryContainer = Color(0xFFFFDDCF),
+    primary = SoundoAccentTokens.darkPrimary,
+    onPrimary = SoundoAccentTokens.darkOnPrimary,
+    primaryContainer = SoundoAccentTokens.darkPrimaryContainer,
+    onPrimaryContainer = SoundoAccentTokens.darkOnPrimaryContainer,
 
-    onBackground = Color(0xFFFFFFFF),
-    onSurface = Color(0xFFFFFFFF),
-    onSurfaceVariant = Color(0xFFB0B0BB),
+    onBackground = Color(0xFFF5F5F7),
+    onSurface = Color(0xFFF5F5F7),
+    onSurfaceVariant = Color(0xFFA0A0AC),
 
-    outline = Color(0xFF2F2F38),
-    outlineVariant = Color(0xFF22222B),
+    outline = Color(0xFF2D2D38),
+    outlineVariant = Color(0xFF22222C),
 
-    error = Color(0xFFFF6874),
+    error = Color(0xFFFF5A65),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFF421519),
     onErrorContainer = Color(0xFFFFDADD),
@@ -196,21 +221,28 @@ object SoundoColors {
     val surface: Color @Composable get() = MaterialTheme.colorScheme.surface
     val surfaceElevated: Color @Composable get() = MaterialTheme.colorScheme.surfaceVariant
     val surfaceStrong: Color @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+    val surfaceFloating: Color @Composable get() =
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isDarkTheme()) 0.92f else 0.94f)
     val sheetBackground: Color @Composable get() = MaterialTheme.colorScheme.surface
+    val scrimOverlay: Color @Composable get() =
+        if (isDarkTheme()) Color(0x9E000000) else Color(0x73000000)
 
-    // Accent
+    // Accent (all derived from MaterialTheme.colorScheme.primary for 1-point swap)
     val primary: Color @Composable get() = MaterialTheme.colorScheme.primary
     val primaryBright: Color @Composable get() = MaterialTheme.colorScheme.primary
     val primaryPressed: Color @Composable get() =
-        if (isDarkTheme()) Color(0xFFE05C24) else Color(0xFFE05818)
+        lerp(MaterialTheme.colorScheme.primary, Color.Black, 0.14f)
     val primaryContainer: Color @Composable get() = MaterialTheme.colorScheme.primaryContainer
     val onPrimary: Color @Composable get() = MaterialTheme.colorScheme.onPrimary
 
-    // Selected format row
+    // Selected / Disabled / Focus
     val selectedFormatBackground: Color @Composable get() =
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDarkTheme()) 0.5f else 0.35f)
+        MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkTheme()) 0.16f else 0.12f)
     val selectedFormatBorder: Color @Composable get() =
-        MaterialTheme.colorScheme.primary
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    val disabledContainer: Color @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+    val disabledContent: Color @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    val focusRing: Color @Composable get() = MaterialTheme.colorScheme.primary
 
     // Text
     val textPrimary: Color @Composable get() = MaterialTheme.colorScheme.onSurface
@@ -224,7 +256,7 @@ object SoundoColors {
     val outlineSubtle: Color @Composable get() = MaterialTheme.colorScheme.outlineVariant
 
     // Semantic
-    val success: Color @Composable get() = if (isDarkTheme()) Color(0xFF43C47A) else Color(0xFF168A4B)
+    val success: Color @Composable get() = if (isDarkTheme()) Color(0xFF2BD97F) else Color(0xFF1B873F)
     val successContainer: Color @Composable get() = if (isDarkTheme()) Color(0xFF163328) else Color(0xFFE2F7EB)
     val error: Color @Composable get() = MaterialTheme.colorScheme.error
     val errorContainer: Color @Composable get() = MaterialTheme.colorScheme.errorContainer
@@ -236,7 +268,7 @@ object SoundoColors {
     val segmentedUnselectedText: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
     // Bottom nav
-    val bottomNavContainer: Color @Composable get() = MaterialTheme.colorScheme.surface
+    val bottomNavContainer: Color @Composable get() = surfaceFloating
     val bottomNavSelectedPill: Color @Composable get() = MaterialTheme.colorScheme.primaryContainer
     val bottomNavSelectedText: Color @Composable get() = MaterialTheme.colorScheme.primary
     val bottomNavInactiveText: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
@@ -255,55 +287,67 @@ object SoundoColors {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Typography (same scale as ЮтуДо)
+// Typography (change headingFontFamily in one place to swap heading typeface)
 // ─────────────────────────────────────────────────────────────────────────────
 object SoundoTypography {
+    val headingFontFamily: FontFamily = FontFamily.SansSerif
+    val bodyFontFamily: FontFamily = FontFamily.SansSerif
+
     val screenTitle = TextStyle(
-        fontSize = 24.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.5).sp,
+        fontFamily = headingFontFamily,
+        fontSize = 26.sp,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = (-0.6).sp,
+        lineHeight = 32.sp,
     )
     val playerTitle = TextStyle(
-        fontSize = 20.sp,
+        fontFamily = headingFontFamily,
+        fontSize = 22.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp,
-        lineHeight = 26.sp,
+        letterSpacing = (-0.4).sp,
+        lineHeight = 28.sp,
     )
     val playerArtist = TextStyle(
+        fontFamily = bodyFontFamily,
         fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
         letterSpacing = (-0.1).sp,
         lineHeight = 20.sp,
     )
     val sectionTitle = TextStyle(
+        fontFamily = headingFontFamily,
         fontSize = 18.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.2).sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp,
     )
     val cardTitle = TextStyle(
+        fontFamily = headingFontFamily,
         fontSize = 15.sp,
         fontWeight = FontWeight.SemiBold,
         lineHeight = 20.sp,
     )
     val body = TextStyle(
+        fontFamily = bodyFontFamily,
         fontSize = 14.sp,
         fontWeight = FontWeight.Normal,
-        lineHeight = 18.sp,
+        lineHeight = 19.sp,
     )
     val bodySmall = TextStyle(
+        fontFamily = bodyFontFamily,
         fontSize = 13.sp,
         fontWeight = FontWeight.Normal,
-        lineHeight = 16.sp,
+        lineHeight = 17.sp,
     )
     val caption = TextStyle(
+        fontFamily = bodyFontFamily,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
         lineHeight = 16.sp,
     )
     val meta = TextStyle(
+        fontFamily = bodyFontFamily,
         fontSize = 11.sp,
         fontWeight = FontWeight.Normal,
         lineHeight = 15.sp,
     )
 }
-

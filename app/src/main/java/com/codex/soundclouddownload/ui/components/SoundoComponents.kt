@@ -223,7 +223,7 @@ fun SoundoHeader(
                                         style = TextStyle(
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White,
+                                            color = SoundoColors.onPrimary,
                                             textAlign = TextAlign.Center,
                                         ),
                                     )
@@ -350,28 +350,29 @@ fun SoundoBottomNavigationBar(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    downloadLabel: String = stringResource(R.string.download),
+    downloadLabel: String = stringResource(R.string.home_tab),
     libraryLabel: String = stringResource(R.string.library),
 ) {
     val view = LocalView.current
     val items = listOf(
-        NavItemData(downloadLabel, Icons.Rounded.DownloadForOffline),
+        NavItemData(downloadLabel, Icons.Rounded.Home),
         NavItemData(libraryLabel, Icons.Rounded.LibraryMusic),
     )
+    val pillShape = remember { RoundedCornerShape(32.dp) }
+    val innerPillShape = remember { RoundedCornerShape(26.dp) }
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .height(SoundoHeight.bottomBar),
-        shape = CircleShape,
-        color = SoundoColors.bottomNavContainer.copy(alpha = 0.94f),
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
-        border = BorderStroke(1.dp, SoundoColors.outlineSubtle.copy(alpha = 0.65f)),
+        shape = pillShape,
+        color = SoundoColors.bottomNavContainer.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+        shadowElevation = 12.dp,
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(6.dp),
+                .padding(5.dp),
         ) {
             val totalWidth = maxWidth
             val segmentWidth = totalWidth / items.size
@@ -385,14 +386,14 @@ fun SoundoBottomNavigationBar(
                     .offset(x = animatedOffset)
                     .width(segmentWidth)
                     .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(SoundoColors.bottomNavSelectedPill),
+                    .clip(innerPillShape)
+                    .background(SoundoColors.primary.copy(alpha = 0.14f)),
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 items.forEachIndexed { index, item ->
                     val selected = index == selectedIndex
                     val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.05f else 1.0f,
+                        targetValue = if (selected) 1.06f else 1.0f,
                         animationSpec = SoundoMotion.NormalFloatSpec,
                         label = "bottomNavIconScale$index",
                     )
@@ -400,7 +401,7 @@ fun SoundoBottomNavigationBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(CircleShape)
+                            .clip(innerPillShape)
                             .testTag("nav_tab_$index")
                             .semantics { contentDescription = item.title }
                             .clickable(
@@ -413,22 +414,28 @@ fun SoundoBottomNavigationBar(
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = item.title,
-                                tint = if (selected) SoundoColors.bottomNavSelectedText else SoundoColors.bottomNavInactiveText,
+                                tint = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .scale(iconScale),
                             )
-                            Spacer(Modifier.width(SoundoSpacing.s))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = item.title,
-                                style = SoundoTypography.body.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                style = SoundoTypography.meta.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
-                                color = if (selected) SoundoColors.bottomNavSelectedText else SoundoColors.bottomNavInactiveText,
+                                color = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -619,7 +626,7 @@ fun SoundoPrimaryButton(
             if (loading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(24.dp),
-                    color = Color.White,
+                    color = SoundoColors.onPrimary,
                     strokeWidth = 2.5.dp,
                 )
             } else {
@@ -628,7 +635,7 @@ fun SoundoPrimaryButton(
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = if (enabled) Color.White else SoundoColors.textDisabled,
+                            tint = if (enabled) SoundoColors.onPrimary else SoundoColors.textDisabled,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(Modifier.width(SoundoSpacing.s))
@@ -636,7 +643,7 @@ fun SoundoPrimaryButton(
                     Text(
                         text = text,
                         style = SoundoTypography.body.copy(fontWeight = FontWeight.Bold),
-                        color = if (enabled) Color.White else SoundoColors.textDisabled,
+                        color = if (enabled) SoundoColors.onPrimary else SoundoColors.textDisabled,
                     )
                 }
             }
@@ -1098,7 +1105,7 @@ fun SoundoFormatRow(
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = SoundoColors.onPrimary,
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -1979,3 +1986,38 @@ fun decodeDisplayName(raw: String): String =
     } catch (_: Exception) {
         raw
     }
+
+@Composable
+fun SoundoPillChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    Surface(
+        modifier = modifier.heightIn(min = 40.dp),
+        shape = RoundedCornerShape(SoundoRadius.pill),
+        color = if (selected) SoundoColors.primary else SoundoColors.surfaceElevated,
+        border = if (selected) null else BorderStroke(1.dp, SoundoColors.outlineSubtle),
+        onClick = {
+            SoundoHaptics.tap(view)
+            onClick()
+        },
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.s),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = SoundoTypography.caption.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) SoundoColors.onPrimary else SoundoColors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
