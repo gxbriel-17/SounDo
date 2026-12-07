@@ -598,8 +598,14 @@ object LibraryRepository {
         }
         _syncState.value = LibrarySyncState.SYNCING
         val startMs = SystemClock.elapsedRealtime()
+        var syncCompleted = false
         try {
-            val files = StorageManager.listSavedAudioFiles(context)
+            val scan = StorageManager.scanSavedAudioFilesForLibrary(context)
+            if (!scan.isComplete) {
+                AppLogger.w(TAG, "MEDIASTORE_SYNC_SKIPPED reason=${scan.failureReason ?: "incomplete_scan"}; library left unchanged")
+                return@withContext
+            }
+            val files = scan.files
             val playlists = StorageManager.listSavedPlaylists(context)
             val libraryDao = dao(context)
             val existingTracks = libraryDao.getTracks()
@@ -644,13 +650,10 @@ object LibraryRepository {
             }
             val existingIds = existingTracks.map { it.id }.toSet()
             val currentIds = tracks.map { it.id }.toSet()
-            val idsToDelete = existingIds - currentIds
-            if (currentIds.isEmpty()) {
-                if (existingTracks.isNotEmpty()) {
-                    libraryDao.deleteAllTracks()
-                }
-            } else if (idsToDelete.isNotEmpty()) {
-                libraryDao.deleteTracksNotIn(currentIds.toList())
+            val idsToDelete = tracksMissingFromStorageScan(existingIds, currentIds, scan.isComplete)
+            if (idsToDelete.isNotEmpty()) {
+                if (currentIds.isEmpty()) libraryDao.deleteAllTracks()
+                else libraryDao.deleteTracksNotIn(currentIds.toList())
             }
 
             val existingPlaylists = libraryDao.getPlaylists().associateBy { it.id }
@@ -674,8 +677,9 @@ object LibraryRepository {
             )
             cacheArtworkForSyncedItems(context, tracks, playlists.map { it.toEntity(null) })
             updateMediaStoreSnapshot(context)
+            syncCompleted = true
         } finally {
-            lastSyncAtMs = SystemClock.elapsedRealtime()
+            if (syncCompleted) lastSyncAtMs = SystemClock.elapsedRealtime()
             syncRunning.set(false)
             _syncState.value = LibrarySyncState.READY
         }
