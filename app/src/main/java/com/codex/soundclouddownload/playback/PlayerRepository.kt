@@ -778,38 +778,58 @@ object PlayerRepository {
         }
     }
 
-    private fun persistQueue(context: Context?, index: Int, positionMs: Long, force: Boolean = false) {
+    private fun persistQueue(
+        context: Context?,
+        index: Int,
+        positionMs: Long,
+        force: Boolean = false,
+        synchronous: Boolean = false,
+    ) {
         val appContext = context?.applicationContext ?: appContextRef ?: return
-        val persistedQueue = originalQueue.ifEmpty { queue }
+        val persistedQueue = originalQueue.ifEmpty { queue }.toList()
         val currentSignature = "${persistedQueue.size}:${persistedQueue.firstOrNull()?.id}:${persistedQueue.lastOrNull()?.id}:$shuffleEnabled:${repeatMode.name}"
         val queueChanged = currentSignature != lastPersistedQueueSignature || index != lastPersistedIndex
         if (!queueChanged && !force) return
 
         lastPersistedQueueSignature = currentSignature
         lastPersistedIndex = index
-        val array = JSONArray().apply {
-            persistedQueue.forEach { track ->
-                put(
-                    JSONObject().apply {
-                        put("id", track.id)
-                        put("title", track.title)
-                        put("artist", track.artist)
-                        put("uri", track.uri.toString())
-                        track.artworkUri?.let { put("artworkUri", it.toString()) }
-                        track.artworkUrl?.let { put("artworkUrl", it) }
-                    },
-                )
+        val shuffleSnapshot = shuffleEnabled
+        val repeatSnapshot = repeatMode.name
+        val playNextSnapshot = requestedNextTrackId
+
+        val writeBlock = {
+            val array = JSONArray().apply {
+                persistedQueue.forEach { track ->
+                    put(
+                        JSONObject().apply {
+                            put("id", track.id)
+                            put("title", track.title)
+                            put("artist", track.artist)
+                            put("uri", track.uri.toString())
+                            track.artworkUri?.let { put("artworkUri", it.toString()) }
+                            track.artworkUrl?.let { put("artworkUrl", it) }
+                        },
+                    )
+                }
+            }
+            val editor = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_QUEUE, array.toString())
+                .putInt(KEY_INDEX, index)
+                .putLong(KEY_POSITION, positionMs)
+                .putBoolean(KEY_SHUFFLE, shuffleSnapshot)
+                .putString(KEY_REPEAT_MODE, repeatSnapshot)
+                .putString(KEY_PLAY_NEXT, playNextSnapshot)
+            if (synchronous) editor.commit() else editor.apply()
+        }
+
+        if (synchronous) {
+            writeBlock()
+        } else {
+            scope.launch(Dispatchers.IO) {
+                runCatching { writeBlock() }
             }
         }
-        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_QUEUE, array.toString())
-            .putInt(KEY_INDEX, index)
-            .putLong(KEY_POSITION, positionMs)
-            .putBoolean(KEY_SHUFFLE, shuffleEnabled)
-            .putString(KEY_REPEAT_MODE, repeatMode.name)
-            .putString(KEY_PLAY_NEXT, requestedNextTrackId)
-            .apply()
     }
 
     private fun persistPlaybackPosition(

@@ -410,9 +410,16 @@ private fun SoundoApp() {
             }
         }
 
+        var lastLibrarySyncAtMs by remember { mutableStateOf(0L) }
         LaunchedEffect(selectedTab) {
             if (selectedTab == AppTab.Library) {
-                LibraryRepository.syncFromStorageAsync(context)
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastLibrarySyncAtMs >= 15_000L) {
+                    withFrameNanos { }
+                    delay(180)
+                    lastLibrarySyncAtMs = android.os.SystemClock.elapsedRealtime()
+                    LibraryRepository.syncFromStorageAsync(context)
+                }
             }
         }
 
@@ -427,9 +434,11 @@ private fun SoundoApp() {
             playerPresentation = PlayerPresentationState.COLLAPSED
         }
 
+        val tabStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         Box(modifier = Modifier.fillMaxSize()) {
             SoundoAnimatedAuroraBackground(
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
+                isActive = playerPresentation != PlayerPresentationState.EXPANDED,
                 modifier = Modifier.fillMaxSize(),
             )
             Scaffold(
@@ -473,18 +482,20 @@ private fun SoundoApp() {
                         .fillMaxSize()
                         .padding(padding),
                 ) {
-                    when (selectedTab) {
-                        AppTab.Download -> DownloadScreen(
-                            onSettingsClick = { showSettings = true },
-                            isProActive = isProActive,
-                            onProClick = { showProDialog = true },
-                        )
-                        AppTab.Library -> LibraryScreen(
-                            onSettingsClick = { showSettings = true },
-                            isProActive = isProActive,
-                            onProClick = { showProDialog = true },
-                            onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
-                        )
+                    tabStateHolder.SaveableStateProvider(selectedTab) {
+                        when (selectedTab) {
+                            AppTab.Download -> DownloadScreen(
+                                onSettingsClick = { showSettings = true },
+                                isProActive = isProActive,
+                                onProClick = { showProDialog = true },
+                            )
+                            AppTab.Library -> LibraryScreen(
+                                onSettingsClick = { showSettings = true },
+                                isProActive = isProActive,
+                                onProClick = { showProDialog = true },
+                                onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
+                            )
+                        }
                     }
                 }
             }
@@ -4094,8 +4105,11 @@ private fun ExpandedPlayerContent(
                 if (playerState.queue.isEmpty()) {
                     Text(stringResource(R.string.queue_sheet_empty), style = SoundoTypography.body, color = SoundoColors.textSecondary)
                 } else {
+                    val density = LocalDensity.current
+                    val queueArtSizePx = with(density) { 44.dp.roundToPx() }
+                    val queueImageLoader = rememberSoundoArtworkImageLoader(playerState.currentTrack?.artworkUri?.toString())
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s), modifier = Modifier.weight(1f, fill = false).heightIn(max = 420.dp)) {
-                        itemsIndexed(playerState.queue, key = { _, item -> item.id }) { index, item ->
+                        itemsIndexed(playerState.queue, key = { index, item -> "${item.id}_$index" }) { index, item ->
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(SoundoRadius.small),
@@ -4119,7 +4133,16 @@ private fun ExpandedPlayerContent(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (item.artworkUri != null) {
-                                            AsyncImage(model = item.artworkUri, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                            val artReq = remember(item.artworkUri, queueArtSizePx, context) {
+                                                stableSoundoArtworkRequest(
+                                                    context = context,
+                                                    url = item.artworkUri.toString(),
+                                                    contextName = "queue_row",
+                                                    targetSizePx = queueArtSizePx,
+                                                    crossfadeDurationMs = 0,
+                                                )
+                                            }
+                                            AsyncImage(model = artReq, imageLoader = queueImageLoader, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                         } else {
                                             Icon(Icons.Rounded.MusicNote, null, tint = SoundoColors.primary)
                                         }

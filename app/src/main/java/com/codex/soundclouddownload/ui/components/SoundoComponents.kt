@@ -43,6 +43,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
@@ -2039,6 +2041,7 @@ fun SoundoPillChip(
 fun SoundoAnimatedAuroraBackground(
     modifier: Modifier = Modifier,
     glowIntensity: Float = 1f,
+    isActive: Boolean = true,
 ) {
     val bg = SoundoColors.appBackground
     val accent = SoundoColors.primary
@@ -2067,98 +2070,112 @@ fun SoundoAnimatedAuroraBackground(
         else -> lerp(accent, Color(0xFFFF4D38), 0.50f).copy(alpha = 0.45f * intensity)
     }
 
-    val transition = rememberInfiniteTransition(label = "auroraBackground")
-    val drift1 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 8_500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "auroraDrift1",
-    )
-    val drift2 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 11_500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "auroraDrift2",
-    )
-    val drift3 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "auroraDrift3",
-    )
-
-    Canvas(modifier = modifier.background(baseBg)) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-
-        // Blob 1: rich accent wave
-        val c1 = Offset(
-            x = w * (0.86f - 0.52f * drift1),
-            y = h * (0.10f + 0.28f * drift2),
-        )
-        val r1 = w * 0.95f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to blobPrimary,
-                    0.42f to blobPrimary.copy(alpha = blobPrimary.alpha * 0.55f),
-                    1.0f to Color.Transparent,
-                ),
-                center = c1,
-                radius = r1,
+    val drift1: Float
+    val drift2: Float
+    val drift3: Float
+    if (isActive) {
+        val transition = rememberInfiniteTransition(label = "auroraBackground")
+        val d1 by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 8_500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
             ),
-            radius = r1,
-            center = c1,
+            label = "auroraDrift1",
         )
-
-        // Blob 2: warm/luminous mid glow
-        val c2 = Offset(
-            x = w * (0.10f + 0.56f * drift2),
-            y = h * (0.40f + 0.24f * drift3),
-        )
-        val r2 = w * 1.0f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to blobWarm,
-                    0.45f to blobWarm.copy(alpha = blobWarm.alpha * 0.50f),
-                    1.0f to Color.Transparent,
-                ),
-                center = c2,
-                radius = r2,
+        val d2 by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 11_500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
             ),
-            radius = r2,
-            center = c2,
+            label = "auroraDrift2",
         )
-
-        // Blob 3: deep lower gradient wave
-        val c3 = Offset(
-            x = w * (0.78f - 0.48f * drift3),
-            y = h * (0.86f - 0.24f * drift1),
-        )
-        val r3 = w * 1.05f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to blobDeep,
-                    0.48f to blobDeep.copy(alpha = blobDeep.alpha * 0.50f),
-                    1.0f to Color.Transparent,
-                ),
-                center = c3,
-                radius = r3,
+        val d3 by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
             ),
-            radius = r3,
-            center = c3,
+            label = "auroraDrift3",
         )
+        drift1 = d1
+        drift2 = d2
+        drift3 = d3
+    } else {
+        drift1 = 0.25f
+        drift2 = 0.5f
+        drift3 = 0.25f
     }
+
+    Box(
+        modifier = modifier
+            .background(baseBg)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) {
+                    return@drawWithCache onDrawBehind { }
+                }
+                val r1 = w * 0.95f
+                val r2 = w * 1.0f
+                val r3 = w * 1.05f
+                val brush1 = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to blobPrimary,
+                        0.42f to blobPrimary.copy(alpha = blobPrimary.alpha * 0.55f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = Offset.Zero,
+                    radius = r1,
+                )
+                val brush2 = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to blobWarm,
+                        0.45f to blobWarm.copy(alpha = blobWarm.alpha * 0.50f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = Offset.Zero,
+                    radius = r2,
+                )
+                val brush3 = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to blobDeep,
+                        0.48f to blobDeep.copy(alpha = blobDeep.alpha * 0.50f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = Offset.Zero,
+                    radius = r3,
+                )
+                onDrawBehind {
+                    withTransform({
+                        translate(
+                            left = w * (0.86f - 0.52f * drift1),
+                            top = h * (0.10f + 0.28f * drift2),
+                        )
+                    }) {
+                        drawCircle(brush = brush1, radius = r1, center = Offset.Zero)
+                    }
+                    withTransform({
+                        translate(
+                            left = w * (0.10f + 0.56f * drift2),
+                            top = h * (0.40f + 0.24f * drift3),
+                        )
+                    }) {
+                        drawCircle(brush = brush2, radius = r2, center = Offset.Zero)
+                    }
+                    withTransform({
+                        translate(
+                            left = w * (0.78f - 0.48f * drift3),
+                            top = h * (0.86f - 0.24f * drift1),
+                        )
+                    }) {
+                        drawCircle(brush = brush3, radius = r3, center = Offset.Zero)
+                    }
+                }
+            },
+    )
 }
