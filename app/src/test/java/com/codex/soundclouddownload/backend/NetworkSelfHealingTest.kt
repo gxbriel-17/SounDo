@@ -2,12 +2,15 @@ package com.gxbriel.soundo.backend
 
 import com.gxbriel.soundo.network.NetworkErrorClassifier
 import com.gxbriel.soundo.network.NetworkErrorClassifier.ErrorKind
+import com.gxbriel.soundo.network.NetworkRetryPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import javax.net.ssl.SSLHandshakeException
+import kotlinx.coroutines.CancellationException
 
 class NetworkSelfHealingTest {
 
@@ -19,48 +22,36 @@ class NetworkSelfHealingTest {
     }
 
     @Test
-    fun contentAndPermissionErrorsDoNotTriggerRouteFallback() {
+    fun contentRateLimitAndUnknownErrorsDoNotTriggerRouteFallback() {
         assertEquals(ErrorKind.CONTENT_ERROR, NetworkErrorClassifier.classify(RuntimeException("HTTP Error 404: Not Found")))
+        assertEquals(ErrorKind.CONTENT_ERROR, NetworkErrorClassifier.classify(RuntimeException("Unable to download webpage: HTTP Error 404: Not Found")))
         assertEquals(ErrorKind.CONTENT_ERROR, NetworkErrorClassifier.classify(RuntimeException("HTTP Error 403: Forbidden")))
         assertEquals(ErrorKind.CONTENT_ERROR, NetworkErrorClassifier.classify(RuntimeException("This track is private")))
         assertEquals(ErrorKind.CONTENT_ERROR, NetworkErrorClassifier.classify(RuntimeException("Geo restriction")))
+        assertEquals(ErrorKind.RATE_LIMIT, NetworkErrorClassifier.classify(RuntimeException("429 Too Many Requests")))
+        assertEquals(ErrorKind.UNKNOWN, NetworkErrorClassifier.classify(IllegalStateException("unexpected internal state")))
+        assertEquals(ErrorKind.CANCELLATION, NetworkErrorClassifier.classify(CancellationException("cancelled")))
     }
 
     @Test
-    fun simulatedPrimaryFailureFallsBackToBackupRoute() {
+    fun productionPolicyFallsBackOnlyForTransportFailures() {
         val routes = listOf("PRIMARY", "BACKUP_1", "BACKUP_2")
-        var attempts = 0
-        var succeededRoute: String? = null
-
-        for (route in routes) {
-            attempts++
-            if (route == "PRIMARY") {
-                val err = SocketTimeoutException("primary timed out")
-                if (NetworkErrorClassifier.classify(err) == ErrorKind.CONTENT_ERROR) break
-                continue
-            }
-            succeededRoute = route
-            break
-        }
-
-        assertEquals("BACKUP_1", succeededRoute)
-        assertEquals(2, attempts)
+        assertEquals(listOf("BACKUP_1", "BACKUP_2"), NetworkRetryPolicy.candidatesAfterFailure(routes, 0, SocketTimeoutException("primary timed out")))
+        assertTrue(NetworkRetryPolicy.candidatesAfterFailure(routes, 0, RuntimeException("wrapped HTTP 404 not found")).isEmpty())
+        assertTrue(NetworkRetryPolicy.candidatesAfterFailure(routes, 0, RuntimeException("429 Too Many Requests")).isEmpty())
+        assertTrue(NetworkRetryPolicy.candidatesAfterFailure(routes, 0, IllegalStateException("bug")).isEmpty())
     }
 
     @Test
-    fun simulatedExhaustionStopsAfterBoundedAttempts() {
-        val routes = listOf("PRIMARY", "BACKUP_1", "BACKUP_2")
-        var attempts = 0
-        var succeededRoute: String? = null
+    fun cancellationDoesNotAdvanceRetryPolicyOrRecordFailure() {
+        assertTrue(NetworkRetryPolicy.candidatesAfterFailure(listOf("A", "B"), 0, CancellationException()).isEmpty())
+    }
 
-        for (route in routes) {
-            attempts++
-            val err = SSLHandshakeException("blocked")
-            if (NetworkErrorClassifier.classify(err) == ErrorKind.CONTENT_ERROR) break
-        }
-
-        assertEquals(null, succeededRoute)
-        assertEquals(3, attempts)
-        assertNotEquals(0, attempts)
+    @Test
+    fun retryPolicyCapsAttemptsAndPreservesRouteOrder() {
+        val routes = listOf("PRIMARY", "BACKUP_1", "BACKUP_2", "BACKUP_3")
+        assertEquals(listOf("BACKUP_1", "BACKUP_2"), NetworkRetryPolicy.candidatesAfterFailure(routes, 0, SSLHandshakeException("blocked")))
+        assertTrue(NetworkRetryPolicy.candidatesAfterFailure(routes, 2, SocketTimeoutException("timeout")).isEmpty())
+        assertNotEquals(routes, NetworkRetryPolicy.candidatesAfterFailure(routes, 0, SSLHandshakeException("blocked")))
     }
 }

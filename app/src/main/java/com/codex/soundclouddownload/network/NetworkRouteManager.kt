@@ -9,6 +9,7 @@ import com.gxbriel.soundo.backend.SoundCloudStrategy
 import com.gxbriel.soundo.backend.SoundCloudStrategyRegistry
 import com.gxbriel.soundo.backend.TpwsEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -203,9 +204,10 @@ object NetworkRouteManager {
                 var lastError: Throwable? = null
                 for (candidate in candidates) {
                     AppLogger.i(TAG, "SC_ROUTE_ATTEMPT id=${candidate.id}")
-                    val proxyUrl = runCatching {
+                    val proxyUrl = try {
                         startProxy(candidate, context.applicationContext)
-                    }.getOrElse { error ->
+                    } catch (error: Throwable) {
+                        if (error is CancellationException || error is InterruptedException) throw error
                         lastError = error
                         RouteCacheManager.recordFailure(
                             context.applicationContext,

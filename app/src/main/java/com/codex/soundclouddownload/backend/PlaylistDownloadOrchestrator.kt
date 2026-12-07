@@ -7,11 +7,13 @@ import com.gxbriel.soundo.library.PlaylistDownloadTaskEntity
 import com.gxbriel.soundo.library.SoundoDatabase
 import com.gxbriel.soundo.network.ActiveRoute
 import com.gxbriel.soundo.network.NetworkRouteManager
+import com.gxbriel.soundo.network.NetworkRetryPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -667,8 +669,9 @@ object PlaylistDownloadOrchestrator {
             try {
                 return block()
             } catch (t: Throwable) {
+                if (t is CancellationException || t is InterruptedException) throw t
                 last = t
-                if (attempt < attempts - 1 && isTransientError(t)) {
+                if (attempt < attempts - 1 && NetworkRetryPolicy.shouldRetryOnSameRoute(t)) {
                     AppLogger.w(TAG, "SC_DOWNLOAD_RETRY attempt=${attempt + 1} label=$label reason=${t.message}")
                     delay(750L * (attempt + 1))
                 } else {
@@ -677,17 +680,6 @@ object PlaylistDownloadOrchestrator {
             }
         }
         throw last ?: IllegalStateException("retry failed for $label")
-    }
-
-    private fun isTransientError(t: Throwable): Boolean {
-        val raw = ((t.message ?: "") + " " + (t.cause?.message ?: "")).lowercase()
-        return raw.contains("timeout") ||
-            raw.contains("timed out") ||
-            raw.contains("network") ||
-            raw.contains("unreachable") ||
-            raw.contains("429") ||
-            raw.contains("too many requests") ||
-            raw.contains("socket closed")
     }
 
     private suspend fun updateItem(
