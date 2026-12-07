@@ -41,7 +41,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `textPrimary` / `bgPrimary` | 18.1:1 | 17.4:1 | 15.2:1 | Pass AAA |
 | `textSecondary` / `surfaceElevated` | 6.8:1 | 6.1:1 | 5.9:1 | Pass AA |
-| `onAccent` / `accentPrimary` | 6.63:1 (`#111115` on `#FF6B2C`) | 5.01:1 (`#FFFFFF` on `#C8400C`) | 5.18:1 (`#FFFFFF` on `#007A58`) | Pass AA |
+| `onAccent` / `accentPrimary` | 6.63:1 (`#111115` on `#FF6B2C`) | 5.01:1 (`#FFFFFF` on `#C8400C`) | 5.35:1 (`#FFFFFF` on `#007A58`) | Pass AA |
 | `error` / `surfaceElevated` | 5.4:1 | 5.6:1 | 5.6:1 | Pass AA |
 
 ### 2.3 Радиусы и Layout Metrics
