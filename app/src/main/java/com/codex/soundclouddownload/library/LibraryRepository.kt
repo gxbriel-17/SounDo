@@ -55,6 +55,7 @@ object LibraryRepository {
     private const val KEY_MEDIASTORE_GENERATION = "media_store_generation"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncRunning = AtomicBoolean(false)
+    private val syncRequestScheduled = AtomicBoolean(false)
     private val filesWithoutEmbeddedArtwork = ConcurrentHashMap.newKeySet<String>()
     private val _syncState = MutableStateFlow(LibrarySyncState.NOT_STARTED)
     val syncState: StateFlow<LibrarySyncState> = _syncState.asStateFlow()
@@ -510,16 +511,26 @@ object LibraryRepository {
 
     fun syncFromStorageAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
-        val now = SystemClock.elapsedRealtime()
-        if (syncRunning.get() || (!force && now - lastSyncAtMs < SYNC_COOLDOWN_MS)) {
-            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=${syncRunning.get()} ageMs=${now - lastSyncAtMs}")
+        if (!syncRequestScheduled.compareAndSet(false, true)) {
+            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED reason=request_already_scheduled")
             return
         }
-        if (!force && !isMediaStoreChanged(appContext)) {
-            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false reason=unchanged")
-            return
+        scope.launch {
+            try {
+                val now = SystemClock.elapsedRealtime()
+                if (syncRunning.get() || (!force && now - lastSyncAtMs < SYNC_COOLDOWN_MS)) {
+                    AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=${syncRunning.get()} ageMs=${now - lastSyncAtMs}")
+                    return@launch
+                }
+                if (!force && !isMediaStoreChanged(appContext)) {
+                    AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false reason=unchanged")
+                    return@launch
+                }
+                syncFromStorage(appContext)
+            } finally {
+                syncRequestScheduled.set(false)
+            }
         }
-        scope.launch { syncFromStorage(appContext) }
     }
 
     fun rememberSavedAudioAsync(
@@ -555,7 +566,7 @@ object LibraryRepository {
             AppLogger.i(TAG, "ROOM_INSERT_COMPLETE source=download trackId=${track.id} title=\"${track.title}\" durationMs=${track.durationMs}")
             AppLogger.i(TAG, "ROOM_INSERT_SUCCESS source=download trackId=${track.id} title=\"${track.title}\"")
             AppLogger.i(TAG, "LIBRARY_TRACK_UPSERT source=download title=\"${track.title}\" artworkLocal=${!track.localArtworkUri.isNullOrBlank()}")
-            syncFromStorage(appContext)
+            // The Room upsert above already adds this file; a full MediaStore scan per download is redundant.
         }
     }
 
