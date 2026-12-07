@@ -50,6 +50,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -62,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -241,7 +243,7 @@ fun SoundoPlayerControls(
                     key(track.id) {
                         val context = LocalContext.current
                         var waveformPeaks by remember(track.id) {
-                            mutableStateOf(WaveformRepository.getCachedSync(track.id))
+                            mutableStateOf(WaveformRepository.getCachedSync(track.id)?.let(::WaveformPeaks))
                         }
                         LaunchedEffect(track.id) {
                             if (waveformPeaks == null) {
@@ -250,7 +252,7 @@ fun SoundoPlayerControls(
                                     context = context,
                                     trackId = track.id,
                                     explicitWaveformUrl = fallbackUrl,
-                                )
+                                )?.let(::WaveformPeaks)
                             }
                         }
                         SoundoPlayerTimeline(state.positionMs, state.durationMs, waveformPeaks, onSeek)
@@ -360,12 +362,15 @@ private fun PlayerTool(
     }
 }
 
+@Immutable
+private class WaveformPeaks(val bars: FloatArray)
+
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun SoundoPlayerTimeline(
     positionMs: Long,
     durationMs: Long,
-    waveformPeaks: FloatArray?,
+    waveformPeaks: WaveformPeaks?,
     onSeek: (Long) -> Unit,
 ) {
     val view = LocalView.current
@@ -380,10 +385,11 @@ private fun SoundoPlayerTimeline(
     val displayedPosition = if (dragging) (dragRatio * duration).toLong() else position
     val seekLabel = stringResource(R.string.player_seek)
 
-    if (waveformPeaks != null && waveformPeaks.isNotEmpty()) {
+    val bars = waveformPeaks?.bars
+    if (bars != null && bars.isNotEmpty()) {
         val activeColor = SoundoColors.primary
         val inactiveColor = SoundoColors.outlineSubtle
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(44.dp)
@@ -430,30 +436,35 @@ private fun SoundoPlayerTimeline(
                             dragging = false
                         },
                     )
+                }
+                .drawWithCache {
+                    val count = bars.size
+                    val slotWidth = size.width / count.toFloat()
+                    val barWidth = (slotWidth * 0.62f).coerceAtLeast(1.5f)
+                    val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+                    val maxHeight = size.height
+                    val minHeight = (maxHeight * 0.12f).coerceAtLeast(3f)
+                    val xs = FloatArray(count) { i -> i * slotWidth + (slotWidth - barWidth) / 2f }
+                    val ys = FloatArray(count)
+                    val heights = FloatArray(count)
+                    for (i in 0 until count) {
+                        val h = (bars[i].coerceIn(0f, 1f) * maxHeight).coerceAtLeast(minHeight)
+                        heights[i] = h
+                        ys[i] = (maxHeight - h) / 2f
+                    }
+                    onDrawBehind {
+                        val activeCount = displayedRatio * count
+                        for (i in 0 until count) {
+                            drawRoundRect(
+                                color = if (i < activeCount) activeColor else inactiveColor,
+                                topLeft = Offset(xs[i], ys[i]),
+                                size = Size(barWidth, heights[i]),
+                                cornerRadius = corner,
+                            )
+                        }
+                    }
                 },
-        ) {
-            val count = waveformPeaks.size
-            val slotWidth = size.width / count.toFloat()
-            val barWidth = (slotWidth * 0.62f).coerceAtLeast(1.5f)
-            val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
-            val maxHeight = size.height
-            val minHeight = (maxHeight * 0.12f).coerceAtLeast(3f)
-            val activeCount = (displayedRatio * count)
-
-            for (i in 0 until count) {
-                val amp = waveformPeaks[i].coerceIn(0f, 1f)
-                val barHeight = (amp * maxHeight).coerceAtLeast(minHeight)
-                val x = i * slotWidth + (slotWidth - barWidth) / 2f
-                val y = (maxHeight - barHeight) / 2f
-                val color = if (i < activeCount) activeColor else inactiveColor
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(x, y),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = corner,
-                )
-            }
-        }
+        )
     } else {
         Slider(
             value = displayedRatio,
