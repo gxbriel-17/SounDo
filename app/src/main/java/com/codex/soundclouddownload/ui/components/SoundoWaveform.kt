@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -37,7 +38,9 @@ internal fun SoundoWaveform(
     val cursorColor = SoundoColors.textPrimary
 
     Canvas(
-        modifier = modifier.drawWithCache {
+        modifier = modifier
+            .clipToBounds()
+            .drawWithCache {
             val count = peaks.size
             if (count == 0) {
                 onDrawBehind { }

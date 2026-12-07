@@ -10,7 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -31,6 +34,8 @@ object WaveformRepository {
     private const val MEMORY_CACHE_ENTRIES = 256
     private const val REQUEST_TIMEOUT_SECONDS = 8L
     private const val MAX_REDIRECTS = 3
+    private const val TOTAL_FETCH_TIMEOUT_MS = 10_000L
+    private const val STREAM_CHUNK_BYTES = 8_192
 
     private val cache = WaveformSessionCache(
         maxEntries = MEMORY_CACHE_ENTRIES,
@@ -124,29 +129,45 @@ object WaveformRepository {
     private fun localCacheKey(trackId: String, audioUri: Uri, peakCount: Int): String =
         "local\u0000$trackId\u0000$audioUri\u0000$peakCount"
 
-    private suspend fun fetch(initialUrl: String, peakCount: Int): FloatArray? {
-        var url = initialUrl.toHttpUrlOrNull() ?: return null
-        repeat(MAX_REDIRECTS + 1) { redirectIndex ->
-            val response = executeCancellable(
-                client.newCall(Request.Builder().url(url).header("Accept", "application/json").build()),
-            )
-            response.use {
-                if (it.code in 300..399) {
-                    val location = it.header("Location") ?: return null
-                    val next = url.resolve(location) ?: return null
-                    if (redirectIndex == MAX_REDIRECTS || !isAllowedUrl(next.toString())) return null
-                    url = next
-                    return@repeat
+    private suspend fun fetch(initialUrl: String, peakCount: Int): FloatArray? =
+        withTimeoutOrNull(TOTAL_FETCH_TIMEOUT_MS) {
+            var url = initialUrl.toHttpUrlOrNull() ?: return@withTimeoutOrNull null
+            repeat(MAX_REDIRECTS + 1) { redirectIndex ->
+                currentCoroutineContext().ensureActive()
+                val response = executeCancellable(
+                    client.newCall(Request.Builder().url(url).header("Accept", "application/json").build()),
+                )
+                response.use {
+                    if (it.code in 300..399) {
+                        val location = it.header("Location") ?: return@withTimeoutOrNull null
+                        val next = url.resolve(location) ?: return@withTimeoutOrNull null
+                        if (redirectIndex == MAX_REDIRECTS || !isAllowedUrl(next.toString())) return@withTimeoutOrNull null
+                        url = next
+                        return@repeat
+                    }
+                    if (!it.isSuccessful || it.request.url.host !in setOf("wave.sndcdn.com", "wis.sndcdn.com")) {
+                        return@withTimeoutOrNull null
+                    }
+                    val body = it.body ?: return@withTimeoutOrNull null
+                    if (body.contentLength() > WaveformData.MAX_JSON_BYTES) return@withTimeoutOrNull null
+                    val json = readBoundedUtf8(body.source(), WaveformData.MAX_JSON_BYTES) ?: return@withTimeoutOrNull null
+                    return@withTimeoutOrNull WaveformData.parse(json, peakCount)
                 }
-                if (!it.isSuccessful || it.request.url.host !in setOf("wave.sndcdn.com", "wis.sndcdn.com")) return null
-                val body = it.body ?: return null
-                if (body.contentLength() > WaveformData.MAX_JSON_BYTES) return null
-                val bytes = body.source().readByteArray(WaveformData.MAX_JSON_BYTES.toLong() + 1)
-                if (bytes.size > WaveformData.MAX_JSON_BYTES) return null
-                return WaveformData.parse(bytes.toString(Charsets.UTF_8), peakCount)
             }
+            null
         }
-        return null
+
+    private suspend fun readBoundedUtf8(source: okio.BufferedSource, maxBytes: Int): String? {
+        val out = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(STREAM_CHUNK_BYTES)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val read = source.read(chunk, 0, chunk.size)
+            if (read == -1) break
+            if (out.size() + read > maxBytes) return null
+            out.write(chunk, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     private suspend fun executeCancellable(call: Call): Response = suspendCancellableCoroutine { continuation ->
