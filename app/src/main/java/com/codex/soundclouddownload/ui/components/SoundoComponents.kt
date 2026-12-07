@@ -732,8 +732,9 @@ fun SoundoActionCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(SoundoRadius.medium),
-        color = SoundoColors.surface,
+        shape = RoundedCornerShape(SoundoRadius.large),
+        color = SoundoColors.surface.copy(alpha = if (isDarkTheme()) 0.78f else 0.84f),
+        border = BorderStroke(1.dp, SoundoColors.outlineSubtle.copy(alpha = 0.45f)),
         tonalElevation = 2.dp,
     ) {
         Column(
@@ -2032,18 +2033,33 @@ fun SoundoAnimatedAuroraBackground(
     val bg = SoundoColors.appBackground
     val accent = SoundoColors.primary
     val isDark = isDarkTheme()
+    val isMint = !isDark && MaterialTheme.colorScheme.background == SoundoMintColorScheme.background
 
-    val blobPrimary = accent.copy(alpha = if (isDark) 0.24f else 0.14f)
-    val blobWarm = lerp(accent, Color(0xFFFFB347), 0.35f).copy(alpha = if (isDark) 0.18f else 0.11f)
-    val blobDeep = lerp(accent, if (isDark) Color(0xFF8C1D40) else bg, 0.42f)
-        .copy(alpha = if (isDark) 0.20f else 0.12f)
+    val baseBg = if (isMint) lerp(bg, accent, 0.14f) else bg
+    val blobPrimary = accent.copy(
+        alpha = when {
+            isDark -> 0.46f
+            isMint -> 0.50f
+            else -> 0.44f
+        },
+    )
+    val blobWarm = when {
+        isDark -> lerp(accent, Color(0xFFFFC168), 0.42f).copy(alpha = 0.34f)
+        isMint -> lerp(accent, Color(0xFF7BE8CE), 0.50f).copy(alpha = 0.46f)
+        else -> lerp(accent, Color(0xFFFFA97A), 0.45f).copy(alpha = 0.42f)
+    }
+    val blobDeep = when {
+        isDark -> lerp(accent, Color(0xFF6E1200), 0.55f).copy(alpha = 0.40f)
+        isMint -> lerp(accent, Color(0xFF0A3D31), 0.45f).copy(alpha = 0.38f)
+        else -> lerp(accent, Color(0xFFFFD8C2), 0.50f).copy(alpha = 0.35f)
+    }
 
     val transition = rememberInfiniteTransition(label = "auroraBackground")
     val drift1 by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9_500, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 8_500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "auroraDrift1",
@@ -2052,7 +2068,7 @@ fun SoundoAnimatedAuroraBackground(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12_500, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 11_500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "auroraDrift2",
@@ -2061,28 +2077,28 @@ fun SoundoAnimatedAuroraBackground(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 15_000, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "auroraDrift3",
     )
 
-    Canvas(modifier = modifier.background(bg)) {
+    Canvas(modifier = modifier.background(baseBg)) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        // Blob 1: top-right drifting toward center-left
+        // Blob 1: rich accent wave
         val c1 = Offset(
-            x = w * (0.82f - 0.34f * drift1),
-            y = h * (0.14f + 0.18f * drift2),
+            x = w * (0.86f - 0.52f * drift1),
+            y = h * (0.10f + 0.28f * drift2),
         )
-        val r1 = w * 0.85f
+        val r1 = w * 0.95f
         drawCircle(
             brush = Brush.radialGradient(
                 colorStops = arrayOf(
                     0.0f to blobPrimary,
-                    0.45f to blobPrimary.copy(alpha = blobPrimary.alpha * 0.45f),
+                    0.42f to blobPrimary.copy(alpha = blobPrimary.alpha * 0.55f),
                     1.0f to Color.Transparent,
                 ),
                 center = c1,
@@ -2092,17 +2108,17 @@ fun SoundoAnimatedAuroraBackground(
             center = c1,
         )
 
-        // Blob 2: mid-left warm glow drifting smoothly
+        // Blob 2: warm/luminous mid glow
         val c2 = Offset(
-            x = w * (0.15f + 0.38f * drift2),
-            y = h * (0.42f + 0.16f * drift3),
+            x = w * (0.10f + 0.56f * drift2),
+            y = h * (0.40f + 0.24f * drift3),
         )
-        val r2 = w * 0.90f
+        val r2 = w * 1.0f
         drawCircle(
             brush = Brush.radialGradient(
                 colorStops = arrayOf(
                     0.0f to blobWarm,
-                    0.50f to blobWarm.copy(alpha = blobWarm.alpha * 0.4f),
+                    0.45f to blobWarm.copy(alpha = blobWarm.alpha * 0.50f),
                     1.0f to Color.Transparent,
                 ),
                 center = c2,
@@ -2112,17 +2128,17 @@ fun SoundoAnimatedAuroraBackground(
             center = c2,
         )
 
-        // Blob 3: lower atmospheric glow
+        // Blob 3: deep lower gradient wave
         val c3 = Offset(
-            x = w * (0.65f - 0.30f * drift3),
-            y = h * (0.82f - 0.15f * drift1),
+            x = w * (0.78f - 0.48f * drift3),
+            y = h * (0.86f - 0.24f * drift1),
         )
-        val r3 = w * 0.95f
+        val r3 = w * 1.05f
         drawCircle(
             brush = Brush.radialGradient(
                 colorStops = arrayOf(
                     0.0f to blobDeep,
-                    0.50f to blobDeep.copy(alpha = blobDeep.alpha * 0.4f),
+                    0.48f to blobDeep.copy(alpha = blobDeep.alpha * 0.50f),
                     1.0f to Color.Transparent,
                 ),
                 center = c3,
