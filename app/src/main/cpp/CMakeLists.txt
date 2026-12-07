@@ -41,16 +41,16 @@ target_link_libraries(
 # 3. ByeDPI (ciadpi) native executable
 add_executable(
     ciadpi
-    byedpi/main.c
-    byedpi/conev.c
-    byedpi/desync.c
-    byedpi/extend.c
-    byedpi/mpool.c
-    byedpi/packets.c
-    byedpi/proxy.c
+    third_party/byedpi/main.c
+    third_party/byedpi/conev.c
+    third_party/byedpi/desync.c
+    third_party/byedpi/extend.c
+    third_party/byedpi/mpool.c
+    third_party/byedpi/packets.c
+    third_party/byedpi/proxy.c
 )
 
-target_include_directories(ciadpi PRIVATE byedpi)
+target_include_directories(ciadpi PRIVATE third_party/byedpi)
 target_link_libraries(
     ciadpi
     ${log-lib}

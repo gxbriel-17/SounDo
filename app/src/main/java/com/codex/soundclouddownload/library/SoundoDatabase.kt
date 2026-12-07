@@ -156,7 +156,44 @@ abstract class SoundoDatabase : RoomDatabase() {
                 db.execSQL("DROP TABLE migration_track_id_map")
                 db.execSQL(
                     """
-                    CREATE UNIQUE INDEX IF NOT EXISTS index_tracks_fileUri ON tracks(fileUri)
+                    CREATE TABLE tracks_new (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        soundcloudId TEXT,
+                        title TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        localArtworkUri TEXT,
+                        fileUri TEXT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        relativePath TEXT,
+                        bytes INTEGER NOT NULL,
+                        durationMs INTEGER NOT NULL,
+                        sourceUrl TEXT,
+                        downloadState TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO tracks_new (
+                        id, soundcloudId, title, artist, artworkUrl, localArtworkUri,
+                        fileUri, displayName, relativePath, bytes, durationMs, sourceUrl,
+                        downloadState, createdAt, updatedAt
+                    )
+                    SELECT
+                        id, soundcloudId, title, artist, artworkUrl, localArtworkUri,
+                        fileUri, displayName, relativePath, bytes, durationMs, sourceUrl,
+                        downloadState, createdAt, updatedAt
+                    FROM tracks
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE tracks")
+                db.execSQL("ALTER TABLE tracks_new RENAME TO tracks")
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX index_tracks_fileUri ON tracks(fileUri)
                     """.trimIndent(),
                 )
             }
@@ -202,7 +239,7 @@ abstract class SoundoDatabase : RoomDatabase() {
             }
         }
 
-        internal val ALL_MIGRATIONS = arrayOf(
+        val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
             MIGRATION_3_4,

@@ -48,9 +48,9 @@ class SoundoDatabaseMigrationTest {
     fun deduplicatesTracksAndMergesPlaylistLinksDuringVersionFourMigration() {
         val dbName = "migration_v4_to_v5_${System.nanoTime()}"
         helper.createDatabase(dbName, 4).apply {
-            execSQL(trackInsert("keeper", "content://media/shared", "First"))
-            execSQL(trackInsert("duplicate", "content://media/shared", "Duplicate"))
-            execSQL(trackInsert("other", "content://media/other", "Other"))
+            execSQL(trackInsert("keeper", "content://media/shared", "First", includeDownloadState = true))
+            execSQL(trackInsert("duplicate", "content://media/shared", "Duplicate", includeDownloadState = true))
+            execSQL(trackInsert("other", "content://media/other", "Other", includeDownloadState = true))
             execSQL(playlistInsert("playlist"))
             execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('playlist', 'keeper', 6)")
             execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('playlist', 'duplicate', 3)")
@@ -76,8 +76,11 @@ class SoundoDatabaseMigrationTest {
         }
     }
 
-    private fun trackInsert(id: String, uri: String, title: String): String =
-        """INSERT INTO tracks (id, soundcloudId, title, artist, artworkUrl, localArtworkUri, fileUri, displayName, relativePath, bytes, durationMs, sourceUrl, createdAt, updatedAt) VALUES ('$id', NULL, '$title', 'Artist', NULL, NULL, '$uri', '$title.mp3', NULL, 123, 456, NULL, 1, 2)"""
+    private fun trackInsert(id: String, uri: String, title: String, includeDownloadState: Boolean = false): String {
+        val downloadStateColumn = if (includeDownloadState) ", downloadState" else ""
+        val downloadStateValue = if (includeDownloadState) ", 'DOWNLOADED'" else ""
+        return """INSERT INTO tracks (id, soundcloudId, title, artist, artworkUrl, localArtworkUri, fileUri, displayName, relativePath, bytes, durationMs, sourceUrl$downloadStateColumn, createdAt, updatedAt) VALUES ('$id', NULL, '$title', 'Artist', NULL, NULL, '$uri', '$title.mp3', NULL, 123, 456, NULL$downloadStateValue, 1, 2)"""
+    }
 
     private fun playlistInsert(id: String): String =
         """INSERT INTO playlists (id, title, coverUrl, localCoverUri, trackCount, succeeded, failed, previewTracksJson, updatedAtMs) VALUES ('$id', 'Playlist', NULL, NULL, 1, 1, 0, '[]', 1)"""
