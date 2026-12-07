@@ -70,5 +70,30 @@ class CrossSourceDeduplicatorTest {
         val deduplicated = CrossSourceDeduplicator.deduplicate(listOf(origTrack, remixTrack))
         assertEquals("Should keep remix as a distinct entry", 2, deduplicated.size)
     }
+
+    @Test
+    fun `unknown duration does not falsely deduplicate tracks`() {
+        val knownDurationTrack = TrackSearchResult(
+            id = "sc_known",
+            source = SearchSource.SOUNDCLOUD,
+            title = "Ветер",
+            artist = "madk1d",
+            canonicalUrl = "https://soundcloud.com/madk1d/veter",
+            durationMs = 150_000L,
+            artworkUrl = null,
+        )
+        val unknownDurationTrack = TrackSearchResult(
+            id = "rt_unknown",
+            source = SearchSource.RUTUBE,
+            title = "Ветер",
+            artist = "madk1d",
+            canonicalUrl = "https://rutube.ru/video/abc",
+            durationMs = null,
+            artworkUrl = null,
+        )
+
+        val deduplicated = CrossSourceDeduplicator.deduplicate(listOf(knownDurationTrack, unknownDurationTrack))
+        assertEquals("Tracks with unknown duration must not be merged as duplicates", 2, deduplicated.size)
+    }
 }
 

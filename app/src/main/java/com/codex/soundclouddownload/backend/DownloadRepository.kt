@@ -183,9 +183,12 @@ object DownloadRepository {
                 val hm = hitmo.await()
                 val rt = rutube.await()
                 if (generation != searchGeneration) return@supervisorScope
-                val hmResults = rankSearchResults(query, hm.getOrDefault(emptyList())).take(5)
-                val rtResults = rankSearchResults(query, rt.getOrDefault(emptyList())).take(5)
-                val earlyCombined = (hmResults + rtResults).distinctBy { it.canonicalUrl }
+                val hmResults = hm.getOrDefault(emptyList()).take(5)
+                val rtResults = rt.getOrDefault(emptyList()).take(5)
+                val earlyCombined = com.gxbriel.soundo.search.GlobalSearchMerger.mergeAndRank(
+                    query = query,
+                    providerResults = listOf(hmResults, rtResults),
+                ).take(10)
                 _searchState.value = TrackSearchState(
                     query = query,
                     status = if (earlyCombined.isNotEmpty()) SearchStatus.PARTIAL_RESULTS else SearchStatus.SEARCHING,
@@ -196,9 +199,10 @@ object DownloadRepository {
                 val sc = soundcloud.await()
                 if (generation != searchGeneration) return@supervisorScope
                 val scResults = sc.getOrDefault(emptyList()).take(5)
-                val rawCombined = (hmResults + scResults + rtResults).distinctBy { it.canonicalUrl }
-                val deduplicated = com.gxbriel.soundo.search.CrossSourceDeduplicator.deduplicate(rawCombined)
-                val merged = rankSearchResults(query, deduplicated).take(15)
+                val merged = com.gxbriel.soundo.search.GlobalSearchMerger.mergeAndRank(
+                    query = query,
+                    providerResults = listOf(hmResults, scResults, rtResults),
+                ).take(15)
                 val status = when {
                     merged.isNotEmpty() -> SearchStatus.RESULTS
                     rt.isFailure && sc.isFailure && hm.isFailure -> SearchStatus.ERROR
@@ -207,24 +211,6 @@ object DownloadRepository {
                 _searchState.value = TrackSearchState(query, status, merged, false, if (status == SearchStatus.ERROR) "Не удалось выполнить поиск" else null)
             }
         }
-    }
-
-    private fun rankSearchResults(query: String, results: List<TrackSearchResult>): List<TrackSearchResult> {
-        if (results.isEmpty()) return emptyList()
-        val candidateTracks = results.map { r ->
-            com.gxbriel.soundo.search.SoundCloudSearchTrack(
-                id = r.id,
-                title = r.title,
-                uploader = com.gxbriel.soundo.search.SoundCloudSearchUser(id = r.id, username = r.artist),
-                canonicalUrl = r.canonicalUrl,
-                durationMs = r.durationMs,
-                artworkUrl = r.artworkUrl,
-            )
-        }
-        val intent = com.gxbriel.soundo.search.QueryIntentAnalyzer.analyze(query)
-        val ranked = com.gxbriel.soundo.search.UniversalSearchRanker.rank(query, candidateTracks, intent)
-        val candidateMap = results.associateBy { it.canonicalUrl }
-        return ranked.mapNotNull { candidateMap[it.track.canonicalUrl] }
     }
 
 
