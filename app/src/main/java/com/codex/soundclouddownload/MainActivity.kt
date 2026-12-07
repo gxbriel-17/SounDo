@@ -226,6 +226,7 @@ import com.gxbriel.soundo.playback.PlayerUiState
 import com.gxbriel.soundo.playback.RepeatMode
 import com.gxbriel.soundo.ui.NetworkLabScreen
 import com.gxbriel.soundo.ui.components.SoundoActionCard
+import com.gxbriel.soundo.ui.components.SoundoAnimatedAuroraBackground
 import com.gxbriel.soundo.ui.components.SoundoArtworkImageLoaders
 import com.gxbriel.soundo.ui.components.SoundoBottomNavigationBar
 import com.gxbriel.soundo.ui.components.SoundoEmptyRecentHint
@@ -402,13 +403,14 @@ private fun SoundoApp() {
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
+            SoundoAnimatedAuroraBackground(modifier = Modifier.fillMaxSize())
             Scaffold(
-                containerColor = SoundoColors.appBackground,
+                containerColor = Color.Transparent,
                 bottomBar = {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(SoundoColors.appBackground)
+                            .background(Color.Transparent)
                             .testTag("bottom_chrome")
                             .onSizeChanged { bottomChromeHeightPx = it.height }
                             .navigationBarsPadding()

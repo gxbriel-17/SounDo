@@ -6,6 +6,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,6 +21,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -43,8 +46,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -362,8 +368,9 @@ fun SoundoBottomNavigationBar(
         modifier = modifier
             .fillMaxWidth()
             .height(SoundoHeight.bottomBar),
-        shape = RoundedCornerShape(SoundoRadius.large),
+        shape = RoundedCornerShape(SoundoRadius.pill),
         color = SoundoColors.bottomNavContainer,
+        border = BorderStroke(1.dp, SoundoColors.outlineSubtle.copy(alpha = 0.45f)),
         tonalElevation = 10.dp,
     ) {
         BoxWithConstraints(
@@ -383,7 +390,7 @@ fun SoundoBottomNavigationBar(
                     .offset(x = animatedOffset)
                     .width(segmentWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(SoundoRadius.medium))
+                    .clip(RoundedCornerShape(SoundoRadius.pill))
                     .background(SoundoColors.bottomNavSelectedPill),
             )
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -2009,5 +2016,119 @@ fun SoundoPillChip(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/**
+ * Lightweight, GPU-friendly animated aurora background with smoothly drifting blurred
+ * gradient blobs. Colors derive from [SoundoColors.primary] so re-theming accents
+ * updates the background automatically. Safe for Android 7+ (no RenderEffect blur).
+ */
+@Composable
+fun SoundoAnimatedAuroraBackground(
+    modifier: Modifier = Modifier,
+) {
+    val bg = SoundoColors.appBackground
+    val accent = SoundoColors.primary
+    val isDark = isDarkTheme()
+
+    val blobPrimary = accent.copy(alpha = if (isDark) 0.24f else 0.14f)
+    val blobWarm = lerp(accent, Color(0xFFFFB347), 0.35f).copy(alpha = if (isDark) 0.18f else 0.11f)
+    val blobDeep = lerp(accent, if (isDark) Color(0xFF8C1D40) else bg, 0.42f)
+        .copy(alpha = if (isDark) 0.20f else 0.12f)
+
+    val transition = rememberInfiniteTransition(label = "auroraBackground")
+    val drift1 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9_500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift1",
+    )
+    val drift2 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 12_500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift2",
+    )
+    val drift3 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 15_000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift3",
+    )
+
+    Canvas(modifier = modifier.background(bg)) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        // Blob 1: top-right drifting toward center-left
+        val c1 = Offset(
+            x = w * (0.82f - 0.34f * drift1),
+            y = h * (0.14f + 0.18f * drift2),
+        )
+        val r1 = w * 0.85f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to blobPrimary,
+                    0.45f to blobPrimary.copy(alpha = blobPrimary.alpha * 0.45f),
+                    1.0f to Color.Transparent,
+                ),
+                center = c1,
+                radius = r1,
+            ),
+            radius = r1,
+            center = c1,
+        )
+
+        // Blob 2: mid-left warm glow drifting smoothly
+        val c2 = Offset(
+            x = w * (0.15f + 0.38f * drift2),
+            y = h * (0.42f + 0.16f * drift3),
+        )
+        val r2 = w * 0.90f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to blobWarm,
+                    0.50f to blobWarm.copy(alpha = blobWarm.alpha * 0.4f),
+                    1.0f to Color.Transparent,
+                ),
+                center = c2,
+                radius = r2,
+            ),
+            radius = r2,
+            center = c2,
+        )
+
+        // Blob 3: lower atmospheric glow
+        val c3 = Offset(
+            x = w * (0.65f - 0.30f * drift3),
+            y = h * (0.82f - 0.15f * drift1),
+        )
+        val r3 = w * 0.95f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to blobDeep,
+                    0.50f to blobDeep.copy(alpha = blobDeep.alpha * 0.4f),
+                    1.0f to Color.Transparent,
+                ),
+                center = c3,
+                radius = r3,
+            ),
+            radius = r3,
+            center = c3,
+        )
     }
 }
