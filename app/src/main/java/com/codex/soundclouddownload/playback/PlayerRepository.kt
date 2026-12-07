@@ -15,10 +15,12 @@ import androidx.media3.session.SessionToken
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.SettingsRepository
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +31,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -44,6 +48,10 @@ object PlayerRepository {
     private const val KEY_PLAY_NEXT = "play_next_id"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val queuePersistenceRequests = Channel<() -> Unit>(Channel.UNLIMITED)
+    private val queuePersistenceEnqueueLock = Any()
+    @Volatile
+    private var lastQueueWrite: CompletableDeferred<Unit>? = null
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
@@ -73,6 +81,12 @@ object PlayerRepository {
     private var shuffleEnabled: Boolean = false
     private var repeatMode: RepeatMode = RepeatMode.OFF
     private var playbackSpeed: Float = 1.0f
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            for (write in queuePersistenceRequests) write()
+        }
+    }
     private var requestedNextTrackId: String? = null
     private var lastProgressPersistElapsedMs = 0L
     private var sleepTimerJob: Job? = null
@@ -269,7 +283,7 @@ object PlayerRepository {
         // Only an explicit clearQueue operation should overwrite the saved session with [].
         if (queue.isEmpty() || player.mediaItemCount == 0) return
         val index = player.currentMediaItemIndex.coerceAtLeast(0)
-        persistQueue(null, index, player.currentPosition.coerceAtLeast(0L), force = true)
+        persistQueue(null, index, player.currentPosition.coerceAtLeast(0L), synchronous = true)
         persistPlaybackPosition(player, force = true, synchronous = true)
     }
 
@@ -309,7 +323,7 @@ object PlayerRepository {
         if (requestedNextTrackId == trackId) requestedNextTrackId = null
         player.removeMediaItem(itemIndex)
         applyPlaybackModes(player)
-        persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true)
+        persistQueue(null, player.currentMediaItemIndex, player.currentPosition)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_QUEUE_REMOVE trackId=$trackId queueSize=${queue.size}")
     }
@@ -332,22 +346,33 @@ object PlayerRepository {
         player.moveMediaItem(fromIndex, toIndex)
         requestedNextTrackId = null
         applyPlaybackModes(player)
-        persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true)
+        persistQueue(null, player.currentMediaItemIndex, player.currentPosition)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_QUEUE_MOVE from=$fromIndex to=$toIndex")
     }
 
     fun updateTrackMetadata(trackId: String, title: String, artist: String) {
         if (queue.none { it.id == trackId }) {
-            val prefs = appContextRef?.getSharedPreferences(PREFS, Context.MODE_PRIVATE) ?: return
-            val saved = runCatching { JSONArray(prefs.getString(KEY_QUEUE, "[]")) }.getOrNull() ?: return
-            for (index in 0 until saved.length()) {
-                saved.optJSONObject(index)?.takeIf { it.optString("id") == trackId }?.apply {
-                    put("title", title)
-                    put("artist", artist)
+            val context = appContextRef ?: return
+            enqueueQueuePreferenceWrite(
+                context,
+                "queue metadata update",
+                commit = true,
+                waitForCompletion = true,
+            ) { preferences, editor ->
+                val saved = runCatching { JSONArray(preferences.getString(KEY_QUEUE, "[]")) }.getOrNull()
+                if (saved != null) {
+                    var changed = false
+                    for (index in 0 until saved.length()) {
+                        saved.optJSONObject(index)?.takeIf { it.optString("id") == trackId }?.apply {
+                            put("title", title)
+                            put("artist", artist)
+                            changed = true
+                        }
+                    }
+                    if (changed) editor.putString(KEY_QUEUE, saved.toString())
                 }
             }
-            prefs.edit().putString(KEY_QUEUE, saved.toString()).apply()
             return
         }
         val updatedQueue = queue.map { if (it.id == trackId) it.copy(title = title, artist = artist) else it }
@@ -358,26 +383,34 @@ object PlayerRepository {
             updatedQueue.forEachIndexed { index, track ->
                 if (track.id == trackId) player.replaceMediaItem(index, toMediaItem(track, appContextRef))
             }
-            persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true)
+            persistQueue(null, player.currentMediaItemIndex, player.currentPosition)
             updateState(player)
         }
     }
 
     fun updateTrackArtwork(context: Context, trackId: String, artworkUri: Uri) {
-        // Patch saved artwork even when the player is closed, preserving the cursor and modes.
-        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val saved = runCatching { JSONArray(prefs.getString(KEY_QUEUE, "[]")) }.getOrNull()
-        var changed = false
-        if (saved != null) {
-            for (index in 0 until saved.length()) {
-                saved.optJSONObject(index)?.takeIf {
-                    it.optString("id") == trackId && it.optString("artworkUri") != artworkUri.toString()
-                }?.apply {
-                    put("artworkUri", artworkUri.toString())
-                    changed = true
+        if (queue.none { it.id == trackId }) {
+            enqueueQueuePreferenceWrite(
+                context,
+                "saved artwork update",
+                commit = true,
+                waitForCompletion = true,
+            ) { preferences, editor ->
+                val saved = runCatching { JSONArray(preferences.getString(KEY_QUEUE, "[]")) }.getOrNull()
+                if (saved != null) {
+                    var changed = false
+                    for (index in 0 until saved.length()) {
+                        saved.optJSONObject(index)?.takeIf {
+                            it.optString("id") == trackId && it.optString("artworkUri") != artworkUri.toString()
+                        }?.apply {
+                            put("artworkUri", artworkUri.toString())
+                            changed = true
+                        }
+                    }
+                    if (changed) editor.putString(KEY_QUEUE, saved.toString())
                 }
             }
-            if (changed) prefs.edit().putString(KEY_QUEUE, saved.toString()).apply()
+            return
         }
         if (queue.none { it.id == trackId && it.artworkUri != artworkUri }) return
         queue = queue.map { if (it.id == trackId) it.copy(artworkUri = artworkUri) else it }
@@ -386,6 +419,7 @@ object PlayerRepository {
             queue.forEachIndexed { index, track ->
                 if (track.id == trackId) player.replaceMediaItem(index, toMediaItem(track, appContextRef))
             }
+            persistQueue(null, player.currentMediaItemIndex, player.currentPosition)
             updateState(player)
         }
     }
@@ -405,7 +439,7 @@ object PlayerRepository {
         )
         _currentTrackState.value = CurrentTrackState()
         _playerProgressState.value = PlayerProgressState()
-        persistQueue(null, 0, 0L, force = true)
+        persistQueue(null, 0, 0L, synchronous = true)
         AppLogger.i(TAG, "PLAYER_QUEUE_CLEAR")
     }
 
@@ -511,7 +545,7 @@ object PlayerRepository {
         player.shuffleModeEnabled = false
         if (existing >= 0) player.moveMediaItem(existing, adjustedInsert)
         else player.addMediaItem(adjustedInsert, toMediaItem(track, context.applicationContext))
-        persistQueue(context, player.currentMediaItemIndex, player.currentPosition, force = true)
+        persistQueue(context, player.currentMediaItemIndex, player.currentPosition)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_PLAY_NEXT trackId=${track.id}")
     }
@@ -525,7 +559,7 @@ object PlayerRepository {
         queue = queue + track
         originalQueue = originalQueue + track
         player.addMediaItem(toMediaItem(track, context.applicationContext))
-        persistQueue(context, player.currentMediaItemIndex, player.currentPosition, force = true)
+        persistQueue(context, player.currentMediaItemIndex, player.currentPosition)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_ADD_TO_QUEUE trackId=${track.id}")
     }
@@ -543,29 +577,39 @@ object PlayerRepository {
         removedIndices.asReversed().forEach(player::removeMediaItem)
         if (queue.isEmpty()) player.stop()
         applyPlaybackModes(player)
-        persistQueue(null, player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition, force = true)
+        persistQueue(null, player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition)
         updateState(player)
         AppLogger.i(TAG, "PLAYER_FORGET_UNAVAILABLE_QUEUE removed=${removedIndices.size}")
     }
 
     private fun pruneSavedQueue(uri: Uri) {
-        val prefs = appContextRef?.getSharedPreferences(PREFS, Context.MODE_PRIVATE) ?: return
-        val saved = runCatching { JSONArray(prefs.getString(KEY_QUEUE, "[]")) }.getOrNull() ?: return
-        val oldIndex = prefs.getInt(KEY_INDEX, 0)
-        val retained = (0 until saved.length()).filter { index ->
-            val item = saved.optJSONObject(index)
-            item != null && item.optString("uri") != uri.toString() && item.optString("id") != uri.toString()
+        val context = appContextRef ?: return
+        enqueueQueuePreferenceWrite(
+            context,
+            "prune saved queue",
+            commit = true,
+            waitForCompletion = true,
+        ) { preferences, editor ->
+            val saved = runCatching { JSONArray(preferences.getString(KEY_QUEUE, "[]")) }.getOrNull()
+            if (saved != null) {
+                val oldIndex = preferences.getInt(KEY_INDEX, 0)
+                val retained = (0 until saved.length()).filter { index ->
+                    val item = saved.optJSONObject(index)
+                    item != null && item.optString("uri") != uri.toString() && item.optString("id") != uri.toString()
+                }
+                if (retained.size != saved.length()) {
+                    val currentRemoved = oldIndex !in retained
+                    val nextIndex = retained.count { it < oldIndex }.coerceAtMost((retained.size - 1).coerceAtLeast(0))
+                    editor
+                        .putString(KEY_QUEUE, JSONArray().apply { retained.forEach { put(saved.get(it)) } }.toString())
+                        .putInt(KEY_INDEX, nextIndex)
+                        .putLong(KEY_POSITION, if (currentRemoved) 0L else preferences.getLong(KEY_POSITION, 0L))
+                    if (retained.none { saved.getJSONObject(it).optString("id") == preferences.getString(KEY_PLAY_NEXT, null) }) {
+                        editor.remove(KEY_PLAY_NEXT)
+                    }
+                }
+            }
         }
-        if (retained.size == saved.length()) return
-        val currentRemoved = oldIndex !in retained
-        val nextIndex = retained.count { it < oldIndex }.coerceAtMost((retained.size - 1).coerceAtLeast(0))
-        val editor = prefs.edit().putString(KEY_QUEUE, JSONArray().apply { retained.forEach { put(saved.get(it)) } }.toString())
-            .putInt(KEY_INDEX, nextIndex)
-            .putLong(KEY_POSITION, if (currentRemoved) 0L else prefs.getLong(KEY_POSITION, 0L))
-        if (retained.none { saved.getJSONObject(it).optString("id") == prefs.getString(KEY_PLAY_NEXT, null) }) {
-            editor.remove(KEY_PLAY_NEXT)
-        }
-        editor.apply()
     }
 
     fun toggleShuffle() {
@@ -701,9 +745,6 @@ object PlayerRepository {
         }
     }
 
-    private var lastPersistedIndex = -1
-    private var lastPersistedQueueSignature = ""
-
     private fun updateState(player: Player) {
         runCatching {
             publishPlaybackControls()
@@ -715,7 +756,7 @@ object PlayerRepository {
             if (track != null && trackChanged) {
                 val originalIndex = originalQueue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: index
                 val currentPos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
-                persistQueue(null, originalIndex, currentPos, force = true)
+                persistQueueCursor(null, originalIndex, currentPos)
             }
             val isPlaying = isPlaybackActive(player)
             val posMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
@@ -778,30 +819,23 @@ object PlayerRepository {
         }
     }
 
-    private fun persistQueue(context: Context?, index: Int, positionMs: Long, force: Boolean = false) {
+    private fun persistQueue(
+        context: Context?,
+        index: Int,
+        positionMs: Long,
+        synchronous: Boolean = false,
+    ) {
         val appContext = context?.applicationContext ?: appContextRef ?: return
         val persistedQueue = (originalQueue.ifEmpty { queue }).toList()
-        val currentSignature = "${persistedQueue.size}:${persistedQueue.firstOrNull()?.id}:${persistedQueue.lastOrNull()?.id}:$shuffleEnabled:${repeatMode.name}"
-        val queueChanged = currentSignature != lastPersistedQueueSignature
-        val indexChanged = index != lastPersistedIndex
-        if (!queueChanged && !indexChanged && !force) return
-
-        lastPersistedIndex = index
-        if (!queueChanged) {
-            // Queue contents/modes are unchanged: persist only the cursor without re-serializing JSONArray.
-            appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putInt(KEY_INDEX, index)
-                .putLong(KEY_POSITION, positionMs.coerceAtLeast(0L))
-                .apply()
-            return
-        }
-
-        lastPersistedQueueSignature = currentSignature
         val shuffleSnapshot = shuffleEnabled
         val repeatSnapshot = repeatMode.name
         val nextTrackSnapshot = requestedNextTrackId
-        scope.launch(Dispatchers.IO) {
+        enqueueQueuePreferenceWrite(
+            context = appContext,
+            operation = "queue snapshot",
+            commit = true,
+            waitForCompletion = synchronous,
+        ) { _, editor ->
             val array = JSONArray().apply {
                 persistedQueue.forEach { track ->
                     put(
@@ -816,16 +850,70 @@ object PlayerRepository {
                     )
                 }
             }
-            appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit()
+            editor
                 .putString(KEY_QUEUE, array.toString())
                 .putInt(KEY_INDEX, index)
                 .putLong(KEY_POSITION, positionMs.coerceAtLeast(0L))
                 .putBoolean(KEY_SHUFFLE, shuffleSnapshot)
                 .putString(KEY_REPEAT_MODE, repeatSnapshot)
                 .putString(KEY_PLAY_NEXT, nextTrackSnapshot)
-                .apply()
         }
+    }
+
+    private fun persistQueueCursor(
+        context: Context?,
+        index: Int,
+        positionMs: Long,
+        synchronous: Boolean = false,
+    ) {
+        val appContext = context?.applicationContext ?: appContextRef ?: return
+        enqueueQueuePreferenceWrite(
+            appContext,
+            "queue cursor",
+            commit = synchronous,
+            waitForCompletion = synchronous,
+        ) { _, editor ->
+            editor
+                .putInt(KEY_INDEX, index)
+                .putLong(KEY_POSITION, positionMs.coerceAtLeast(0L))
+        }
+    }
+
+    private fun enqueueQueuePreferenceWrite(
+        context: Context,
+        operation: String,
+        commit: Boolean,
+        waitForCompletion: Boolean = false,
+        update: (android.content.SharedPreferences, android.content.SharedPreferences.Editor) -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        val completed = CompletableDeferred<Unit>()
+        val request: () -> Unit = {
+            try {
+                val preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                val editor = preferences.edit()
+                update(preferences, editor)
+                if (commit || waitForCompletion) {
+                    check(editor.commit()) { "SharedPreferences commit returned false" }
+                } else {
+                    editor.apply()
+                }
+                completed.complete(Unit)
+            } catch (error: Exception) {
+                AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_FAILURE operation=$operation: ${error.message}", error)
+                completed.completeExceptionally(error)
+            }
+        }
+        val sendResult = synchronized(queuePersistenceEnqueueLock) {
+            lastQueueWrite = completed
+            queuePersistenceRequests.trySend(request)
+        }
+        if (sendResult.isFailure) {
+            val error = sendResult.exceptionOrNull() ?: IllegalStateException("Queue persistence writer is unavailable")
+            AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_FAILURE operation=$operation: ${error.message}", error)
+            completed.completeExceptionally(error)
+        }
+        if (waitForCompletion) runBlocking { completed.await() }
     }
 
     private fun persistPlaybackPosition(
@@ -843,21 +931,21 @@ object PlayerRepository {
 
         val originalIndex = originalQueue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: index
         // Update only the cursor: the potentially large JSON queue is unchanged.
-        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_INDEX, originalIndex)
-            .putLong(KEY_POSITION, positionMs.coerceAtLeast(0L))
-        if (synchronous) editor.commit() else editor.apply()
+        persistQueueCursor(context, originalIndex, positionMs, synchronous = synchronous)
         lastProgressPersistElapsedMs = now
     }
 
     private fun persistPlaybackModes() {
         val appContext = appContextRef ?: return
-        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_SHUFFLE, shuffleEnabled)
-            .putString(KEY_REPEAT_MODE, repeatMode.name)
-            .putString(KEY_PLAY_NEXT, requestedNextTrackId)
-            .apply()
+        val shuffleSnapshot = shuffleEnabled
+        val repeatSnapshot = repeatMode.name
+        val nextTrackSnapshot = requestedNextTrackId
+        enqueueQueuePreferenceWrite(appContext, "playback mode update", commit = false) { _, editor ->
+            editor
+                .putBoolean(KEY_SHUFFLE, shuffleSnapshot)
+                .putString(KEY_REPEAT_MODE, repeatSnapshot)
+                .putString(KEY_PLAY_NEXT, nextTrackSnapshot)
+        }
     }
 
     @Volatile
@@ -875,6 +963,10 @@ object PlayerRepository {
     private suspend fun restoreQueueAsync(context: Context, player: MediaController) {
         appContextRef = context.applicationContext
         if (player.mediaItemCount > 0) return
+        lastQueueWrite?.let { pendingWrite ->
+            runCatching { pendingWrite.await() }
+                .onFailure { AppLogger.w(TAG, "PLAYER_QUEUE_PENDING_WRITE_FAILED: ${it.message}") }
+        }
         val payload = kotlinx.coroutines.withContext(Dispatchers.IO) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val restored = runCatching {

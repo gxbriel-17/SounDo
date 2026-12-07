@@ -51,6 +51,27 @@ class PlayerQueueRegressionTest {
         assertQueue(expected)
     }
 
+    @Test fun rapidQueueReordersPersistTheLatestSnapshot() = withSession { tracks ->
+        main {
+            PlayerRepository.moveInQueue(1, 2)
+            PlayerRepository.moveInQueue(2, 3)
+        }
+        assertQueue(listOf(tracks[0], tracks[2], tracks[3], tracks[1]).map { it.id })
+    }
+
+    @Test fun queueReplacementThenClearDoesNotRestoreAnOlderSnapshot() = withSession { tracks ->
+        val replacement = listOf(tracks[0], tracks[2], tracks[1], tracks[3])
+        main { PlayerRepository.playQueue(context, tracks.reversed()) }
+        await { PlayerRepository.state.value.queue.map { it.id } == tracks.reversed().map { it.id } }
+        main { PlayerRepository.playQueue(context, replacement) }
+        await { PlayerRepository.state.value.queue.map { it.id } == replacement.map { it.id } }
+        main { PlayerRepository.clearQueue() }
+
+        assertQueue(emptyList())
+        reconnect()
+        assertQueue(emptyList())
+    }
+
     @Test fun renameUpdatesSessionAndSurvivesReconnectIncludingWhilePlayerIsClosed() = withSession { tracks ->
         main {
             PlayerRepository.seekTo(23000L)
