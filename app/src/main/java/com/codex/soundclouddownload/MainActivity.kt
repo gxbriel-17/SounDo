@@ -247,7 +247,6 @@ import com.gxbriel.soundo.ui.components.SoundoEmptyRecentHint
 import com.gxbriel.soundo.ui.userMessage
 import com.gxbriel.soundo.ui.theme.SoundoSystemBars
 import com.gxbriel.soundo.ui.components.SoundoErrorCard
-import com.gxbriel.soundo.ui.components.SoundoHeader
 import com.gxbriel.soundo.ui.components.LibraryJankCounters
 import com.gxbriel.soundo.ui.components.SoundoNetworkTipBanner
 import com.gxbriel.soundo.ui.components.SoundoPlaybackActions
@@ -478,6 +477,8 @@ private fun SoundoApp() {
                         )
                         AppTab.Library -> LibraryScreen(
                             onSettingsClick = { showSettings = true },
+                            isProActive = isProActive,
+                            onProClick = { showProDialog = true },
                             onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
                         )
                     }
@@ -1966,6 +1967,8 @@ private fun PlaylistTrackRow(
 @Composable
 private fun LibraryScreen(
     onSettingsClick: () -> Unit,
+    isProActive: Boolean,
+    onProClick: () -> Unit,
     onOpenPlayer: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -2327,10 +2330,20 @@ private fun LibraryScreen(
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
             item {
-                SoundoHeader(
-                    title = stringResource(R.string.library),
-                    subtitle = stringResource(R.string.library_tracks_count, trackModels.size),
+                SoundoHeroHeader(
                     onSettingsClick = onSettingsClick,
+                    title = stringResource(R.string.library),
+                    isProActive = isProActive,
+                    onProClick = onProClick,
+                    horizontalPadding = 0.dp,
+                )
+            }
+            item {
+                Text(
+                    text = stringResource(R.string.library_tracks_count, trackModels.size),
+                    style = SoundoTypography.bodySmall,
+                    color = SoundoColors.textSecondary,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             item {
