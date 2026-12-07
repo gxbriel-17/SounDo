@@ -2046,23 +2046,25 @@ fun SoundoAnimatedAuroraBackground(
     val isMint = !isDark && MaterialTheme.colorScheme.background == SoundoMintColorScheme.background
     val intensity = glowIntensity.coerceIn(0f, 1f)
 
-    val baseBg = if (isMint) lerp(bg, accent, 0.14f) else bg
-    val blobPrimary = accent.copy(
-        alpha = when {
-            isDark -> 0.46f
-            isMint -> 0.50f
-            else -> 0.44f
-        } * intensity,
-    )
+    val baseBg = when {
+        isDark -> bg
+        isMint -> Color(0xFFD9F2EA)
+        else -> Color(0xFFFFF6F2)
+    }
+    val blobPrimary = when {
+        isDark -> accent.copy(alpha = 0.62f * intensity)
+        isMint -> lerp(accent, Color(0xFF00C896), 0.55f).copy(alpha = 0.62f * intensity)
+        else -> lerp(accent, Color(0xFFFF6B2C), 0.55f).copy(alpha = 0.60f * intensity)
+    }
     val blobWarm = when {
-        isDark -> lerp(accent, Color(0xFFFFC168), 0.42f).copy(alpha = 0.34f * intensity)
-        isMint -> lerp(accent, Color(0xFF7BE8CE), 0.50f).copy(alpha = 0.46f * intensity)
-        else -> lerp(accent, Color(0xFFFFA97A), 0.45f).copy(alpha = 0.42f * intensity)
+        isDark -> lerp(accent, Color(0xFFFFD08A), 0.55f).copy(alpha = 0.46f * intensity)
+        isMint -> Color(0xFF9DF5E1).copy(alpha = 0.70f * intensity)
+        else -> Color(0xFFFFC18A).copy(alpha = 0.58f * intensity)
     }
     val blobDeep = when {
-        isDark -> lerp(accent, Color(0xFF6E1200), 0.55f).copy(alpha = 0.40f * intensity)
-        isMint -> lerp(accent, Color(0xFF0A3D31), 0.45f).copy(alpha = 0.38f * intensity)
-        else -> lerp(accent, Color(0xFFFFD8C2), 0.50f).copy(alpha = 0.35f * intensity)
+        isDark -> lerp(accent, Color(0xFF7D1400), 0.65f).copy(alpha = 0.54f * intensity)
+        isMint -> lerp(accent, Color(0xFF063D32), 0.62f).copy(alpha = 0.58f * intensity)
+        else -> lerp(accent, Color(0xFFFF4D38), 0.50f).copy(alpha = 0.45f * intensity)
     }
 
     val transition = rememberInfiniteTransition(label = "auroraBackground")
