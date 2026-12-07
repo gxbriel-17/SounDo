@@ -359,7 +359,6 @@ object PlaylistDownloadOrchestrator {
                     break
                 }
                 if (t is CancellationException) throw t
-                failed += 1
                 val downloadError = mapDownloadError(t)
                 updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.FAILED, error = downloadError.message), onQueueUpdate)
                 dao.updatePlaylistTaskState(sessionId, position, "FAILED", downloadError.message, null, null, System.currentTimeMillis())
