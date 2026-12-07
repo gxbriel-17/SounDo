@@ -1,6 +1,7 @@
 package com.gxbriel.soundo.waveform
 
 import android.content.Context
+import android.net.Uri
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -11,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -34,6 +36,11 @@ object WaveformRepository {
         maxEntries = MEMORY_CACHE_ENTRIES,
         fetcher = { url, peakCount -> fetch(url, peakCount) },
     )
+    private val localCache = WaveformSessionCache(
+        maxEntries = 64,
+        fetcher = { _, _ -> null },
+    )
+    private val localGenerationSemaphore = Semaphore(permits = 1)
     private val client = OkHttpClient.Builder()
         .connectTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -76,6 +83,46 @@ object WaveformRepository {
         if (trackId.isBlank() || peakCount !in 24..256 || !isAllowedUrl(waveformUrl)) return null
         return cache.peek(cacheKey(trackId, waveformUrl!!, peakCount))
     }
+
+    fun getCachedLocalSync(
+        trackId: String,
+        audioUri: Uri,
+        peakCount: Int = WaveformData.DEFAULT_PEAK_COUNT,
+    ): FloatArray? {
+        if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return null
+        return localCache.peek(localCacheKey(trackId, audioUri, peakCount))
+    }
+
+    /** Generate peaks from a local file on a low-priority decoder thread; results live for this process only. */
+    suspend fun loadOrGenerateLocalWaveform(
+        context: Context,
+        trackId: String,
+        audioUri: Uri,
+        durationMs: Long = 0L,
+        peakCount: Int = WaveformData.DEFAULT_PEAK_COUNT,
+    ): FloatArray? = withContext(Dispatchers.IO) {
+        if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return@withContext null
+        val key = localCacheKey(trackId, audioUri, peakCount)
+        localCache.peek(key)?.let { return@withContext it }
+
+        localGenerationSemaphore.acquire()
+        try {
+            localCache.peek(key)?.let { return@withContext it }
+            val peaks = LocalWaveformGenerator.generate(
+                context.applicationContext,
+                audioUri,
+                durationMs,
+                peakCount,
+            ) ?: return@withContext null
+            localCache.put(key, peaks)
+            peaks
+        } finally {
+            localGenerationSemaphore.release()
+        }
+    }
+
+    private fun localCacheKey(trackId: String, audioUri: Uri, peakCount: Int): String =
+        "local\u0000$trackId\u0000$audioUri\u0000$peakCount"
 
     private suspend fun fetch(initialUrl: String, peakCount: Int): FloatArray? {
         var url = initialUrl.toHttpUrlOrNull() ?: return null

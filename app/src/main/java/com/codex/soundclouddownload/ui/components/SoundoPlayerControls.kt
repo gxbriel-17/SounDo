@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -50,7 +49,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,18 +57,16 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -242,12 +238,22 @@ fun SoundoPlayerControls(
                 // Recreating the gesture when the track changes prevents a drag seeking the next track.
                 Column(Modifier.padding(top = 8.dp)) {
                     key(track.id) {
-                        var waveformPeaks by remember(track.id, track.waveformUrl) {
-                            mutableStateOf(WaveformRepository.getCachedSync(track.id, track.waveformUrl)?.let(::WaveformPeaks))
+                        val context = LocalContext.current
+                        var waveformPeaks by remember(track.id, track.uri, track.waveformUrl) {
+                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri)
+                            val remoteCached = WaveformRepository.getCachedSync(track.id, track.waveformUrl)
+                            mutableStateOf((localCached ?: remoteCached)?.let(WaveformPeaks::copyOf))
                         }
-                        LaunchedEffect(track.id, track.waveformUrl) {
+                        LaunchedEffect(track.id, track.uri, track.waveformUrl) {
                             if (waveformPeaks == null) {
-                                waveformPeaks = WaveformRepository.load(track.id, track.waveformUrl)?.let(::WaveformPeaks)
+                                val localPeaks = WaveformRepository.loadOrGenerateLocalWaveform(
+                                    context = context,
+                                    trackId = track.id,
+                                    audioUri = track.uri,
+                                    durationMs = track.durationMs,
+                                )
+                                val peaks = localPeaks ?: WaveformRepository.load(track.id, track.waveformUrl)
+                                waveformPeaks = peaks?.let(WaveformPeaks::copyOf)
                             }
                         }
                         SoundoPlayerTimeline(state.durationMs, waveformPeaks, onSeek)
@@ -357,9 +363,6 @@ private fun PlayerTool(
     }
 }
 
-@Immutable
-private class WaveformPeaks(val bars: FloatArray)
-
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun SoundoPlayerTimeline(
@@ -377,17 +380,15 @@ private fun SoundoPlayerTimeline(
     val position = progressState.positionMs.coerceIn(0L, duration)
     val ratio = if (duration > 0L) position.toFloat() / duration else 0f
     val displayedRatio = if (dragging) dragRatio else ratio
+    val displayedRatioState = rememberUpdatedState(displayedRatio)
     val displayedPosition = if (dragging) (dragRatio * duration).toLong() else position
     val seekLabel = stringResource(R.string.player_seek)
 
-    val bars = waveformPeaks?.bars
-    if (bars != null && bars.isNotEmpty()) {
-        val activeColor = SoundoColors.primary
-        val inactiveColor = SoundoColors.outlineSubtle
+    if (waveformPeaks != null && !waveformPeaks.isEmpty) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(48.dp)
                 .semantics { contentDescription = seekLabel }
                 .testTag("player_seek")
                 .pointerInput(duration) {
@@ -431,35 +432,10 @@ private fun SoundoPlayerTimeline(
                             dragging = false
                         },
                     )
-                }
-                .drawWithCache {
-                    val count = bars.size
-                    val slotWidth = size.width / count.toFloat()
-                    val barWidth = (slotWidth * 0.62f).coerceAtLeast(1.5f)
-                    val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
-                    val maxHeight = size.height
-                    val minHeight = (maxHeight * 0.12f).coerceAtLeast(3f)
-                    val xs = FloatArray(count) { i -> i * slotWidth + (slotWidth - barWidth) / 2f }
-                    val ys = FloatArray(count)
-                    val heights = FloatArray(count)
-                    for (i in 0 until count) {
-                        val h = (bars[i].coerceIn(0f, 1f) * maxHeight).coerceAtLeast(minHeight)
-                        heights[i] = h
-                        ys[i] = (maxHeight - h) / 2f
-                    }
-                    onDrawBehind {
-                        val activeCount = displayedRatio * count
-                        for (i in 0 until count) {
-                            drawRoundRect(
-                                color = if (i < activeCount) activeColor else inactiveColor,
-                                topLeft = Offset(xs[i], ys[i]),
-                                size = Size(barWidth, heights[i]),
-                                cornerRadius = corner,
-                            )
-                        }
-                    }
                 },
-        )
+        ) {
+            SoundoWaveform(waveformPeaks, displayedRatioState, Modifier.fillMaxSize())
+        }
     } else {
         Slider(
             value = displayedRatio,
