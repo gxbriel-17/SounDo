@@ -356,27 +356,30 @@ fun SoundoBottomNavigationBar(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    downloadLabel: String = stringResource(R.string.download),
+    downloadLabel: String = stringResource(R.string.home_tab),
     libraryLabel: String = stringResource(R.string.library),
 ) {
     val view = LocalView.current
     val items = listOf(
-        NavItemData(downloadLabel, Icons.Rounded.DownloadForOffline),
+        NavItemData(downloadLabel, Icons.Rounded.Home),
         NavItemData(libraryLabel, Icons.Rounded.LibraryMusic),
     )
+    val pillShape = remember { RoundedCornerShape(32.dp) }
+    val innerPillShape = remember { RoundedCornerShape(26.dp) }
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .height(SoundoHeight.bottomBar),
         shape = RoundedCornerShape(SoundoRadius.pill),
-        color = SoundoColors.bottomNavContainer,
+        color = SoundoColors.bottomNavContainer.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, SoundoColors.outlineSubtle.copy(alpha = 0.45f)),
+        shadowElevation = 12.dp,
         tonalElevation = 10.dp,
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(6.dp),
+                .padding(5.dp),
         ) {
             val totalWidth = maxWidth
             val segmentWidth = totalWidth / items.size
@@ -397,7 +400,7 @@ fun SoundoBottomNavigationBar(
                 items.forEachIndexed { index, item ->
                     val selected = index == selectedIndex
                     val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.05f else 1.0f,
+                        targetValue = if (selected) 1.06f else 1.0f,
                         animationSpec = SoundoMotion.NormalFloatSpec,
                         label = "bottomNavIconScale$index",
                     )
@@ -405,7 +408,7 @@ fun SoundoBottomNavigationBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(SoundoRadius.medium))
+                            .clip(innerPillShape)
                             .testTag("nav_tab_$index")
                             .semantics { contentDescription = item.title }
                             .clickable(
@@ -418,22 +421,28 @@ fun SoundoBottomNavigationBar(
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = item.title,
-                                tint = if (selected) SoundoColors.bottomNavSelectedText else SoundoColors.bottomNavInactiveText,
+                                tint = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .scale(iconScale),
                             )
-                            Spacer(Modifier.width(SoundoSpacing.s))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = item.title,
-                                style = SoundoTypography.body.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                style = SoundoTypography.meta.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
-                                color = if (selected) SoundoColors.bottomNavSelectedText else SoundoColors.bottomNavInactiveText,
+                                color = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -2029,11 +2038,13 @@ fun SoundoPillChip(
 @Composable
 fun SoundoAnimatedAuroraBackground(
     modifier: Modifier = Modifier,
+    glowIntensity: Float = 1f,
 ) {
     val bg = SoundoColors.appBackground
     val accent = SoundoColors.primary
     val isDark = isDarkTheme()
     val isMint = !isDark && MaterialTheme.colorScheme.background == SoundoMintColorScheme.background
+    val intensity = glowIntensity.coerceIn(0f, 1f)
 
     val baseBg = if (isMint) lerp(bg, accent, 0.14f) else bg
     val blobPrimary = accent.copy(
@@ -2041,17 +2052,17 @@ fun SoundoAnimatedAuroraBackground(
             isDark -> 0.46f
             isMint -> 0.50f
             else -> 0.44f
-        },
+        } * intensity,
     )
     val blobWarm = when {
-        isDark -> lerp(accent, Color(0xFFFFC168), 0.42f).copy(alpha = 0.34f)
-        isMint -> lerp(accent, Color(0xFF7BE8CE), 0.50f).copy(alpha = 0.46f)
-        else -> lerp(accent, Color(0xFFFFA97A), 0.45f).copy(alpha = 0.42f)
+        isDark -> lerp(accent, Color(0xFFFFC168), 0.42f).copy(alpha = 0.34f * intensity)
+        isMint -> lerp(accent, Color(0xFF7BE8CE), 0.50f).copy(alpha = 0.46f * intensity)
+        else -> lerp(accent, Color(0xFFFFA97A), 0.45f).copy(alpha = 0.42f * intensity)
     }
     val blobDeep = when {
-        isDark -> lerp(accent, Color(0xFF6E1200), 0.55f).copy(alpha = 0.40f)
-        isMint -> lerp(accent, Color(0xFF0A3D31), 0.45f).copy(alpha = 0.38f)
-        else -> lerp(accent, Color(0xFFFFD8C2), 0.50f).copy(alpha = 0.35f)
+        isDark -> lerp(accent, Color(0xFF6E1200), 0.55f).copy(alpha = 0.40f * intensity)
+        isMint -> lerp(accent, Color(0xFF0A3D31), 0.45f).copy(alpha = 0.38f * intensity)
+        else -> lerp(accent, Color(0xFFFFD8C2), 0.50f).copy(alpha = 0.35f * intensity)
     }
 
     val transition = rememberInfiniteTransition(label = "auroraBackground")
