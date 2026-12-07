@@ -7,18 +7,22 @@ import ru.rustore.sdk.review.RuStoreReviewManagerFactory
 
 /**
  * Manages in-app review prompts via RuStore Review SDK.
- * Triggers at most once every 30 days after at least 3 successful downloads.
+ * Triggers at most once every 7 days after at least 3 successful downloads,
+ * and stops prompting once the review flow has been completed.
  */
 object RuStoreReviewHelper {
     private const val TAG = "RuStoreReviewHelper"
     private const val PREFS_NAME = "rustore_review_prefs"
     private const val KEY_SUCCESS_COUNT = "success_download_count"
     private const val KEY_LAST_PROMPT_MS = "last_review_prompt_ms"
+    private const val KEY_HAS_RATED = "has_rated"
     private const val MIN_DOWNLOADS_BEFORE_PROMPT = 3
-    private const val COOLDOWN_MS = 30L * 24L * 60L * 60L * 1000L
+    private const val COOLDOWN_MS = 7L * 24L * 60L * 60L * 1000L
 
     fun onDownloadCompleted(activity: Activity) {
         val prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_HAS_RATED, false)) return
+
         val count = prefs.getInt(KEY_SUCCESS_COUNT, 0) + 1
         prefs.edit().putInt(KEY_SUCCESS_COUNT, count).apply()
 
@@ -34,11 +38,15 @@ object RuStoreReviewHelper {
 
     fun requestReview(activity: Activity) {
         runCatching {
+            val prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val manager = RuStoreReviewManagerFactory.create(activity.applicationContext)
             manager.requestReviewFlow()
                 .addOnSuccessListener { reviewInfo ->
                     if (!activity.isFinishing && !activity.isDestroyed) {
                         manager.launchReviewFlow(reviewInfo)
+                            .addOnSuccessListener {
+                                prefs.edit().putBoolean(KEY_HAS_RATED, true).apply()
+                            }
                             .addOnFailureListener { e ->
                                 AppLogger.w(TAG, "launchReviewFlow failed: ${e.message}")
                             }
