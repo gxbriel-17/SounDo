@@ -33,12 +33,7 @@ abstract class SoundoDatabase : RoomDatabase() {
                     SoundoDatabase::class.java,
                     "soundo_library.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
-                    .addMigrations(MIGRATION_2_3)
-                    .addMigrations(MIGRATION_3_4)
-                    .addMigrations(MIGRATION_4_5)
-                    .addMigrations(MIGRATION_5_6)
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(*ALL_MIGRATIONS)
                     .build()
                     .also { instance = it }
             }
@@ -102,15 +97,105 @@ abstract class SoundoDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
-                    DELETE FROM tracks
-                    WHERE rowid NOT IN (
-                        SELECT MIN(rowid)
-                        FROM tracks
-                        GROUP BY fileUri
+                    CREATE TEMP TABLE migration_track_id_map (
+                        duplicateId TEXT NOT NULL PRIMARY KEY,
+                        keeperId TEXT NOT NULL
                     )
-                    """.trimIndent()
+                    """.trimIndent(),
                 )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_tracks_fileUri ON tracks(fileUri)")
+                db.execSQL(
+                    """
+                    INSERT INTO migration_track_id_map (duplicateId, keeperId)
+                    SELECT duplicate.id, keeper.id
+                    FROM tracks AS duplicate
+                    JOIN tracks AS keeper ON keeper.fileUri = duplicate.fileUri
+                    WHERE keeper.rowid = (
+                        SELECT MIN(candidate.rowid)
+                        FROM tracks AS candidate
+                        WHERE candidate.fileUri = duplicate.fileUri
+                    ) AND duplicate.rowid != keeper.rowid
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    UPDATE playlist_tracks
+                    SET position = MIN(
+                        position,
+                        COALESCE(
+                            (
+                                SELECT MIN(duplicate_link.position)
+                                FROM playlist_tracks AS duplicate_link
+                                JOIN migration_track_id_map AS id_map
+                                    ON id_map.duplicateId = duplicate_link.trackId
+                                WHERE duplicate_link.playlistId = playlist_tracks.playlistId
+                                    AND id_map.keeperId = playlist_tracks.trackId
+                            ),
+                            position
+                        )
+                    )
+                    WHERE trackId IN (SELECT keeperId FROM migration_track_id_map)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO playlist_tracks (playlistId, trackId, position)
+                    SELECT duplicate_link.playlistId, id_map.keeperId, MIN(duplicate_link.position)
+                    FROM playlist_tracks AS duplicate_link
+                    JOIN migration_track_id_map AS id_map
+                        ON id_map.duplicateId = duplicate_link.trackId
+                    GROUP BY duplicate_link.playlistId, id_map.keeperId
+                    ORDER BY MIN(duplicate_link.position)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "DELETE FROM playlist_tracks WHERE trackId IN (SELECT duplicateId FROM migration_track_id_map)",
+                )
+                db.execSQL(
+                    "DELETE FROM tracks WHERE id IN (SELECT duplicateId FROM migration_track_id_map)",
+                )
+                db.execSQL("DROP TABLE migration_track_id_map")
+                db.execSQL(
+                    """
+                    CREATE TABLE tracks_new (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        soundcloudId TEXT,
+                        title TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        artworkUrl TEXT,
+                        localArtworkUri TEXT,
+                        fileUri TEXT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        relativePath TEXT,
+                        bytes INTEGER NOT NULL,
+                        durationMs INTEGER NOT NULL,
+                        sourceUrl TEXT,
+                        downloadState TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO tracks_new (
+                        id, soundcloudId, title, artist, artworkUrl, localArtworkUri,
+                        fileUri, displayName, relativePath, bytes, durationMs, sourceUrl,
+                        downloadState, createdAt, updatedAt
+                    )
+                    SELECT
+                        id, soundcloudId, title, artist, artworkUrl, localArtworkUri,
+                        fileUri, displayName, relativePath, bytes, durationMs, sourceUrl,
+                        downloadState, createdAt, updatedAt
+                    FROM tracks
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE tracks")
+                db.execSQL("ALTER TABLE tracks_new RENAME TO tracks")
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX index_tracks_fileUri ON tracks(fileUri)
+                    """.trimIndent(),
+                )
             }
         }
 
@@ -139,7 +224,7 @@ abstract class SoundoDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     """
-                    INSERT OR IGNORE INTO tracks_new (
+                    INSERT INTO tracks_new (
                         id, soundcloudId, title, artist, artworkUrl, localArtworkUri,
                         fileUri, displayName, relativePath, bytes, durationMs, sourceUrl, downloadState, createdAt, updatedAt
                     )
@@ -153,6 +238,14 @@ abstract class SoundoDatabase : RoomDatabase() {
                 db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_tracks_fileUri ON tracks(fileUri)")
             }
         }
+
+        val ALL_MIGRATIONS = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+        )
     }
 }
 
