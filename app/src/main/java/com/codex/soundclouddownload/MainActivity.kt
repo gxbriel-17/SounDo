@@ -133,6 +133,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -197,6 +198,7 @@ import com.gxbriel.soundo.backend.DownloadResult
 import com.gxbriel.soundo.backend.DownloadService
 import com.gxbriel.soundo.backend.PlaylistDownloadOrchestrator
 import com.gxbriel.soundo.backend.PlaylistQueue
+import com.gxbriel.soundo.backend.SharedUrlParser
 import com.gxbriel.soundo.backend.HitmoSearchProvider
 import com.gxbriel.soundo.backend.hitmo.HitmoProvider
 import com.gxbriel.soundo.backend.RutubeProvider
@@ -338,12 +340,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun consumeSharedText(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
-        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-        val sharedUrl = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
-            .find(sharedText)
-            ?.value
-            ?.trimEnd('.', ',', ';', ')', ']', '}', '!', '?')
-            ?: return
+        val sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        val sharedUrl = SharedUrlParser.firstSupportedUrl(sharedText) ?: return
         DownloadScreenState.input = sharedUrl
         DownloadScreenState.pendingSharedUrl = sharedUrl
         intent.removeExtra(Intent.EXTRA_TEXT)
@@ -395,6 +393,13 @@ private fun SoundoApp() {
         LaunchedEffect(selectedTab) {
             if (selectedTab == AppTab.Library) {
                 LibraryRepository.syncFromStorageAsync(context)
+            }
+        }
+
+        LaunchedEffect(DownloadScreenState.pendingSharedUrl) {
+            if (DownloadScreenState.pendingSharedUrl != null) {
+                selectedTab = AppTab.Download
+                playerPresentation = PlayerPresentationState.COLLAPSED
             }
         }
 
@@ -493,6 +498,7 @@ private object DownloadScreenState {
     var quickQueueIds by mutableStateOf(setOf<String>())
     var quickDownloadedIds by mutableStateOf(setOf<String>())
     var pendingSharedUrl by mutableStateOf<String?>(null)
+    var resolveJob: kotlinx.coroutines.Job? = null
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -550,6 +556,16 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
 
     LaunchedEffect(Unit) {
         currentNetworkProfileId = NetworkFingerprint.fromContext(context).profileId
+        if (DownloadScreenState.playlistQueue == null) {
+            runCatching { PlaylistDownloadOrchestrator.restoreActiveSessions(context).firstOrNull() }
+                .onFailure { AppLogger.e("UI", "Failed to restore playlist session: ${it.message}", it) }
+                .getOrNull()
+                ?.let { restoredQueue ->
+                    playlistQueue = restoredQueue
+                    playlistItems = restoredQueue.items
+                    AppLogger.i("UI", "PLAYLIST_SESSION_RESTORED title=\"${restoredQueue.title}\" tasks=${restoredQueue.items.size}")
+                }
+        }
         runCatching {
             val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val text = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
@@ -572,8 +588,9 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
     fun resolveInput() {
         keyboardController?.hide()
         focusManager.clearFocus(force = true)
-        if (input.isBlank() || isResolving || isDownloading) return
-        scope.launch {
+        if (input.isBlank() || isDownloading) return
+        DownloadScreenState.resolveJob?.cancel()
+        val job = scope.launch {
             isResolving = true
             error = null
             metadata = null
@@ -596,35 +613,40 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                     metadata = SoundCloudProvider.fetchMetadata(context, trimmed)
                 } else {
                     SettingsRepository.addSearchQuery(context, trimmed)
-                    coroutineScope {
-                        val hmDeferred = async {
-                            runCatching { HitmoSearchProvider.search(trimmed, limit = 5) }.getOrDefault(emptyList())
+                    val finalState = com.gxbriel.soundo.search.GlobalSearchMerger.executeProgressiveSearch(
+                        query = trimmed,
+                        providers = listOf(
+                            { HitmoSearchProvider.search(trimmed, limit = 5) },
+                            { SoundCloudSearchProvider.search(context, trimmed, limit = 5) },
+                            { RutubeSearchProvider.search(trimmed, limit = 5) },
+                        ),
+                        perProviderLimit = 5,
+                        totalLimit = 15,
+                    ) { state ->
+                        if (state.results.isNotEmpty()) {
+                            searchResults = state.results
                         }
-                        val scDeferred = async {
-                            runCatching { SoundCloudSearchProvider.search(context, trimmed, limit = 5) }.getOrDefault(emptyList())
-                        }
-                        val rtDeferred = async {
-                            runCatching { RutubeSearchProvider.search(trimmed, limit = 5) }.getOrDefault(emptyList())
-                        }
-                        val hmResults = hmDeferred.await().take(5)
-                        val scResults = scDeferred.await().take(5)
-                        val rtResults = rtDeferred.await().take(5)
-                        val combined = (hmResults + scResults + rtResults).distinctBy { it.canonicalUrl }
-                        if (combined.isEmpty()) {
-                            error = context.getString(R.string.search_empty_title)
+                    }
+                    if (finalState.results.isEmpty()) {
+                        error = if (finalState.status == com.gxbriel.soundo.backend.SearchStatus.ERROR) {
+                            context.getString(R.string.metadata_error_fallback)
                         } else {
-                            searchResults = combined
+                            context.getString(R.string.search_empty_title)
                         }
                     }
                 }
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 error = t.userMessage(context, R.string.metadata_error_fallback)
-                if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
+                SoundoHaptics.error(view)
                 AppLogger.e("UI", "Resolve failed: ${t.message}", t)
             } finally {
-                isResolving = false
+                if (DownloadScreenState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
+                    isResolving = false
+                }
             }
         }
+        DownloadScreenState.resolveJob = job
     }
 
     LaunchedEffect(DownloadScreenState.pendingSharedUrl) {
@@ -634,7 +656,7 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
         resolveInput()
     }
 
-    val playerState by PlayerRepository.state.collectAsState()
+    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -642,7 +664,7 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
             start = SoundoSpacing.outerHorizontal,
             top = SoundoSpacing.headerTopGap,
             end = SoundoSpacing.outerHorizontal,
-            bottom = if (playerState.currentTrack != null) 104.dp else SoundoSpacing.xxl,
+            bottom = if (currentTrackState.currentTrack != null) 104.dp else SoundoSpacing.xxl,
         ),
         verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
     ) {
@@ -794,7 +816,7 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        items(searchHistory) { queryItem ->
+                        items(searchHistory, key = { it }, contentType = { "search_history" }) { queryItem ->
                             Surface(
                                 onClick = {
                                     input = queryItem
@@ -904,7 +926,7 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                     }
                 }
             }
-            items(searchResults, key = { it.id }) { result ->
+            items(searchResults, key = { "${it.source.name}_${it.id}" }, contentType = { "search_result" }) { result ->
                 SearchResultItem(
                     result = result,
                     isDownloading = quickQueueIds.contains(result.id),
@@ -1082,6 +1104,12 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                                 downloadedResult = result
                                 SoundoHaptics.success(view)
                                 LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
+                                (com.gxbriel.soundo.backend.SoundCloudTrackRegistry.get(meta.id)
+                                    ?: com.gxbriel.soundo.backend.SoundCloudTrackRegistry.get(meta.normalizedUrl))
+                                    ?.waveformUrl?.let { wfUrl ->
+                                        com.gxbriel.soundo.waveform.WaveformRepository.rememberWaveformUrl(context, result.uri.toString(), wfUrl)
+                                        com.gxbriel.soundo.waveform.WaveformRepository.rememberWaveformUrl(context, meta.id, wfUrl)
+                                    }
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
                                 activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                             } catch (t: Throwable) {
@@ -1317,6 +1345,9 @@ private fun PlaylistPreviewCard(
     val completedCount = items.count { it.downloadState == TrackQueueState.COMPLETED }
     val skippedCount = items.count { it.downloadState == TrackQueueState.SKIPPED_EXISTS }
     val failedCount = items.count { it.downloadState == TrackQueueState.FAILED }
+    val pendingCount = items.count {
+        it.downloadState != TrackQueueState.COMPLETED && it.downloadState != TrackQueueState.SKIPPED_EXISTS
+    }
     val doneCount = completedCount + skippedCount
     val remainingCount = (totalTracks - doneCount - failedCount).coerceAtLeast(0)
     val isComplete = !isDownloading && doneCount > 0 && doneCount + failedCount >= totalTracks
@@ -1587,7 +1618,7 @@ private fun PlaylistPreviewCard(
                     }
                 } else {
                     SoundoPrimaryButton(
-                        text = stringResource(R.string.playlist_download_count, items.size),
+                        text = stringResource(R.string.playlist_download_count, pendingCount),
                         onClick = onDownload,
                         enabled = true,
                         loading = false,
@@ -2189,8 +2220,6 @@ private fun LibraryScreen(
         }
     }
 
-    val playerState by PlayerRepository.state.collectAsState()
-
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -2198,7 +2227,7 @@ private fun LibraryScreen(
                 start = SoundoSpacing.outerHorizontal,
                 top = SoundoSpacing.headerTopGap,
                 end = SoundoSpacing.outerHorizontal,
-                bottom = libraryContentBottomPadding(playerState.currentTrack != null, selectedTrackIds.isNotEmpty()),
+                bottom = libraryContentBottomPadding(currentTrackState.currentTrack != null, selectedTrackIds.isNotEmpty()),
             ),
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
@@ -2378,7 +2407,7 @@ private fun LibraryScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(SoundoSpacing.l)
-                .padding(bottom = if (playerState.currentTrack != null) 88.dp else 8.dp),
+                .padding(bottom = if (currentTrackState.currentTrack != null) 88.dp else 8.dp),
         ) {
             Surface(
                 shape = RoundedCornerShape(SoundoRadius.large),
@@ -2940,7 +2969,7 @@ private fun PlaylistDetailScreen(
     onRemoveTrack: ((TrackEntity) -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)? = null,
 ) {
-    val playerState by PlayerRepository.state.collectAsState()
+    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -2949,7 +2978,7 @@ private fun PlaylistDetailScreen(
             start = SoundoSpacing.outerHorizontal,
             top = SoundoSpacing.headerTopGap,
             end = SoundoSpacing.outerHorizontal,
-            bottom = if (playerState.currentTrack != null) 104.dp else SoundoSpacing.xxl,
+            bottom = if (currentTrackState.currentTrack != null) 104.dp else SoundoSpacing.xxl,
         ),
         verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
     ) {
@@ -2995,7 +3024,7 @@ private fun PlaylistDetailScreen(
                 onPlayAll = onPlayAll,
             )
         }
-        items(tracks, key = { it.id }) { track ->
+        items(tracks, key = { it.id }, contentType = { "track_row" }) { track ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3170,7 +3199,7 @@ private fun ArtistDetailScreen(
         onBack()
     }
 
-    val playerState by PlayerRepository.state.collectAsState()
+    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -3179,7 +3208,7 @@ private fun ArtistDetailScreen(
                 start = SoundoSpacing.outerHorizontal,
                 top = SoundoSpacing.headerTopGap,
                 end = SoundoSpacing.outerHorizontal,
-                bottom = libraryContentBottomPadding(playerState.currentTrack != null, selectedTrackIds.isNotEmpty()),
+                bottom = libraryContentBottomPadding(currentTrackState.currentTrack != null, selectedTrackIds.isNotEmpty()),
             ),
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
@@ -3296,7 +3325,7 @@ private fun ArtistDetailScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(SoundoSpacing.l)
-                .padding(bottom = if (playerState.currentTrack != null) 88.dp else 8.dp),
+                .padding(bottom = if (currentTrackState.currentTrack != null) 88.dp else 8.dp),
         ) {
             Surface(
                 shape = RoundedCornerShape(SoundoRadius.large),
@@ -3399,7 +3428,7 @@ private fun UnifiedPlayerHost(
     bottomChromeHeightPx: Float,
     onPresentationChange: (PlayerPresentationState) -> Unit,
 ) {
-    val playerState by PlayerRepository.state.collectAsState()
+    val playerState by PlayerRepository.hostState.collectAsState()
     val track = playerState.currentTrack ?: return
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -3711,12 +3740,9 @@ private fun UnifiedPlayerHost(
                     )
                 }
 
-                // Mini Player Progress Bar
-                val miniProgress = if (playerState.durationMs > 0) {
-                    (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
-                } else 0f
-
-                Box(
+                // Mini Player Progress Bar (isolated leaf composable — never triggers UnifiedPlayerHost recomposition)
+                MiniPlayerProgressBar(
+                    fallbackDurationMs = playerState.durationMs,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .offset(y = 70.dp)
@@ -3727,19 +3753,37 @@ private fun UnifiedPlayerHost(
                                 ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                             }
                             alpha = ((collapsedFrac - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                        }
-                        .background(SoundoColors.surfaceElevated)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(miniProgress)
-                            .background(SoundoColors.primary)
-                    )
-                }
+                        },
+                )
             }
         }
     }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    fallbackDurationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val progressState by PlayerRepository.playerProgressState.collectAsState()
+    val duration = if (progressState.durationMs > 0L) progressState.durationMs else fallbackDurationMs
+    val miniProgress = if (duration > 0L) {
+        (progressState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val trackColor = SoundoColors.surfaceElevated
+    val activeColor = SoundoColors.primary
+
+    Box(
+        modifier = modifier.drawBehind {
+            drawRect(color = trackColor)
+            if (miniProgress > 0f) {
+                drawRect(
+                    color = activeColor,
+                    size = androidx.compose.ui.geometry.Size(size.width * miniProgress, size.height),
+                )
+            }
+        },
+    )
 }
 
 @Composable
@@ -4083,7 +4127,7 @@ private fun ExpandedPlayerContent(
                             )
                         }
                     }
-                    items(presets) { minutes ->
+                    items(presets, key = { it }) { minutes ->
                         val isActive = playerState.sleepTimerMinutes == minutes
                         Surface(
                             onClick = {
@@ -4146,7 +4190,7 @@ private fun ExpandedPlayerContent(
                     horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    items(speeds) { speed ->
+                    items(speeds, key = { it }) { speed ->
                         val isSelected = playerState.playbackSpeed == speed
                         Surface(
                             onClick = {

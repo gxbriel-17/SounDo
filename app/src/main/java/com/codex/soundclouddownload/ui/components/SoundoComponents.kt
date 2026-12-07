@@ -1669,12 +1669,13 @@ fun SoundoTrackRow(
             )
         }
     }
+    val shape = remember { RoundedCornerShape(SoundoRadius.small) }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(SoundoRadius.small))
+            .clip(shape)
             .background(if (isSelected) SoundoColors.selectedFormatBackground else SoundoColors.surface)
-            .then(if (isSelected) Modifier.border(1.5.dp, SoundoColors.selectedFormatBorder, RoundedCornerShape(SoundoRadius.small)) else Modifier)
+            .then(if (isSelected) Modifier.border(1.5.dp, SoundoColors.selectedFormatBorder, shape) else Modifier)
             .then(clickModifier)
             .padding(horizontal = SoundoSpacing.l, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

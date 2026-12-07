@@ -10,6 +10,7 @@ import com.gxbriel.soundo.network.SoundCloudProbe
 import com.gxbriel.soundo.network.SoundCloudProfileRepository
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -57,9 +58,10 @@ object SoundCloudSearchProvider {
             repo.markFingerprintTested(profileId, strategy.fingerprint)
 
             AppLogger.i(TAG, "SC_ROUTE_ATTEMPT id=${strategy.id} fingerprint=${strategy.fingerprint}")
-            val route = runCatching {
+            val route = try {
                 NetworkRouteManager.activateRouteForStrategy(context, strategy.id)
-            }.getOrElse { e ->
+            } catch (e: Throwable) {
+                if (e is CancellationException || e is InterruptedException) throw e
                 AppLogger.w(TAG, "SC_ROUTE_FAIL id=${strategy.id} reason=${e.message}")
                 lastError = e
                 null
@@ -93,10 +95,12 @@ object SoundCloudSearchProvider {
                 AppLogger.i(TAG, "SC_ROUTE_SAVE_VALIDATED id=${strategy.id} profile=$profileId")
                 return@withContext results
             } catch (t: Throwable) {
+                if (t is CancellationException || t is InterruptedException) throw t
                 if (NetworkErrorClassifier.isContentError(t)) {
                     AppLogger.i(TAG, "SC_ROUTE_CONTENT_ERROR no_fallback strategy=${strategy.id} reason=${t.message}")
                     throw t
                 }
+                if (!com.gxbriel.soundo.network.NetworkRetryPolicy.shouldTryAnotherRoute(t)) throw t
                 val opDuration = System.currentTimeMillis() - startOpTime
                 RouteCacheManager.recordFailure(context, strategy.id, SoundCloudCapability.SEARCH)
                 AppLogger.i(

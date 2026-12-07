@@ -62,6 +62,7 @@ data class SoundCloudSearchTrack(
     val isExplicit: Boolean = false,
     val trackAuth: String? = null,
     val media: SoundCloudMedia? = null,
+    val waveformUrl: String? = null,
 ) {
     fun toTrackSearchResult(): TrackSearchResult {
         val displayArtist = uploader?.username
