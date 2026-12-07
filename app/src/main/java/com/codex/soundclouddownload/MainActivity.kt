@@ -51,7 +51,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.tracing.trace
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -397,8 +399,10 @@ private fun SoundoApp() {
 
         LaunchedEffect(Unit) {
             withFrameNanos { }
-            PlayerRepository.connect(context)
-            LibraryRepository.syncFromStorageAsync(context, force = true)
+            trace("SounDo:StartupConnect") {
+                PlayerRepository.connect(context)
+                LibraryRepository.syncFromStorageAsync(context, force = true)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -755,9 +759,14 @@ private fun DownloadScreen(
         val capsuleHeight = 54.dp
         val dockedTop = SoundoSpacing.headerTopGap + 60.dp
         // Scaffold's imePadding() moves the bottom bar above the keyboard and
-        // shrinks this BoxWithConstraints. Keep the hero anchor tied to the
-        // original viewport so focusing the field does not move it before submit.
-        val viewportHeight = remember(maxWidth) { maxHeight }
+        // shrinks this BoxWithConstraints. Keep the hero anchor locked while
+        // the IME is open, while still adapting to non-IME height changes.
+        val imeBottomPx = WindowInsets.ime.getBottom(density)
+        var stableViewportHeight by remember(maxWidth) { mutableStateOf(maxHeight) }
+        if (imeBottomPx == 0 && maxHeight != stableViewportHeight) {
+            stableViewportHeight = maxHeight
+        }
+        val viewportHeight = stableViewportHeight
         val maxTop = (viewportHeight - capsuleHeight - 132.dp).coerceAtLeast(dockedTop)
         val idleTop = (viewportHeight * 0.46f).coerceIn(dockedTop, maxTop)
 
@@ -2008,19 +2017,21 @@ private fun LibraryScreen(
     }
 
     val filteredTracks = remember(trackModels, query, tab, sortOrder) {
-        if (tab == LibraryTab.Tracks) {
-            val base = trackModels.filter {
-                query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
+        trace("SounDo:LibraryFilterSort") {
+            if (tab == LibraryTab.Tracks) {
+                val base = trackModels.filter {
+                    query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
+                }
+                when (sortOrder) {
+                    TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
+                    TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
+                    TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+                    TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+                    TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
+                }
+            } else {
+                emptyList()
             }
-            when (sortOrder) {
-                TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
-                TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
-                TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-                TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
-                TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
-            }
-        } else {
-            emptyList()
         }
     }
 
@@ -3729,6 +3740,17 @@ private fun UnifiedPlayerHost(
                 ),
             color = SoundoColors.appBackground,
         ) {
+            val appBackgroundColor = SoundoColors.appBackground
+            val atmosphereBrush = remember(atmosphere.primaryGlow, atmosphere.secondaryGlow, appBackgroundColor) {
+                Brush.verticalGradient(
+                    listOf(
+                        atmosphere.primaryGlow,
+                        atmosphere.secondaryGlow,
+                        appBackgroundColor,
+                        appBackgroundColor,
+                    )
+                )
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(
                     Modifier.fillMaxSize()
@@ -3736,12 +3758,7 @@ private fun UnifiedPlayerHost(
                             alpha = if (collapsedTopPx <= 0f) 0f else
                                 (1f - offsetY.value / collapsedTopPx).coerceIn(0f, 1f)
                         }
-                        .background(Brush.verticalGradient(listOf(
-                            atmosphere.primaryGlow,
-                            atmosphere.secondaryGlow,
-                            SoundoColors.appBackground,
-                            SoundoColors.appBackground,
-                        ))),
+                        .background(atmosphereBrush),
                 )
                 // Drag handle pill
                 Box(

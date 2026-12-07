@@ -1,5 +1,6 @@
 package com.gxbriel.soundo.benchmark
 
+import android.os.Trace
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.FrameTimingMetric
@@ -70,6 +71,32 @@ class SoundoMacrobenchmark {
     )
 
     @Test
+    fun settingsSheetTransitionsWithBaselineProfile() = benchmarkRule.measureRepeated(
+        packageName = TARGET_PACKAGE,
+        metrics = listOf(FrameTimingMetric()),
+        compilationMode = CompilationMode.Partial(BaselineProfileMode.Require),
+        startupMode = StartupMode.WARM,
+        iterations = ITERATIONS,
+        setupBlock = {
+            pressHome()
+            device.denyPersonalAudioAccess()
+            startActivityAndWait()
+            device.denyAudioPermissionDialogIfShown()
+            waitForApp()
+        },
+    ) {
+        val settingsBtn = checkNotNull(findSettingsButton()) { "Settings button not found" }
+        traced("SounDo:SettingsOpen") {
+            settingsBtn.click()
+            device.waitForIdle(UI_TIMEOUT_MS)
+        }
+        traced("SounDo:SettingsClose") {
+            device.pressBack()
+            device.waitForIdle(UI_TIMEOUT_MS)
+        }
+    }
+
+    @Test
     fun searchFocusKeepsIdlePosition() = benchmarkRule.measureRepeated(
         packageName = TARGET_PACKAGE,
         metrics = listOf(FrameTimingMetric()),
@@ -112,8 +139,12 @@ class SoundoMacrobenchmark {
             waitForApp()
         },
     ) {
-        clickNavigationItem(russian = "Библиотека", english = "Library")
-        clickNavigationItem(russian = "Главная", english = "Home")
+        traced("SounDo:TabToLibrary") {
+            clickNavigationItem(russian = "Библиотека", english = "Library")
+        }
+        traced("SounDo:TabToHome") {
+            clickNavigationItem(russian = "Главная", english = "Home")
+        }
     }
 
     private fun waitForApp() {
@@ -122,6 +153,18 @@ class SoundoMacrobenchmark {
 
     private fun findSearchCapsule(): UiObject2? = device.findObject(By.desc("Трек, исполнитель или ссылка"))
         ?: device.findObject(By.desc("Track, artist or link"))
+
+    private fun findSettingsButton(): UiObject2? = device.findObject(By.desc("Настройки"))
+        ?: device.findObject(By.desc("Settings"))
+
+    private inline fun <T> traced(label: String, block: () -> T): T {
+        Trace.beginSection(label)
+        return try {
+            block()
+        } finally {
+            Trace.endSection()
+        }
+    }
 
     private fun UiDevice.hasAnyText(vararg values: String): Boolean = values.any { value ->
         findObject(By.textContains(value)) != null
