@@ -1,0 +1,52 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GXBRIEL Quality Kit V4</title><style>body{font:16px system-ui,sans-serif;max-width:1100px;margin:40px auto;padding:0 20px;color:#172131;background:#f5f7fb}article{background:white;border:1px solid #dce3ed;border-radius:12px;padding:20px;margin:18px 0}table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}td,th{padding:10px;border-bottom:1px solid #e8ecf1;text-align:left;overflow-wrap:anywhere}th{background:#edf1f7}.PASS{color:#17643c}.FAIL{color:#9e2626}.unknown{color:#805616}small{color:#64748b}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}h1{font-size:28px}h2{font-size:20px}</style><h1>GXBRIEL Quality Kit V4 · отчёт проверок</h1><p>Локальный отчёт. Не является разрешением на релиз или подключение телефона. Неизмеренные проверки не равны PASS.</p>
+<article><h2>frames — <span class="FAIL">FAIL</span></h2><small>frames.json · SHA-256 исходного отчёта e0413ef8c3eb2aaf9ce1761a8b42b223a62f5f95ad390ae93bb0511da94505ba</small>
+<h3>Метрики</h3><table><tr><th>Название</th><th>Значение</th></tr><tr><td>frames</td><td>4</td></tr><tr><td>jank_percent</td><td>25.0</td></tr><tr><td>frame_duration_p95_ms</td><td>21.900000000000002</td></tr><tr><td>frame_duration_p99_ms</td><td>23.580000000000002</td></tr><tr><td>overrun_p95_ms</td><td>5.350000000000001</td></tr><tr><td>presented_interval_fps</td><td>44.99775011249437</td></tr><tr><td>present_interval_p95_ms</td><td>31.663999999999998</td></tr><tr><td>explicit_dropped_frames</td><td>0</td></tr></table>
+<h3>Проверки</h3><table><tr><th>Проверка</th><th>Статус</th><th>Детали</th></tr>
+<tr><td>sample_size</td><td class="unknown">NOT MEASURED</td><td>4</td></tr>
+<tr><td>jank_percent</td><td class="FAIL">FAIL</td><td>{&quot;actual&quot;: 25.0, &quot;max&quot;: 2.0}</td></tr>
+<tr><td>overrun_p95_ms</td><td class="FAIL">FAIL</td><td>{&quot;actual&quot;: 5.350000000000001, &quot;max&quot;: 0.0}</td></tr>
+</table>
+<p><small>Only selected app layer and interval; FPS is an interval estimate from observed unique presentation times, not display refresh or CPU duration. Missing labels prevent full jank rate.</small></p>
+</article>
+<article><h2>gfxinfo — <span class="FAIL">FAIL</span></h2><small>gfxinfo.json · SHA-256 исходного отчёта c7c7541e20d408356c832a2258c5de25c4f79d3b0d57c9729af50708e8020f30</small>
+<h3>Метрики</h3><table><tr><th>Название</th><th>Значение</th></tr><tr><td>frames</td><td>3</td></tr><tr><td>completion_p95_ms</td><td>20.666667</td></tr><tr><td>completion_p99_ms</td><td>21.466667</td></tr><tr><td>completion_over_deadline_percent</td><td>33.333333333333336</td></tr></table>
+<h3>Проверки</h3><table><tr><th>Проверка</th><th>Статус</th><th>Детали</th></tr>
+<tr><td>single_window_table</td><td class="PASS">PASS</td><td>{&quot;tables&quot;: 1, &quot;conflicts&quot;: 0}</td></tr>
+<tr><td>sample_size</td><td class="unknown">NOT MEASURED</td><td>{&quot;valid&quot;: 3, &quot;invalid&quot;: 0, &quot;flags_skipped&quot;: 0, &quot;duplicates&quot;: 0}</td></tr>
+<tr><td>completion_over_deadline_percent</td><td class="FAIL">FAIL</td><td>{&quot;actual&quot;: 33.333333333333336, &quot;max&quot;: 2.0}</td></tr>
+</table>
+<p><small>Rolling gfxinfo buffer; completion timing is not display presentation, GPU duration, or FrameTimeline jank. Require one window/table and a known capture interval. Do not mix with Macrobenchmark percentiles.</small></p>
+</article>
+<article><h2>latency — <span class="unknown">NOT MEASURED</span></h2><small>latency.json · SHA-256 исходного отчёта 3e707a3d1c89cbb4f3767ab953abfbe1c5ef9732493e4cb93fa1b6dffe737b5a</small>
+<h3>Метрики</h3><table><tr><th>Название</th><th>Значение</th></tr><tr><td>tap/count</td><td>3</td></tr><tr><td>tap/min</td><td>26.0</td></tr><tr><td>tap/p50</td><td>32.0</td></tr><tr><td>tap/p90</td><td>44.8</td></tr><tr><td>tap/p95</td><td>46.4</td></tr><tr><td>tap/p99</td><td>47.68</td></tr><tr><td>tap/max</td><td>48.0</td></tr><tr><td>tap/mean</td><td>35.333333333333336</td></tr></table>
+<h3>Проверки</h3><table><tr><th>Проверка</th><th>Статус</th><th>Детали</th></tr>
+<tr><td>tap/samples</td><td class="unknown">NOT MEASURED</td><td>3</td></tr>
+<tr><td>tap/p95</td><td class="PASS">PASS</td><td>{&quot;actual&quot;: 46.4, &quot;max&quot;: 50.0}</td></tr>
+</table>
+<p><small>Use independently captured monotonic input-to-present or explicitly named startup/audio/operation timing; never confuse pointer callback time with visual presentation latency.</small></p>
+</article>
+<article><h2>logcat — <span class="FAIL">FAIL</span></h2><small>logcat.json · SHA-256 исходного отчёта 795b9e5336ebffc6a2c1369c231d52b5074dc6b5b13673bcfb555d7d1246a046</small>
+<h3>Метрики</h3><table><tr><th>Название</th><th>Значение</th></tr><tr><td>fatal_exception_hits</td><td>1</td></tr><tr><td>anr_hits</td><td>0</td></tr><tr><td>oom_hits</td><td>0</td></tr><tr><td>native_fatal_hits</td><td>0</td></tr><tr><td>strictmode_hits</td><td>0</td></tr><tr><td>skipped_frames_hits</td><td>1</td></tr><tr><td>audio_underrun_hits</td><td>0</td></tr><tr><td>thermal_warning_hits</td><td>0</td></tr></table>
+<h3>Проверки</h3><table><tr><th>Проверка</th><th>Статус</th><th>Детали</th></tr>
+<tr><td>capture_scope</td><td class="unknown">NOT MEASURED</td><td>&quot;Verify package/PID, capture interval and complete logs; regex hits are not unique incidents&quot;</td></tr>
+<tr><td>fatal_exception_hits</td><td class="FAIL">FAIL</td><td>{&quot;actual&quot;: 1, &quot;max&quot;: 0.0}</td></tr>
+<tr><td>anr_hits</td><td class="PASS">PASS</td><td>{&quot;actual&quot;: 0, &quot;max&quot;: 0.0}</td></tr>
+</table>
+<p><small>Counts matching lines, not crash/ANR rates. No absence-of-errors guarantee; inspect evidence and process scope.</small></p>
+</article>
+<article><h2>save — <span class="PASS">PASS</span></h2><small>save.json · SHA-256 исходного отчёта 95eda565539284c081ce5ad949f2a0555361ddb3f32fbe06bffd29eafb2b382f</small>
+<h3>Проверки</h3><table><tr><th>Проверка</th><th>Статус</th><th>Детали</th></tr>
+<tr><td>json_structure</td><td class="PASS">PASS</td><td>&quot;Valid JSON object&quot;</td></tr>
+<tr><td>schemaVersion</td><td class="PASS">PASS</td><td>&quot;Schema field check; contents suppressed&quot;</td></tr>
+</table>
+<p><small>Read-only structural check. Actual restore, atomic writes, migration and offline-grant correctness require project tests; never use production saves in CI.</small></p>
+</article>
+<article><h2>series — <span class="unknown">NOT MEASURED</span></h2><small>series.json · SHA-256 исходного отчёта 3457027b4880276fc23638661fe5be62a25afa007d439b9c05398a4ffa0b5cb9</small>
+<h3>Метрики</h3><table><tr><th>Название</th><th>Значение</th></tr><tr><td>pss_mb_max</td><td>128.0</td></tr><tr><td>pss_mb_p95</td><td>127.55</td></tr><tr><td>pss_mb_delta</td><td>4.0</td></tr><tr><td>pss_mb_slope_per_min</td><td>2.6666666666666665</td></tr><tr><td>rss_mb_max</td><td>200.0</td></tr><tr><td>rss_mb_p95</td><td>199.85</td></tr><tr><td>rss_mb_delta</td><td>9.0</td></tr><tr><td>rss_mb_slope_per_min</td><td>6.0</td></tr><tr><td>cpu_percent_max</td><td>30.0</td></tr><tr><td>cpu_percent_p95</td><td>29.25</td></tr><tr><td>cpu_percent_delta</td><td>2.0</td></tr><tr><td>cpu_percent_slope_per_min</td><td>1.3333333333333333</td></tr><tr><td>thermal_status_max</td><td>1.0</td></tr><tr><td>thermal_status_p95</td><td>1.0</td></tr><tr><td>thermal_status_delta</td><td>1.0</td></tr><tr><td>thermal_status_slope_per_min</td><td>0.6666666666666666</td></tr><tr><td>gc_pause_ms_max</td><td>2.0</td></tr><tr><td>gc_pause_ms_p95</td><td>1.85</td></tr><tr><td>gc_pause_ms_delta</td><td>0.0</td></tr><tr><td>gc_pause_ms_slope_per_min</td><td>0.0</td></tr><tr><td>duration_s</td><td>90.0</td></tr></table>
+<h3>Проверки</h3><table><tr><th>Проверка</th><th>Статус</th><th>Детали</th></tr>
+<tr><td>sample_count</td><td class="unknown">NOT MEASURED</td><td>4</td></tr>
+<tr><td>pss_mb_max</td><td class="PASS">PASS</td><td>{&quot;actual&quot;: 128.0, &quot;max&quot;: 350.0}</td></tr>
+</table>
+<p><small>Endpoint growth is a screening signal, not proof of leak. Counters may reset; power/thermal/GC inputs must be collected and labeled by project tooling.</small></p>
+</article>
+</html>

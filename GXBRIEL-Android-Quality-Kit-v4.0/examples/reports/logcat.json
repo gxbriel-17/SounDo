@@ -1,0 +1,58 @@
+{
+  "schema": 4,
+  "gate": "FAIL",
+  "findings": [
+    {
+      "check": "capture_scope",
+      "status": "NOT MEASURED",
+      "detail": "Verify package/PID, capture interval and complete logs; regex hits are not unique incidents",
+      "required": true
+    },
+    {
+      "check": "fatal_exception_hits",
+      "status": "FAIL",
+      "detail": {
+        "actual": 1,
+        "max": 0.0
+      },
+      "required": true
+    },
+    {
+      "check": "anr_hits",
+      "status": "PASS",
+      "detail": {
+        "actual": 0,
+        "max": 0.0
+      },
+      "required": true
+    }
+  ],
+  "metrics": {
+    "fatal_exception_hits": 1,
+    "anr_hits": 0,
+    "oom_hits": 0,
+    "native_fatal_hits": 0,
+    "strictmode_hits": 0,
+    "skipped_frames_hits": 1,
+    "audio_underrun_hits": 0,
+    "thermal_warning_hits": 0
+  },
+  "line_numbers": {
+    "fatal_exception": [
+      3
+    ],
+    "anr": [],
+    "oom": [],
+    "native_fatal": [],
+    "strictmode": [],
+    "skipped_frames": [
+      2
+    ],
+    "audio_underrun": [],
+    "thermal_warning": []
+  },
+  "lines_scanned": 3,
+  "source_sha256": "7c0b166dadfbe85f2bebae0654ba6f0fa17c98d22f464e4023489f00869dd6c7",
+  "note": "Counts matching lines, not crash/ANR rates. No absence-of-errors guarantee; inspect evidence and process scope.",
+  "module": "logcat"
+}

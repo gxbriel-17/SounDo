@@ -1,0 +1,12 @@
+// TEMPLATE ONLY: adapt imports/dependencies and lifecycle to existing Android project; not compiled in kit.
+// Use androidx.tracing:tracing where appropriate or android.os.Trace with API guards.
+import android.os.Trace
+
+inline fun <T> qualityTrace(section: String, work: () -> T): T {
+    Trace.beginSection(section.take(127))
+    return try { work() } finally { Trace.endSection() }
+}
+// Synchronous sections only; never wrap suspend work across thread hops with begin/endSection.
+// Instrument engine.tick, preview, save encode, bitmap decode using constant names, no sensitive values.
+// In Activity call reportFullyDrawn() once when actual content is interactive, not splash displayed.
+// Keep instrumentation lightweight, measure overhead and gate verbose diagnostics outside release.

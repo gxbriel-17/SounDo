@@ -1,0 +1,5 @@
+time_s,pss_mb,rss_mb,cpu_percent,thermal_status,gc_pause_ms
+0,120,190,20,0,0
+30,125,198,25,0,2
+60,128,200,30,1,1
+90,124,199,22,1,0

@@ -1,0 +1,49 @@
+test_absolute_regression (test_advanced.AdvancedTests.test_absolute_regression) ... ok
+test_aggregate (test_advanced.AdvancedTests.test_aggregate) ... ok
+test_aggregate_duplicate (test_advanced.AdvancedTests.test_aggregate_duplicate) ... ok
+test_assets (test_advanced.AdvancedTests.test_assets) ... ok
+test_duplicate_frames (test_advanced.AdvancedTests.test_duplicate_frames) ... ok
+test_frames (test_advanced.AdvancedTests.test_frames) ... ok
+test_missing_jank (test_advanced.AdvancedTests.test_missing_jank) ... ok
+test_number (test_advanced.AdvancedTests.test_number) ... ok
+test_percentile (test_advanced.AdvancedTests.test_percentile) ... ok
+test_perfetto_missing (test_advanced.AdvancedTests.test_perfetto_missing) ... ok
+test_reports (test_advanced.AdvancedTests.test_reports) ... ok
+test_reports_missing_lint (test_advanced.AdvancedTests.test_reports_missing_lint) ... ok
+test_save_corrupt (test_advanced.AdvancedTests.test_save_corrupt) ... ok
+test_save_good (test_advanced.AdvancedTests.test_save_good) ... ok
+test_save_schema_required (test_advanced.AdvancedTests.test_save_schema_required) ... ok
+test_screenshot (test_advanced.AdvancedTests.test_screenshot) ... ok
+test_series (test_advanced.AdvancedTests.test_series) ... ok
+test_series_order (test_advanced.AdvancedTests.test_series_order) ... ok
+test_source (test_advanced.AdvancedTests.test_source) ... ok
+test_compare (test_diagnostics.DiagnosticsTests.test_compare) ... ok
+test_compare_missing (test_diagnostics.DiagnosticsTests.test_compare_missing) ... ok
+test_gfxinfo (test_diagnostics.DiagnosticsTests.test_gfxinfo) ... ok
+test_gfxinfo_two_tables (test_diagnostics.DiagnosticsTests.test_gfxinfo_two_tables) ... ok
+test_html_escape (test_diagnostics.DiagnosticsTests.test_html_escape) ... ok
+test_latency (test_diagnostics.DiagnosticsTests.test_latency) ... ok
+test_logcat (test_diagnostics.DiagnosticsTests.test_logcat) ... ok
+test_build_dirty (test_integration.IntegrationTests.test_build_dirty) ... ok
+test_build_no_execute (test_integration.IntegrationTests.test_build_no_execute) ... ok
+test_build_plan (test_integration.IntegrationTests.test_build_plan) ... ok
+test_bundle_missing (test_integration.IntegrationTests.test_bundle_missing) ... ok
+test_config_conflict (test_integration.IntegrationTests.test_config_conflict) ... ok
+test_dependency (test_integration.IntegrationTests.test_dependency) ... ok
+test_manifest_policy (test_integration.IntegrationTests.test_manifest_policy) ... ok
+test_reject_device (test_integration.IntegrationTests.test_reject_device) ... ok
+test_analysis (test_quality.QualityTest.test_analysis) ... ok
+test_bad_elf (test_quality.QualityTest.test_bad_elf) ... ok
+test_compare (test_quality.QualityTest.test_compare) ... ok
+test_device_frozen (test_quality.QualityTest.test_device_frozen) ... ok
+test_device_pass_and_prod_rejection (test_quality.QualityTest.test_device_pass_and_prod_rejection) ... ok
+test_evidence (test_quality.QualityTest.test_evidence) ... ok
+test_manifest (test_quality.QualityTest.test_manifest) ... ok
+test_missing_tool (test_quality.QualityTest.test_missing_tool) ... ok
+test_performance (test_quality.QualityTest.test_performance) ... ok
+test_profiles (test_quality.QualityTest.test_profiles) ... ok
+
+----------------------------------------------------------------------
+Ran 44 tests in 0.028s
+
+OK

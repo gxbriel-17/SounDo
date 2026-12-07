@@ -1,0 +1,18 @@
+{
+  "comparison_context": {
+    "device": "SYNTHETIC",
+    "refresh_hz": 60,
+    "variant": "benchmark",
+    "fixture": "early-v1",
+    "compilation": "partial",
+    "scenario_version": "1"
+  },
+  "report_regressions": {
+    "overrun_p95_ms": {
+      "max_growth_absolute": 1
+    },
+    "jank_percent": {
+      "max_growth_absolute": 1
+    }
+  }
+}
