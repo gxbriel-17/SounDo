@@ -87,6 +87,7 @@ class SoundCloudNativePipelineTest {
             canonicalUrl = "https://soundcloud.com/queen/bohemian-rhapsody",
             durationMs = 354000L,
             artworkUrl = "https://i1.sndcdn.com/artworks-test.jpg",
+            waveformUrl = "https://wave.sndcdn.com/queen_m.json",
             uploader = SoundCloudSearchUser(id = "111", username = "Queen", verified = true),
             media = SoundCloudMedia(
                 transcodings = listOf(
@@ -113,6 +114,7 @@ class SoundCloudNativePipelineTest {
         val metadata = SoundCloudTrackRegistry.toSoundCloudMetadata(track)
         assertEquals("Bohemian Rhapsody", metadata.title)
         assertEquals("Queen", metadata.artist)
+        assertEquals("https://wave.sndcdn.com/queen_m.json", metadata.waveformUrl)
         assertEquals(354, metadata.durationSeconds)
         assertEquals(1, metadata.formats.size)
         assertEquals("MP3 SQ (HTTP)", metadata.formats[0].label)

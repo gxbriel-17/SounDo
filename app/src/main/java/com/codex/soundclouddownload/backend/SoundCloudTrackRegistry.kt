@@ -71,6 +71,7 @@ object SoundCloudTrackRegistry {
             formats = formats,
             webpageUrl = track.canonicalUrl,
             sourceName = "Музыка",
+            waveformUrl = track.waveformUrl,
         )
     }
 
