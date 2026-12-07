@@ -2,6 +2,8 @@
 
 Use the repository's Gradle wrapper and a local **JDK 17**. The project does not pin a JDK installation path: do not add `org.gradle.java.home` with a machine-specific path to the checked-in `gradle.properties`.
 
+The native ByeDPI source is a Git submodule. After a normal clone, initialize the required source with `git submodule update --init -- app/src/main/cpp/byedpi` before building.
+
 ## Android Studio
 
 Open **Settings → Build, Execution, Deployment → Build Tools → Gradle** and set **Gradle JDK** to a JDK 17 installation. This setting is local to the IDE. Android SDK, platform 36, Build Tools 35.0.0, NDK, and CMake must also be installed as required by the project build files.

@@ -21,7 +21,6 @@ hs_err_pid*.log
 
 # Device UI dumps, screenshots, and ad-hoc QA artifacts
 *.png
-*.xml
 *.db
 ui_*.xml
 device_*.xml
@@ -31,7 +30,7 @@ window*.xml
 dump*.xml
 live*.xml
 current*.xml
-back*.xml
+back.xml
 focus*.xml
 fg.xml
 w.xml
