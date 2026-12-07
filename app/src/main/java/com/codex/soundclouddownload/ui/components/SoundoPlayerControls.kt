@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -86,6 +87,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import com.gxbriel.soundo.R
+import com.gxbriel.soundo.playback.PlayerRepository
 import com.gxbriel.soundo.playback.PlayerUiState
 import com.gxbriel.soundo.playback.RepeatMode
 import com.gxbriel.soundo.ui.theme.SoundoColors
@@ -255,7 +257,7 @@ fun SoundoPlayerControls(
                                 )?.let(::WaveformPeaks)
                             }
                         }
-                        SoundoPlayerTimeline(state.positionMs, state.durationMs, waveformPeaks, onSeek)
+                        SoundoPlayerTimeline(state.durationMs, waveformPeaks, onSeek)
                     }
                 }
 
@@ -368,18 +370,18 @@ private class WaveformPeaks(val bars: FloatArray)
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun SoundoPlayerTimeline(
-    positionMs: Long,
-    durationMs: Long,
+    fallbackDurationMs: Long,
     waveformPeaks: WaveformPeaks?,
     onSeek: (Long) -> Unit,
 ) {
+    val progressState by PlayerRepository.playerProgressState.collectAsState()
     val view = LocalView.current
     var dragging by remember { mutableStateOf(false) }
     var dragRatio by remember { mutableFloatStateOf(0f) }
     var lastTickRatio by remember { mutableFloatStateOf(0f) }
     var lastTickAtMs by remember { mutableLongStateOf(0L) }
-    val duration = durationMs.coerceAtLeast(0L)
-    val position = positionMs.coerceIn(0L, duration)
+    val duration = (if (progressState.durationMs > 0L) progressState.durationMs else fallbackDurationMs).coerceAtLeast(0L)
+    val position = progressState.positionMs.coerceIn(0L, duration)
     val ratio = if (duration > 0L) position.toFloat() / duration else 0f
     val displayedRatio = if (dragging) dragRatio else ratio
     val displayedPosition = if (dragging) (dragRatio * duration).toLong() else position
