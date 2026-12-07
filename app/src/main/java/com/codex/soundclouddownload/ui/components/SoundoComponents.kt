@@ -223,7 +223,7 @@ fun SoundoHeader(
                                         style = TextStyle(
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White,
+                                            color = SoundoColors.onPrimary,
                                             textAlign = TextAlign.Center,
                                         ),
                                     )
@@ -617,7 +617,7 @@ fun SoundoPrimaryButton(
             if (loading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(24.dp),
-                    color = Color.White,
+                    color = SoundoColors.onPrimary,
                     strokeWidth = 2.5.dp,
                 )
             } else {
@@ -626,7 +626,7 @@ fun SoundoPrimaryButton(
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = if (enabled) Color.White else SoundoColors.textDisabled,
+                            tint = if (enabled) SoundoColors.onPrimary else SoundoColors.textDisabled,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(Modifier.width(SoundoSpacing.s))
@@ -634,7 +634,7 @@ fun SoundoPrimaryButton(
                     Text(
                         text = text,
                         style = SoundoTypography.body.copy(fontWeight = FontWeight.Bold),
-                        color = if (enabled) Color.White else SoundoColors.textDisabled,
+                        color = if (enabled) SoundoColors.onPrimary else SoundoColors.textDisabled,
                     )
                 }
             }
@@ -1096,7 +1096,7 @@ fun SoundoFormatRow(
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = SoundoColors.onPrimary,
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -1977,3 +1977,38 @@ fun decodeDisplayName(raw: String): String =
     } catch (_: Exception) {
         raw
     }
+
+@Composable
+fun SoundoPillChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    Surface(
+        modifier = modifier.heightIn(min = 40.dp),
+        shape = RoundedCornerShape(SoundoRadius.pill),
+        color = if (selected) SoundoColors.primary else SoundoColors.surfaceElevated,
+        border = if (selected) null else BorderStroke(1.dp, SoundoColors.outlineSubtle),
+        onClick = {
+            SoundoHaptics.tap(view)
+            onClick()
+        },
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.s),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = SoundoTypography.caption.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) SoundoColors.onPrimary else SoundoColors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
