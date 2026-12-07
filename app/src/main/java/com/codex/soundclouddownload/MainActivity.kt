@@ -360,7 +360,9 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+)
 @Composable
 private fun SoundoApp() {
     val context = LocalContext.current
@@ -430,38 +432,37 @@ private fun SoundoApp() {
             Scaffold(
                 containerColor = Color.Transparent,
                 bottomBar = {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color.Transparent)
-                            .testTag("bottom_chrome")
-                            .onSizeChanged { bottomChromeHeightPx = it.height }
-                            .navigationBarsPadding()
-                            .imePadding()
-                            .padding(horizontal = SoundoSpacing.l)
-                            .padding(top = 4.dp, bottom = SoundoSpacing.s),
-                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
-                    ) {
-                        SoundoBottomNavigationBar(
-                            selectedIndex = if (selectedTab == AppTab.Download) 0 else 1,
-                            onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
-                            downloadLabel = stringResource(R.string.home_tab),
-                        )
-                        when (selectedTab) {
-                            AppTab.Download -> {
-                                AdBannerHost(
-                                    placement = AdPlacement.MainBanner,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            AppTab.Library -> {
-                                AdBannerHost(
-                                    placement = AdPlacement.LibraryBanner,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color.Transparent)
+                                .testTag("bottom_chrome")
+                                .onSizeChanged { bottomChromeHeightPx = it.height }
+                                .navigationBarsPadding()
+                                .padding(horizontal = SoundoSpacing.l)
+                                .padding(top = 4.dp, bottom = SoundoSpacing.s),
+                            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                        ) {
+                            SoundoBottomNavigationBar(
+                                selectedIndex = if (selectedTab == AppTab.Download) 0 else 1,
+                                onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
+                                downloadLabel = stringResource(R.string.home_tab),
+                            )
+                            when (selectedTab) {
+                                AppTab.Download -> {
+                                    AdBannerHost(
+                                        placement = AdPlacement.MainBanner,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                AppTab.Library -> {
+                                    AdBannerHost(
+                                        placement = AdPlacement.LibraryBanner,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         }
-                    }
                 },
             ) { padding ->
                 Box(
@@ -752,8 +753,12 @@ private fun DownloadScreen(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val capsuleHeight = 54.dp
         val dockedTop = SoundoSpacing.headerTopGap + 60.dp
-        val maxTop = (maxHeight - capsuleHeight - 132.dp).coerceAtLeast(dockedTop)
-        val idleTop = (maxHeight * 0.46f).coerceIn(dockedTop, maxTop)
+        // Scaffold's imePadding() moves the bottom bar above the keyboard and
+        // shrinks this BoxWithConstraints. Keep the hero anchor tied to the
+        // original viewport so focusing the field does not move it before submit.
+        val viewportHeight = remember(maxWidth) { maxHeight }
+        val maxTop = (viewportHeight - capsuleHeight - 132.dp).coerceAtLeast(dockedTop)
+        val idleTop = (viewportHeight * 0.46f).coerceIn(dockedTop, maxTop)
 
         val transition = updateTransition(isSearchActive, label = "heroSearchMorph")
         val fieldTop by transition.animateDp(

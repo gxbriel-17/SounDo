@@ -1,0 +1,42 @@
+{
+  "expected_package": "com.gxbriel.soundo",
+  "expected_certificate_sha256": null,
+  "max_apk_bytes": null,
+  "max_growth_bytes": null,
+  "require_baseline_profile": true,
+  "require_16kb_zip_alignment": true,
+  "gradle_tasks": [
+    ":app:assembleBenchmark",
+    ":benchmark:assembleBenchmarkBenchmark"
+  ],
+  "apk_path": "app/build/outputs/apk/benchmark/app-benchmark.apk",
+  "device_frozen": true,
+  "allowed_test_packages": [
+    "com.gxbriel.soundo.benchmark",
+    "com.gxbriel.soundo.benchmark.test"
+  ],
+  "benchmark_task": ":benchmark:connectedBenchmarkBenchmarkAndroidTest",
+  "allowed_benchmark_tasks": [
+    ":benchmark:connectedBenchmarkBenchmarkAndroidTest",
+    ":benchmark:collectNonMinifiedBenchmarkBaselineProfile"
+  ],
+  "min_iterations": 5,
+  "performance_budgets": {},
+  "schema": 4,
+  "min_frames": 300,
+  "min_samples": 10,
+  "min_duration_s": 60,
+  "frame_budgets": {},
+  "series_budgets": {},
+  "asset_budgets": {},
+  "screenshot_budgets": {},
+  "save_rules": {},
+  "manifest_policy": {},
+  "min_tests": 1,
+  "required_modules": [
+    "verify",
+    "test-reports",
+    "performance",
+    "evidence"
+  ]
+}
