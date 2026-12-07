@@ -6,6 +6,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,6 +21,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -43,8 +46,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -364,10 +370,11 @@ fun SoundoBottomNavigationBar(
         modifier = modifier
             .fillMaxWidth()
             .height(SoundoHeight.bottomBar),
-        shape = pillShape,
+        shape = RoundedCornerShape(SoundoRadius.pill),
         color = SoundoColors.bottomNavContainer.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+        border = BorderStroke(1.dp, SoundoColors.outlineSubtle.copy(alpha = 0.45f)),
         shadowElevation = 12.dp,
+        tonalElevation = 10.dp,
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -386,8 +393,8 @@ fun SoundoBottomNavigationBar(
                     .offset(x = animatedOffset)
                     .width(segmentWidth)
                     .fillMaxHeight()
-                    .clip(innerPillShape)
-                    .background(SoundoColors.primary.copy(alpha = 0.14f)),
+                    .clip(RoundedCornerShape(SoundoRadius.pill))
+                    .background(SoundoColors.bottomNavSelectedPill),
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 items.forEachIndexed { index, item ->
@@ -734,8 +741,9 @@ fun SoundoActionCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(SoundoRadius.medium),
-        color = SoundoColors.surface,
+        shape = RoundedCornerShape(SoundoRadius.large),
+        color = SoundoColors.surface.copy(alpha = if (isDarkTheme()) 0.78f else 0.84f),
+        border = BorderStroke(1.dp, SoundoColors.outlineSubtle.copy(alpha = 0.45f)),
         tonalElevation = 2.dp,
     ) {
         Column(
@@ -2019,5 +2027,138 @@ fun SoundoPillChip(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/**
+ * Lightweight, GPU-friendly animated aurora background with smoothly drifting blurred
+ * gradient blobs. Colors derive from [SoundoColors.primary] so re-theming accents
+ * updates the background automatically. Safe for Android 7+ (no RenderEffect blur).
+ */
+@Composable
+fun SoundoAnimatedAuroraBackground(
+    modifier: Modifier = Modifier,
+    glowIntensity: Float = 1f,
+) {
+    val bg = SoundoColors.appBackground
+    val accent = SoundoColors.primary
+    val isDark = isDarkTheme()
+    val isMint = !isDark && MaterialTheme.colorScheme.background == SoundoMintColorScheme.background
+    val intensity = glowIntensity.coerceIn(0f, 1f)
+
+    val baseBg = when {
+        isDark -> bg
+        isMint -> Color(0xFFD9F2EA)
+        else -> Color(0xFFFFF6F2)
+    }
+    val blobPrimary = when {
+        isDark -> accent.copy(alpha = 0.62f * intensity)
+        isMint -> lerp(accent, Color(0xFF00C896), 0.55f).copy(alpha = 0.62f * intensity)
+        else -> lerp(accent, Color(0xFFFF6B2C), 0.55f).copy(alpha = 0.60f * intensity)
+    }
+    val blobWarm = when {
+        isDark -> lerp(accent, Color(0xFFFFD08A), 0.55f).copy(alpha = 0.46f * intensity)
+        isMint -> Color(0xFF9DF5E1).copy(alpha = 0.70f * intensity)
+        else -> Color(0xFFFFC18A).copy(alpha = 0.58f * intensity)
+    }
+    val blobDeep = when {
+        isDark -> lerp(accent, Color(0xFF7D1400), 0.65f).copy(alpha = 0.54f * intensity)
+        isMint -> lerp(accent, Color(0xFF063D32), 0.62f).copy(alpha = 0.58f * intensity)
+        else -> lerp(accent, Color(0xFFFF4D38), 0.50f).copy(alpha = 0.45f * intensity)
+    }
+
+    val transition = rememberInfiniteTransition(label = "auroraBackground")
+    val drift1 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 8_500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift1",
+    )
+    val drift2 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 11_500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift2",
+    )
+    val drift3 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift3",
+    )
+
+    Canvas(modifier = modifier.background(baseBg)) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        // Blob 1: rich accent wave
+        val c1 = Offset(
+            x = w * (0.86f - 0.52f * drift1),
+            y = h * (0.10f + 0.28f * drift2),
+        )
+        val r1 = w * 0.95f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to blobPrimary,
+                    0.42f to blobPrimary.copy(alpha = blobPrimary.alpha * 0.55f),
+                    1.0f to Color.Transparent,
+                ),
+                center = c1,
+                radius = r1,
+            ),
+            radius = r1,
+            center = c1,
+        )
+
+        // Blob 2: warm/luminous mid glow
+        val c2 = Offset(
+            x = w * (0.10f + 0.56f * drift2),
+            y = h * (0.40f + 0.24f * drift3),
+        )
+        val r2 = w * 1.0f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to blobWarm,
+                    0.45f to blobWarm.copy(alpha = blobWarm.alpha * 0.50f),
+                    1.0f to Color.Transparent,
+                ),
+                center = c2,
+                radius = r2,
+            ),
+            radius = r2,
+            center = c2,
+        )
+
+        // Blob 3: deep lower gradient wave
+        val c3 = Offset(
+            x = w * (0.78f - 0.48f * drift3),
+            y = h * (0.86f - 0.24f * drift1),
+        )
+        val r3 = w * 1.05f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to blobDeep,
+                    0.48f to blobDeep.copy(alpha = blobDeep.alpha * 0.50f),
+                    1.0f to Color.Transparent,
+                ),
+                center = c3,
+                radius = r3,
+            ),
+            radius = r3,
+            center = c3,
+        )
     }
 }

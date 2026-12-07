@@ -233,6 +233,8 @@ import com.gxbriel.soundo.playback.PlayerUiState
 import com.gxbriel.soundo.playback.RepeatMode
 import com.gxbriel.soundo.ui.NetworkLabScreen
 import com.gxbriel.soundo.ui.components.SoundoActionCard
+import com.gxbriel.soundo.ui.components.SoundoAnimatedAuroraBackground
+import com.gxbriel.soundo.ui.components.SoundoPillChip
 import com.gxbriel.soundo.ui.components.SoundoArtworkImageLoaders
 import com.gxbriel.soundo.ui.components.SoundoAtmosphericBackdrop
 import com.gxbriel.soundo.ui.components.SoundoHeroHeader
@@ -420,8 +422,9 @@ private fun SoundoApp() {
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            SoundoAtmosphericBackdrop(
-                glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.35f,
+            SoundoAnimatedAuroraBackground(
+                glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
+                modifier = Modifier.fillMaxSize(),
             )
             Scaffold(
                 containerColor = Color.Transparent,
@@ -2333,11 +2336,24 @@ private fun LibraryScreen(
                 )
             }
             item {
-                SoundoSegmentedControl(
-                    items = listOf(stringResource(R.string.tracks), stringResource(R.string.playlists), stringResource(R.string.artists)),
-                    selectedIndex = tab.ordinal,
-                    onSelect = { tab = LibraryTab.entries[it] },
+                val libraryTabs = listOf(
+                    LibraryTab.Tracks to stringResource(R.string.tracks),
+                    LibraryTab.Playlists to stringResource(R.string.playlists),
+                    LibraryTab.Artists to stringResource(R.string.artists),
                 )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                ) {
+                    itemsIndexed(libraryTabs) { index, (tabItem, label) ->
+                        SoundoPillChip(
+                            label = label,
+                            selected = tab == tabItem,
+                            onClick = { tab = tabItem },
+                            modifier = Modifier.testTag("segment_$index"),
+                        )
+                    }
+                }
             }
             when (tab) {
                 LibraryTab.Tracks -> {
