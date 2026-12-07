@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SounDo 1.2 — Morphing Search prototype</title>
+<style>
+/* Standalone port of the interactive ChatGPT concept from issue #9.
+   Design reference only; no real search, no Android WebView dependency. */
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#17171b;font-family:system-ui,sans-serif}
+.demo{width:min(100%,440px);padding:12px;box-sizing:border-box}
+#phone{
+  /* Motion and geometry knobs — initial values from the chat prototype. */
+  --move-duration:340ms;
+  --move-easing:cubic-bezier(.2,.8,.2,1);
+  --intro-fade:200ms;
+  --intro-move:320ms;
+  --results-fade:220ms;
+  --results-move:300ms;
+  --results-delay:120ms;
+  --idle-top:46%;
+  --active-top:57px;
+  --results-offset:17px;
+  --intro-offset:-25px;
+  --accent:#ff6b2c;
+  --glow:#f86a2120;
+  height:420px;position:relative;overflow:hidden;border-radius:24px;
+  background:radial-gradient(ellipse at 50% 49%,#3b1b10 0%,#101015 35%,#09090d 72%);
+  color:#f5f5f7;font-family:system-ui,sans-serif;
+}
+#phone *{box-sizing:border-box}
+#phone .head{position:absolute;top:17px;left:20px;right:20px;display:flex;justify-content:space-between;align-items:center;font-size:17px;font-weight:650}
+#phone .muted{color:#9999a4;font-size:11px}
+#phone .intro{position:absolute;top:29%;left:0;right:0;text-align:center;transition:opacity var(--intro-fade),transform var(--intro-move);pointer-events:none}
+#phone .field{position:absolute;top:var(--idle-top);left:6%;right:6%;height:52px;display:flex;align-items:center;gap:12px;padding:8px 8px 8px 17px;border-radius:28px;background:#1a191e;border:1px solid #6b4230;box-shadow:0 0 30px var(--glow);transition:top var(--move-duration) var(--move-easing),box-shadow var(--move-duration),border-color var(--move-duration)}
+#phone .field input{width:100%;min-width:0;background:transparent;border:0;outline:0;color:#eee;font-size:13px}
+#phone .go{border:0;border-radius:50%;width:35px;height:35px;flex-shrink:0;background:var(--accent);color:#151013;display:grid;place-items:center;cursor:pointer}
+#phone .sub{position:absolute;top:61%;width:100%;text-align:center;transition:opacity .18s}
+#phone .results{position:absolute;top:125px;left:7%;right:7%;opacity:0;transform:translateY(var(--results-offset));transition:opacity var(--results-fade),transform var(--results-move);pointer-events:none}
+#phone.active .intro{opacity:0;transform:translateY(var(--intro-offset))}
+#phone.active .field{top:var(--active-top);box-shadow:none;border-color:#39333a}
+#phone.active .sub{opacity:0}
+#phone.active .results{opacity:1;transform:translateY(0);transition-delay:var(--results-delay);pointer-events:auto}
+#phone .track{display:flex;align-items:center;gap:11px;padding:9px 0;border-bottom:1px solid #ffffff0a}
+#phone .cover{width:39px;height:39px;border-radius:9px;flex-shrink:0}
+#phone .nav{position:absolute;bottom:15px;left:15%;right:15%;height:44px;background:#212127;border:1px solid #ffffff0c;border-radius:30px;display:flex;align-items:center;justify-content:space-around;font-size:11px}
+#phone .navactive{background:var(--accent);color:#141013;border-radius:22px;padding:10px 18px;font-weight:650}
+#phone .reset{cursor:pointer;color:#a8a8b2;font-size:12px;border:0;background:transparent;padding:0}
+#phone button:focus-visible,#phone input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#toggle{width:100%;margin-top:12px;padding:12px;border:1px solid #4a4a52;background:#232329;color:#f5f5f7;border-radius:12px;cursor:pointer;font:inherit;font-size:13px}
+.note{color:#a8a8b2;font-size:12px;line-height:1.5;margin:10px 4px 0}
+@media(prefers-reduced-motion:reduce){#phone *{transition:none!important}}
+</style>
+</head>
+<body>
+<main class="demo">
+<div id="phone">
+  <div class="head"><span>Саун<span style="color:var(--accent)">До</span></span><button type="button" class="reset" id="reset">Сбросить</button></div>
+  <div class="intro"><div style="font-size:26px;font-weight:650;letter-spacing:-1px">Найди свой звук.</div><div class="muted" style="margin-top:7px">Музыка, которая всегда с тобой</div></div>
+  <form class="field" id="searchForm">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#a9a9b0" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+    <input id="q" value="Massive Attack" placeholder="Трек или исполнитель" aria-label="Трек или исполнитель" autocomplete="off" enterkeyhint="search">
+    <button class="go" type="submit" aria-label="Поиск"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+  </form>
+  <div class="sub muted">Поиск музыки &nbsp; · &nbsp; Вставить ссылку</div>
+  <div class="results" id="results" aria-hidden="true"><div class="muted" style="margin-bottom:4px">Результаты поиска · демо</div><div id="tracks"></div></div>
+  <div class="nav"><span class="navactive">Скачать</span><span>Библиотека</span></div>
+</div>
+<button type="button" id="toggle">Продемонстрировать переход</button>
+<p class="note">Демонстрационные данные. Реальный поиск и скачивание не выполняются. Навигация и обложки — визуальные заглушки. Изменяйте CSS-переменные в #phone для настройки движения.</p>
+</main>
+<script>
+const p=document.getElementById('phone'),q=document.getElementById('q');
+const results=document.getElementById('results'),toggle=document.getElementById('toggle');
+const tracks=[
+ ['Teardrop','5:30','linear-gradient(140deg,#a39468,#222019 55%,#090909)'],
+ ['Angel','6:19','linear-gradient(145deg,#9c4b26,#21100e 60%,#c9b68a)'],
+ ['Unfinished Sympathy','5:08','linear-gradient(135deg,#294b55,#131b1c 60%,#798f81)'],
+ ['Paradise Circus','4:57','linear-gradient(135deg,#b59c76,#573d37,#1a1318)']
+];
+document.getElementById('tracks').innerHTML=tracks.map(t=>'<div class="track"><div class="cover" style="background:'+t[2]+'"></div><div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+t[0]+'</div><div class="muted">Massive Attack · '+t[1]+'</div></div><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#ff6b2c" stroke-width="1.7" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg></div>').join('');
+function setActive(active){
+  p.classList.toggle('active',active);
+  results.setAttribute('aria-hidden',String(!active));
+  toggle.textContent=active?'Вернуть строку в центр':'Продемонстрировать переход';
+}
+function search(){
+  if(!q.value.trim())return;
+  setActive(true);
+  q.blur();
+}
+document.getElementById('searchForm').addEventListener('submit',e=>{e.preventDefault();search()});
+document.getElementById('reset').addEventListener('click',()=>setActive(false));
+toggle.addEventListener('click',()=>{if(p.classList.contains('active'))setActive(false);else search()});
+</script>
+</body>
+</html>
