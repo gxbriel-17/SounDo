@@ -51,6 +51,14 @@ class PlayerQueueRegressionTest {
         assertQueue(expected)
     }
 
+    @Test fun rapidQueueReordersPersistTheLatestSnapshot() = withSession { tracks ->
+        main {
+            PlayerRepository.moveInQueue(1, 2)
+            PlayerRepository.moveInQueue(2, 3)
+        }
+        assertQueue(listOf(tracks[0], tracks[2], tracks[3], tracks[1]).map { it.id })
+    }
+
     @Test fun renameUpdatesSessionAndSurvivesReconnectIncludingWhilePlayerIsClosed() = withSession { tracks ->
         main {
             PlayerRepository.seekTo(23000L)

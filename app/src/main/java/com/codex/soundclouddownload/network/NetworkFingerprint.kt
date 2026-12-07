@@ -33,6 +33,27 @@ data class NetworkFingerprint(
 ) {
     companion object {
         private const val TAG = "NetworkFingerprint"
+        private const val CACHE_TTL_MS = 3_000L
+
+        @Volatile
+        private var cachedFingerprint: NetworkFingerprint? = null
+
+        @Volatile
+        private var cachedAtMs: Long = 0L
+
+        fun cachedOrCompute(context: Context): NetworkFingerprint {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val existing = cachedFingerprint
+            if (existing != null && now - cachedAtMs < CACHE_TTL_MS) {
+                return existing
+            }
+            return fromContext(context)
+        }
+
+        fun invalidateCache() {
+            cachedFingerprint = null
+            cachedAtMs = 0L
+        }
 
         fun fromContext(context: Context): NetworkFingerprint {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -106,7 +127,10 @@ data class NetworkFingerprint(
                 ipPrefix = ipPrefix,
                 interfaceName = iface,
                 profileId = profileId,
-            )
+            ).also {
+                cachedFingerprint = it
+                cachedAtMs = android.os.SystemClock.elapsedRealtime()
+            }
         }
 
         fun fallbackForTransport(transport: String): NetworkFingerprint {

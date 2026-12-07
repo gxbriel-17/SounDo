@@ -38,6 +38,7 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.net.Proxy
 import java.security.MessageDigest
+import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ConcurrentHashMap
 
@@ -55,8 +56,14 @@ object LibraryRepository {
     private const val KEY_MEDIASTORE_GENERATION = "media_store_generation"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncRunning = AtomicBoolean(false)
-    private val syncRequestScheduled = AtomicBoolean(false)
+    private val syncRequestLock = Any()
+    private var syncRequestScheduled = false
+    private var pendingSyncRequest = false
+    private var pendingForceSync = false
     private val filesWithoutEmbeddedArtwork = ConcurrentHashMap.newKeySet<String>()
+    private val artworkResolutionCache = object : LinkedHashMap<String, Int>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 256
+    }
     private val _syncState = MutableStateFlow(LibrarySyncState.NOT_STARTED)
     val syncState: StateFlow<LibrarySyncState> = _syncState.asStateFlow()
     @Volatile private var lastSyncAtMs: Long = 0L
@@ -511,24 +518,74 @@ object LibraryRepository {
 
     fun syncFromStorageAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
-        if (!syncRequestScheduled.compareAndSet(false, true)) {
-            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED reason=request_already_scheduled")
+        val shouldStart = synchronized(syncRequestLock) {
+            if (syncRequestScheduled) {
+                pendingSyncRequest = true
+                pendingForceSync = pendingForceSync || force
+                false
+            } else {
+                syncRequestScheduled = true
+                true
+            }
+        }
+        if (!shouldStart) {
+            AppLogger.i(TAG, "MEDIASTORE_SYNC_COALESCED force=$force")
             return
         }
-        scope.launch {
+
+        launchSyncWorker(appContext, force)
+    }
+
+    private fun launchSyncWorker(context: Context, initialForce: Boolean) {
+        scope.launch(Dispatchers.IO) {
+            var forceThisPass = initialForce
+            var bypassCooldown = false
             try {
-                val now = SystemClock.elapsedRealtime()
-                if (syncRunning.get() || (!force && now - lastSyncAtMs < SYNC_COOLDOWN_MS)) {
-                    AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=${syncRunning.get()} ageMs=${now - lastSyncAtMs}")
-                    return@launch
+                while (true) {
+                    try {
+                        val now = SystemClock.elapsedRealtime()
+                        if (syncRunning.get()) {
+                            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=true ageMs=${now - lastSyncAtMs}")
+                        } else if (!forceThisPass && !bypassCooldown && now - lastSyncAtMs < SYNC_COOLDOWN_MS) {
+                            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false ageMs=${now - lastSyncAtMs}")
+                        } else if (!forceThisPass && !isMediaStoreChanged(context)) {
+                            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false reason=unchanged")
+                        } else {
+                            syncFromStorage(context)
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        AppLogger.e(TAG, "MEDIASTORE_SYNC_FAILED: ${error.message}", error)
+                    }
+
+                    val nextForce = synchronized(syncRequestLock) {
+                        if (!pendingSyncRequest) {
+                            syncRequestScheduled = false
+                            null
+                        } else {
+                            pendingSyncRequest = false
+                            pendingForceSync.also { pendingForceSync = false }
+                        }
+                    } ?: return@launch
+                    forceThisPass = nextForce
+                    // A request received during the scan must check the MediaStore generation
+                    // again even when the previous scan just updated the cooldown timestamp.
+                    bypassCooldown = true
                 }
-                if (!force && !isMediaStoreChanged(appContext)) {
-                    AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false reason=unchanged")
-                    return@launch
-                }
-                syncFromStorage(appContext)
             } finally {
-                syncRequestScheduled.set(false)
+                val restartForce = synchronized(syncRequestLock) {
+                    if (!syncRequestScheduled) {
+                        null
+                    } else if (!pendingSyncRequest) {
+                        syncRequestScheduled = false
+                        null
+                    } else {
+                        pendingSyncRequest = false
+                        pendingForceSync.also { pendingForceSync = false }
+                    }
+                }
+                if (restartForce != null) launchSyncWorker(context, restartForce)
             }
         }
     }
@@ -982,6 +1039,21 @@ object LibraryRepository {
     internal fun bestLocalArtwork(context: Context, current: String?, candidate: String?): String? {
         fun resolution(uri: String?): Int {
             if (uri.isNullOrBlank()) return 0
+            val artworkRoot = runCatching { File(context.filesDir, "artwork").canonicalPath + File.separator }
+                .getOrNull()
+            val cacheKey = runCatching {
+                val parsed = Uri.parse(uri)
+                if (parsed.scheme != "file" && parsed.scheme != null) return@runCatching null
+                val file = File(parsed.path.orEmpty()).canonicalFile
+                val root = artworkRoot ?: return@runCatching null
+                if (!file.exists() || !file.path.startsWith(root)) return@runCatching null
+                "${file.path}:${file.length()}:${file.lastModified()}"
+            }.getOrNull()
+            if (cacheKey != null) {
+                synchronized(artworkResolutionCache) {
+                    artworkResolutionCache[cacheKey]?.let { return it }
+                }
+            }
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             runCatching {
                 val parsed = Uri.parse(uri)
@@ -993,7 +1065,13 @@ object LibraryRepository {
                     }
                 }
             }
-            return minOf(options.outWidth, options.outHeight).coerceAtLeast(0)
+            val resolved = minOf(options.outWidth, options.outHeight).coerceAtLeast(0)
+            if (resolved > 0 && cacheKey != null) {
+                synchronized(artworkResolutionCache) {
+                    artworkResolutionCache[cacheKey] = resolved
+                }
+            }
+            return resolved
         }
         val currentRes = resolution(current)
         val candidateRes = resolution(candidate)
