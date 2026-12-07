@@ -548,6 +548,16 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
 
     LaunchedEffect(Unit) {
         currentNetworkProfileId = NetworkFingerprint.fromContext(context).profileId
+        if (DownloadScreenState.playlistQueue == null) {
+            runCatching { PlaylistDownloadOrchestrator.restoreActiveSessions(context).firstOrNull() }
+                .onFailure { AppLogger.e("UI", "Failed to restore playlist session: ${it.message}", it) }
+                .getOrNull()
+                ?.let { restoredQueue ->
+                    playlistQueue = restoredQueue
+                    playlistItems = restoredQueue.items
+                    AppLogger.i("UI", "PLAYLIST_SESSION_RESTORED title=\"${restoredQueue.title}\" tasks=${restoredQueue.items.size}")
+                }
+        }
         runCatching {
             val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val text = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
@@ -1315,6 +1325,9 @@ private fun PlaylistPreviewCard(
     val completedCount = items.count { it.downloadState == TrackQueueState.COMPLETED }
     val skippedCount = items.count { it.downloadState == TrackQueueState.SKIPPED_EXISTS }
     val failedCount = items.count { it.downloadState == TrackQueueState.FAILED }
+    val pendingCount = items.count {
+        it.downloadState != TrackQueueState.COMPLETED && it.downloadState != TrackQueueState.SKIPPED_EXISTS
+    }
     val doneCount = completedCount + skippedCount
     val remainingCount = (totalTracks - doneCount - failedCount).coerceAtLeast(0)
     val isComplete = !isDownloading && doneCount > 0 && doneCount + failedCount >= totalTracks
@@ -1585,7 +1598,7 @@ private fun PlaylistPreviewCard(
                     }
                 } else {
                     SoundoPrimaryButton(
-                        text = stringResource(R.string.playlist_download_count, items.size),
+                        text = stringResource(R.string.playlist_download_count, pendingCount),
                         onClick = onDownload,
                         enabled = true,
                         loading = false,
