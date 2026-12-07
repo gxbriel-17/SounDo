@@ -2,6 +2,7 @@ package com.gxbriel.soundo.network
 
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.backend.SoundCloudClientIdProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -91,6 +92,10 @@ object SoundCloudProbe {
                     errorKind = null,
                 )
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            throw interrupted
         } catch (t: Throwable) {
             val latency = System.currentTimeMillis() - start
             val kind = NetworkErrorClassifier.classify(t)
@@ -140,6 +145,10 @@ object SoundCloudProbe {
             }
         } catch (e: java.net.SocketTimeoutException) {
             Pair(PathProbeStatus.TIMEOUT_INCONCLUSIVE, System.currentTimeMillis() - start)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            throw interrupted
         } catch (_: Throwable) {
             Pair(PathProbeStatus.HARD_FAIL, System.currentTimeMillis() - start)
         }
@@ -205,6 +214,10 @@ object SoundCloudProbe {
             }
         } catch (e: java.net.SocketTimeoutException) {
             Pair(PathProbeStatus.TIMEOUT_INCONCLUSIVE, System.currentTimeMillis() - start)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            throw interrupted
         } catch (_: Throwable) {
             Pair(PathProbeStatus.HARD_FAIL, System.currentTimeMillis() - start)
         }
@@ -243,6 +256,10 @@ object SoundCloudProbe {
             }
         } catch (e: java.net.SocketTimeoutException) {
             Pair(PathProbeStatus.TIMEOUT_INCONCLUSIVE, System.currentTimeMillis() - start)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            throw interrupted
         } catch (_: Throwable) {
             Pair(PathProbeStatus.HARD_FAIL, System.currentTimeMillis() - start)
         }
@@ -281,6 +298,10 @@ object SoundCloudProbe {
             }
         } catch (e: java.net.SocketTimeoutException) {
             Pair(PathProbeStatus.TIMEOUT_INCONCLUSIVE, System.currentTimeMillis() - start)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            throw interrupted
         } catch (_: Throwable) {
             Pair(PathProbeStatus.HARD_FAIL, System.currentTimeMillis() - start)
         }
@@ -320,6 +341,10 @@ object SoundCloudProbe {
             }
         } catch (e: java.net.SocketTimeoutException) {
             Pair(PathProbeStatus.TIMEOUT_INCONCLUSIVE, System.currentTimeMillis() - start)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            throw interrupted
         } catch (_: Throwable) {
             Pair(PathProbeStatus.HARD_FAIL, System.currentTimeMillis() - start)
         }
