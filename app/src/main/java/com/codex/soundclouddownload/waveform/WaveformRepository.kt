@@ -50,7 +50,7 @@ object WaveformRepository {
                 .getSharedPreferences("waveform_url_index_v1", Context.MODE_PRIVATE)
                 .edit()
                 .clear()
-                .commit()
+                .apply()
         }
     }
 
