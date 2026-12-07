@@ -172,8 +172,9 @@ dependencies {
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
 
-    implementation("com.yandex.android:mobileads:8.6.0")
+    implementation("com.yandex.android:mobileads:8.7.1")
     implementation("io.appmetrica.analytics:analytics:8.3.0")
+    implementation("ru.rustore.sdk:review:10.5.2")
 
     implementation(composeBom)
     androidTestImplementation(composeBom)

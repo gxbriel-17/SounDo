@@ -322,10 +322,30 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        consumeSharedText(intent)
         lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
         setContent {
             SoundoApp()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeSharedText(intent)
+    }
+
+    private fun consumeSharedText(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        val sharedUrl = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+            .find(sharedText)
+            ?.value
+            ?.trimEnd('.', ',', ';', ')', ']', '}', '!', '?')
+            ?: return
+        DownloadScreenState.input = sharedUrl
+        DownloadScreenState.pendingSharedUrl = sharedUrl
+        intent.removeExtra(Intent.EXTRA_TEXT)
     }
 }
 
@@ -470,6 +490,7 @@ private object DownloadScreenState {
     var error by mutableStateOf<String?>(null)
     var quickQueueIds by mutableStateOf(setOf<String>())
     var quickDownloadedIds by mutableStateOf(setOf<String>())
+    var pendingSharedUrl by mutableStateOf<String?>(null)
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -602,6 +623,13 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                 isResolving = false
             }
         }
+    }
+
+    LaunchedEffect(DownloadScreenState.pendingSharedUrl) {
+        val sharedUrl = DownloadScreenState.pendingSharedUrl ?: return@LaunchedEffect
+        input = sharedUrl
+        DownloadScreenState.pendingSharedUrl = null
+        resolveInput()
     }
 
     val playerState by PlayerRepository.state.collectAsState()
