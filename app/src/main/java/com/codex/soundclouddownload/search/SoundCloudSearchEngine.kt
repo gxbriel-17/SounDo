@@ -10,6 +10,7 @@ import com.gxbriel.soundo.backend.TrackSearchResult
 import com.gxbriel.soundo.backend.YtDlpRuntimeManager
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
@@ -51,7 +52,7 @@ object SoundCloudSearchEngine {
         // Attempt primary multi-query fetch via SoundCloud API v2
         val apiAttempt = runCatching {
             fetchViaApiV2(context, trimmedQuery, limit = maxOf(limit * 2, 20), proxyUrl = proxyUrl)
-        }
+        }.onFailure { if (it is CancellationException || it is InterruptedException) throw it }
         var apiResults = apiAttempt.getOrNull()
 
         val apiStatus = apiAttempt.exceptionOrNull()
@@ -61,9 +62,21 @@ object SoundCloudSearchEngine {
         if (apiResults == null && apiStatus in setOf(401, 403) && intent.type != QueryIntentType.AMBIGUOUS) {
             AppLogger.i(TAG, "SC_SEARCH_V2_API_REFRESH_CLIENT_ID")
             runCatching { SoundCloudClientIdProvider.create(context, proxyUrl).refreshClientId() }
-            apiResults = runCatching {
+                .onFailure { if (it is CancellationException || it is InterruptedException) throw it }
+            val retryAttempt = runCatching {
                 fetchViaApiV2(context, trimmedQuery, limit = maxOf(limit * 2, 20), proxyUrl = proxyUrl)
-            }.getOrNull()
+            }.onFailure { if (it is CancellationException || it is InterruptedException) throw it }
+            apiResults = retryAttempt.getOrNull()
+            if (retryAttempt.isFailure) {
+                val retryStatus = (retryAttempt.exceptionOrNull() as? ApiV2StatusException)?.statusCode
+                if (retryStatus == 429 || retryStatus in 500..599 || retryStatus == 403 || retryStatus == 404) {
+                    throw retryAttempt.exceptionOrNull()!!
+                }
+            }
+        }
+
+        if (apiResults == null && (apiStatus == 429 || apiStatus == 403 || apiStatus == 404 || apiStatus in 500..599)) {
+            throw apiAttempt.exceptionOrNull()!!
         }
 
         val rawTracks = mutableListOf<SoundCloudSearchTrack>()
@@ -78,7 +91,13 @@ object SoundCloudSearchEngine {
             AppLogger.i(TAG, "SC_SEARCH_V2_FALLBACK_YTDLP executing...")
             val ytTracks = runCatching {
                 fetchViaYtDlp(context, trimmedQuery, limit = maxOf(limit * 2, 15), proxyUrl = proxyUrl)
-            }.getOrDefault(emptyList())
+            }.onFailure { if (it is CancellationException || it is InterruptedException) throw it }
+                .getOrElse { error ->
+                    val status = apiStatus ?: (apiAttempt.exceptionOrNull() as? ApiV2StatusException)?.statusCode
+                    if (status == 429 || status in 500..599 || status == 403 || status == 404) throw apiAttempt.exceptionOrNull()!!
+                    if (error is CancellationException || error is InterruptedException) throw error
+                    emptyList()
+                }
             rawTracks.addAll(ytTracks)
             AppLogger.i(TAG, "SC_SEARCH_V2_YTDLP_RESULT count=${rawTracks.size}")
         }
@@ -113,7 +132,7 @@ object SoundCloudSearchEngine {
             if (refinedIntent.type == QueryIntentType.ARTIST_LIKELY && resolution.candidateUser != null) {
                 val artistTracks = runCatching {
                     fetchArtistTracks(context, resolution.candidateUser.id, limit = 10, proxyUrl = proxyUrl)
-                }.getOrDefault(emptyList())
+                }.onFailure { if (it is CancellationException || it is InterruptedException) throw it }.getOrDefault(emptyList())
                 if (artistTracks.isNotEmpty()) {
                     AppLogger.i(TAG, "SC_SEARCH_V2_ENRICHED count=${artistTracks.size}")
                     rawTracks.addAll(0, artistTracks)
@@ -248,7 +267,9 @@ object SoundCloudSearchEngine {
         limit: Int,
         proxyUrl: String?,
     ): List<SoundCloudSearchTrack> {
-        val clientId = runCatching { SoundCloudClientIdProvider.create(context, proxyUrl).getClientId() }.getOrNull() ?: return emptyList()
+        val clientId = runCatching { SoundCloudClientIdProvider.create(context, proxyUrl).getClientId() }
+            .onFailure { if (it is CancellationException || it is InterruptedException) throw it }
+            .getOrNull() ?: return emptyList()
         val client = buildHttpClient(proxyUrl)
         val url = "https://api-v2.soundcloud.com/users/$userId/tracks".toHttpUrlOrNull()
             ?.newBuilder()

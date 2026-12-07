@@ -6,11 +6,13 @@ import com.gxbriel.soundo.SettingsRepository
 import com.gxbriel.soundo.library.LibraryRepository
 import com.gxbriel.soundo.network.NetworkErrorClassifier
 import com.gxbriel.soundo.network.NetworkRouteManager
+import com.gxbriel.soundo.network.NetworkRetryPolicy
 import com.gxbriel.soundo.network.RouteCacheManager
 import com.gxbriel.soundo.network.SoundCloudProbe
 import com.gxbriel.soundo.network.StrategyHistoryStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -177,9 +179,9 @@ object DownloadRepository {
         searchJob = scope.launch {
             _searchState.value = TrackSearchState(query = query, status = SearchStatus.SEARCHING, soundCloudLoading = true)
             supervisorScope {
-                val hitmo = async { runCatching { HitmoSearchProvider.search(query, limit = 5) } }
-                val soundcloud = async { runCatching { SoundCloudSearchProvider.search(context, query, limit = 5) } }
-                val rutube = async { runCatching { RutubeSearchProvider.search(query, limit = 5) } }
+                val hitmo = async { runCatching { HitmoSearchProvider.search(query, limit = 5) }.onFailure { if (it is CancellationException) throw it } }
+                val soundcloud = async { runCatching { SoundCloudSearchProvider.search(context, query, limit = 5) }.onFailure { if (it is CancellationException) throw it } }
+                val rutube = async { runCatching { RutubeSearchProvider.search(query, limit = 5) }.onFailure { if (it is CancellationException) throw it } }
                 val hm = hitmo.await()
                 val rt = rutube.await()
                 if (generation != searchGeneration) return@supervisorScope
@@ -783,8 +785,9 @@ object DownloadRepository {
             try {
                 return block()
             } catch (t: Throwable) {
+                if (t is CancellationException || t is InterruptedException) throw t
                 last = t
-                if (attempt < attempts - 1 && isTransientError(t)) {
+                if (attempt < attempts - 1 && NetworkRetryPolicy.shouldRetryOnSameRoute(t)) {
                     AppLogger.w(TAG, "SC_DOWNLOAD_RETRY attempt=${attempt + 1} label=$label reason=${t.message}")
                     delay(750L * (attempt + 1))
                 } else {
@@ -793,17 +796,6 @@ object DownloadRepository {
             }
         }
         throw last ?: IllegalStateException("retry failed for $label")
-    }
-
-    private fun isTransientError(t: Throwable): Boolean {
-        val raw = ((t.message ?: "") + " " + (t.cause?.message ?: "")).lowercase()
-        return raw.contains("timeout") ||
-            raw.contains("timed out") ||
-            raw.contains("network") ||
-            raw.contains("unreachable") ||
-            raw.contains("429") ||
-            raw.contains("too many requests") ||
-            raw.contains("socket closed")
     }
 
     /**
@@ -854,10 +846,12 @@ object DownloadRepository {
                 AppLogger.i(TAG, "SC_ROUTE_SUCCESS id=${preferredRoute.strategyId} latency=${duration}ms")
                 return@withContext Pair(meta, preferredRoute)
             } catch (t: Throwable) {
+                if (t is CancellationException || t is InterruptedException) throw t
                 if (NetworkErrorClassifier.isContentError(t)) {
                     AppLogger.i(TAG, "SC_ROUTE_CONTENT_ERROR no_fallback strategy=${preferredRoute.strategyId}")
                     throw t
                 }
+                if (!NetworkRetryPolicy.shouldTryAnotherRoute(t)) throw t
                 RouteCacheManager.recordFailure(context, preferredRoute.strategyId, com.gxbriel.soundo.network.SoundCloudCapability.METADATA)
                 AppLogger.i(
                     TAG,
@@ -878,9 +872,10 @@ object DownloadRepository {
             repo.markFingerprintTested(profileId, strategy.fingerprint)
             AppLogger.i(TAG, "SC_ROUTE_ATTEMPT id=${strategy.id} fingerprint=${strategy.fingerprint}")
 
-            val route = runCatching {
+            val route = try {
                 NetworkRouteManager.activateRouteForStrategy(context, strategy.id)
-            }.getOrElse { e ->
+            } catch (e: Throwable) {
+                if (e is CancellationException || e is InterruptedException) throw e
                 AppLogger.w(TAG, "SC_ROUTE_FAIL id=${strategy.id} reason=${e.message}")
                 lastError = e
                 null
@@ -927,10 +922,12 @@ object DownloadRepository {
                 AppLogger.i(TAG, "SC_ROUTE_SAVE_VALIDATED id=${route.strategyId} profile=$profileId")
                 return@withContext Pair(meta, route)
             } catch (t: Throwable) {
+                if (t is CancellationException || t is InterruptedException) throw t
                 if (NetworkErrorClassifier.isContentError(t)) {
                     AppLogger.i(TAG, "SC_ROUTE_CONTENT_ERROR no_fallback strategy=${strategy.id}")
                     throw t
                 }
+                if (!NetworkRetryPolicy.shouldTryAnotherRoute(t)) throw t
                 RouteCacheManager.recordFailure(context, strategy.id, com.gxbriel.soundo.network.SoundCloudCapability.METADATA)
                 AppLogger.i(
                     TAG,
