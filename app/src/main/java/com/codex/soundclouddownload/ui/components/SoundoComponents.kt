@@ -362,9 +362,11 @@ fun SoundoBottomNavigationBar(
         modifier = modifier
             .fillMaxWidth()
             .height(SoundoHeight.bottomBar),
-        shape = RoundedCornerShape(SoundoRadius.large),
-        color = SoundoColors.bottomNavContainer,
-        tonalElevation = 10.dp,
+        shape = CircleShape,
+        color = SoundoColors.bottomNavContainer.copy(alpha = 0.94f),
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, SoundoColors.outlineSubtle.copy(alpha = 0.65f)),
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -375,7 +377,7 @@ fun SoundoBottomNavigationBar(
             val segmentWidth = totalWidth / items.size
             val animatedOffset by animateDpAsState(
                 targetValue = segmentWidth * selectedIndex,
-                animationSpec = SoundoMotion.DpNormalSpec,
+                animationSpec = SoundoMotion.FluidPillSpring,
                 label = "bottomNavOffset",
             )
             Box(
@@ -383,7 +385,7 @@ fun SoundoBottomNavigationBar(
                     .offset(x = animatedOffset)
                     .width(segmentWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(SoundoRadius.medium))
+                    .clip(CircleShape)
                     .background(SoundoColors.bottomNavSelectedPill),
             )
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -398,7 +400,7 @@ fun SoundoBottomNavigationBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(SoundoRadius.medium))
+                            .clip(CircleShape)
                             .testTag("nav_tab_$index")
                             .semantics { contentDescription = item.title }
                             .clickable(

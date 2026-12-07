@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -413,10 +414,10 @@ private fun SoundoApp() {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(SoundoColors.appBackground)
                             .testTag("bottom_chrome")
                             .onSizeChanged { bottomChromeHeightPx = it.height }
                             .navigationBarsPadding()
+                            .imePadding()
                             .padding(horizontal = SoundoSpacing.l)
                             .padding(top = 4.dp, bottom = SoundoSpacing.s),
                         verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
@@ -3433,6 +3434,12 @@ private fun UnifiedPlayerHost(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val artworkImageLoader = rememberSoundoArtworkImageLoader(track.artworkUrl ?: track.artworkUri?.toString())
+    val atmosphere = com.gxbriel.soundo.ui.theme.rememberArtworkAtmosphere(
+        context = context,
+        imageLoader = artworkImageLoader,
+        artworkUri = track.artworkUri?.toString(),
+        artworkUrl = track.artworkUrl,
+    )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val fullWidthPx = with(density) { maxWidth.toPx() }
@@ -3536,13 +3543,14 @@ private fun UnifiedPlayerHost(
                 .fillMaxWidth()
                 .then(
                     if (isExpandedOrMoving) {
+                        val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                            ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                        }
                         Modifier
                             .fillMaxHeight()
+                            .padding(horizontal = SoundoSpacing.l * collapsedFrac)
                             .offset { IntOffset(0, offsetY.value.roundToInt()) }
                             .graphicsLayer {
-                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                                }
                                 val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
                                 val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
                                 val radiusPx = SoundoRadius.large.toPx()
@@ -3564,6 +3572,7 @@ private fun UnifiedPlayerHost(
                             }
                     } else {
                         Modifier
+                            .padding(horizontal = SoundoSpacing.l)
                             .height(collapsedHeight)
                             .offset { IntOffset(0, collapsedTopPx.roundToInt()) }
                             .shadow(8.dp, RoundedCornerShape(SoundoRadius.large))
@@ -3606,7 +3615,8 @@ private fun UnifiedPlayerHost(
                                 (1f - offsetY.value / collapsedTopPx).coerceIn(0f, 1f)
                         }
                         .background(Brush.verticalGradient(listOf(
-                            SoundoColors.primaryContainer.copy(alpha = 0.65f),
+                            atmosphere.primaryGlow,
+                            atmosphere.secondaryGlow,
                             SoundoColors.appBackground,
                             SoundoColors.appBackground,
                         ))),
