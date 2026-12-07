@@ -1,7 +1,9 @@
 package com.gxbriel.soundo.backend
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -13,6 +15,12 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.ConcurrentHashMap
+
+data class SavedAudioScanResult(
+    val files: List<SavedAudioFile>,
+    val isComplete: Boolean,
+    val failureReason: String? = null,
+)
 
 object StorageManager {
     private const val TAG = "StorageManager"
@@ -167,6 +175,39 @@ object StorageManager {
         ).flatten()
             .distinctBy { it.uri.toString() }
             .sortedByDescending { it.dateAddedSeconds }
+    }
+
+    /** A failed or permission-limited scan must never be treated as an empty library. */
+    fun scanSavedAudioFilesForLibrary(context: Context): SavedAudioScanResult {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            return SavedAudioScanResult(emptyList(), isComplete = false, failureReason = "audio_permission_missing")
+        }
+
+        return runCatching {
+            val storageState = Environment.getExternalStorageState()
+            if (storageState != Environment.MEDIA_MOUNTED && storageState != Environment.MEDIA_MOUNTED_READ_ONLY) {
+                throw IllegalStateException("external_storage_unavailable:$storageState")
+            }
+            val files = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                listOf(SOUNDO_RELATIVE_PATH, SOUNDCLOUD_RELATIVE_PATH, LEGACY_RELATIVE_PATH)
+                    .distinct()
+                    .flatMap { querySavedAudioFilesStrict(context, it) }
+            } else {
+                val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+                listOf(File(musicDir, "SounDo"), File(musicDir, SOUNDCLOUD_DIR))
+                    .distinctBy { it.absolutePath }
+                    .flatMap { directory -> scanLegacyAudioDirectory(directory) }
+            }
+            SavedAudioScanResult(files.distinctBy { it.uri.toString() }, isComplete = true)
+        }.getOrElse { error ->
+            AppLogger.w(TAG, "Authoritative MediaStore scan failed: ${error.message}")
+            SavedAudioScanResult(emptyList(), isComplete = false, failureReason = error.message ?: "scan_failed")
+        }
     }
 
     fun listPrimarySavedAudioFiles(context: Context): List<SavedAudioFile> =
@@ -444,6 +485,73 @@ object StorageManager {
             emptyList()
         }
     }
+
+    private fun querySavedAudioFilesStrict(context: Context, relativePath: String): List<SavedAudioFile> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+        )
+        val paths = listOf(relativePath.trimEnd('/'), relativePath.trimEnd('/') + "/").distinct()
+        val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} IN (${paths.joinToString(",") { "?" }})"
+        val cursor = context.contentResolver.query(collection, projection, selection, paths.toTypedArray(), "${MediaStore.Audio.Media.DATE_ADDED} DESC")
+            ?: throw IllegalStateException("mediastore_query_unavailable:$relativePath")
+        return cursor.use {
+            val idColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val nameColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+            val sizeColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+            val dateColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+            val durationColumn = it.getColumnIndex(MediaStore.Audio.Media.DURATION)
+            val pathColumn = it.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+            buildList {
+                while (it.moveToNext()) {
+                    val id = it.getLong(idColumn)
+                    add(
+                        SavedAudioFile(
+                            uri = Uri.withAppendedPath(collection, id.toString()),
+                            displayName = it.getString(nameColumn).orEmpty(),
+                            bytes = it.getLong(sizeColumn),
+                            relativePath = if (pathColumn >= 0) it.getString(pathColumn) else null,
+                            dateAddedSeconds = it.getLong(dateColumn),
+                            durationMs = if (durationColumn >= 0) it.getLong(durationColumn) else 0L,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun scanLegacyAudioDirectory(directory: File): List<SavedAudioFile> {
+        val parent = directory.parentFile ?: throw IllegalStateException("audio_directory_parent_missing")
+        if (!parent.exists()) return emptyList()
+        if (!parent.isDirectory || !parent.canRead()) {
+            throw IllegalStateException("audio_directory_parent_unreadable:${parent.absolutePath}")
+        }
+        if (!directory.exists()) return emptyList()
+        if (!directory.isDirectory || !directory.canRead()) {
+            throw IllegalStateException("audio_directory_unreadable:${directory.absolutePath}")
+        }
+        val children = directory.listFiles() ?: throw IllegalStateException("audio_directory_unreadable:${directory.absolutePath}")
+        return children.asSequence()
+            .filter { it.isFile && it.extension.lowercase() in LEGACY_AUDIO_EXTENSIONS }
+            .map { file ->
+                SavedAudioFile(
+                    uri = Uri.fromFile(file),
+                    displayName = file.name,
+                    bytes = file.length(),
+                    relativePath = file.absolutePath,
+                    dateAddedSeconds = file.lastModified() / 1000L,
+                )
+            }
+            .toList()
+    }
+
+    private val LEGACY_AUDIO_EXTENSIONS = setOf("aac", "flac", "m4a", "mp3", "ogg", "opus", "wav")
 
     fun getAvailableStorageBytes(context: Context): Long {
         return runCatching {

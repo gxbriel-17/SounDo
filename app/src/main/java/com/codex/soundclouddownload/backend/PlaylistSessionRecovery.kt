@@ -4,6 +4,23 @@ import com.gxbriel.soundo.library.PlaylistDownloadSessionEntity
 import com.gxbriel.soundo.library.PlaylistDownloadTaskEntity
 
 internal object PlaylistSessionRecovery {
+    fun libraryTrackUris(
+        tasks: List<PlaylistDownloadTaskEntity>,
+        existingTrackUris: List<String>,
+        sessionCompleted: Boolean,
+    ): List<String> {
+        if (!sessionCompleted) return emptyList()
+        return tasks
+            .asSequence()
+            .filter { it.status == "COMPLETED" || it.status == "SKIPPED_EXISTS" }
+            .sortedBy { it.position }
+            .mapNotNull { task ->
+                task.fileUri?.takeIf { it.isNotBlank() }
+                    ?: existingTrackUris.getOrNull(task.position - 1)?.takeIf { it.isNotBlank() }
+            }
+            .toList()
+    }
+
     fun toQueue(
         session: PlaylistDownloadSessionEntity,
         tasks: List<PlaylistDownloadTaskEntity>,
