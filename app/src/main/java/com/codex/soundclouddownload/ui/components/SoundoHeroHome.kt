@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Search
@@ -122,6 +123,7 @@ fun SoundoHeroHeader(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
+    val proDescription = stringResource(if (isPro) R.string.pro_active else R.string.pro_title)
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -162,7 +164,7 @@ fun SoundoHeroHeader(
                         SoundoHaptics.tap(view)
                         onProClick()
                     }
-                    .semantics { contentDescription = stringResource(if (isPro) R.string.pro_active else R.string.pro_title) }
+                    .semantics { contentDescription = proDescription }
                     .testTag("pro_header_button"),
                 shape = RoundedCornerShape(22.dp),
                 color = SoundoColors.primary.copy(alpha = 0.14f),
