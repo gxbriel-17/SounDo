@@ -148,7 +148,7 @@ class PlaybackService : MediaSessionService() {
         private val context: Context,
     ) : MediaNotification.Provider {
         private val delegate = DefaultMediaNotificationProvider(context)
-        private val artworkCache = ConcurrentHashMap<String, Bitmap>()
+        private val artworkCache = android.util.LruCache<String, Bitmap>(24)
         private val artworkLoading = ConcurrentHashMap.newKeySet<String>()
         private val artworkExecutor = Executors.newSingleThreadExecutor()
 
@@ -191,13 +191,13 @@ class PlaybackService : MediaSessionService() {
             callback: MediaNotification.Provider.Callback,
         ): Bitmap? {
             if (rawUri.isNullOrBlank()) return null
-            artworkCache[rawUri]?.let { return it }
+            artworkCache.get(rawUri)?.let { return it }
             if (!artworkLoading.add(rawUri)) return null
             artworkExecutor.execute {
                 val bitmap = loadArtwork(rawUri)
                 artworkLoading.remove(rawUri)
                 if (bitmap != null) {
-                    artworkCache[rawUri] = bitmap
+                    artworkCache.put(rawUri, bitmap)
                     mainHandler.post {
                         callback.onNotificationChanged(createNotification(mediaSession, customLayout, actionFactory, callback))
                     }

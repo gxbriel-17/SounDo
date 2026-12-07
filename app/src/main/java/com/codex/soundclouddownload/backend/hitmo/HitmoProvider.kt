@@ -65,7 +65,7 @@ object HitmoProvider {
     private val circuitCooldownUntilMs = AtomicLong(0L)
 
     // In-memory cache for resolved track metadata
-    private val metadataCache = ConcurrentHashMap<String, HitmoTrack>()
+    private val metadataCache = android.util.LruCache<String, HitmoTrack>(200)
 
     fun isHitmoUrl(url: String): Boolean {
         val lower = url.trim().lowercase()
@@ -136,11 +136,11 @@ object HitmoProvider {
                     onProviderSuccess()
                     // Cache tracks for direct resolve / download
                     for (track in tracks) {
-                        metadataCache[track.id] = track
+                        metadataCache.put(track.id, track)
                         if (!track.sourcePageUrl.isNullOrBlank()) {
-                            metadataCache[track.sourcePageUrl] = track
+                            metadataCache.put(track.sourcePageUrl, track)
                         }
-                        metadataCache[track.downloadUrl] = track
+                        metadataCache.put(track.downloadUrl, track)
                     }
 
                     val effectiveLimit = limit.coerceIn(1, 5)
@@ -165,7 +165,7 @@ object HitmoProvider {
         AppLogger.i(TAG, "Hitmo metadata resolve start url=$cleanUrl")
 
         // 1. Check memory cache
-        metadataCache[cleanUrl]?.let { cached ->
+        metadataCache.get(cleanUrl)?.let { cached ->
             AppLogger.i(TAG, "Hitmo metadata cache hit for $cleanUrl")
             return@withContext cached.toSoundCloudMetadata()
         }
@@ -188,8 +188,8 @@ object HitmoProvider {
                         val html = response.body?.string().orEmpty()
                         val track = HitmoHtmlParser.parseSingleTrackPage(html, resolvedUrl, host)
                         if (track != null) {
-                            metadataCache[track.id] = track
-                            metadataCache[cleanUrl] = track
+                            metadataCache.put(track.id, track)
+                            metadataCache.put(cleanUrl, track)
                             return@withContext track.toSoundCloudMetadata()
                         }
                     } else {
@@ -217,7 +217,7 @@ object HitmoProvider {
             downloadUrl = cleanUrl,
             sourcePageUrl = cleanUrl,
         )
-        metadataCache[cleanUrl] = track
+        metadataCache.put(cleanUrl, track)
         track.toSoundCloudMetadata()
     }
 
