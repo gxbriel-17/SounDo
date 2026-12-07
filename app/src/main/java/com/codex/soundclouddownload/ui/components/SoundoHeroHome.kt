@@ -65,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gxbriel.soundo.R
@@ -116,8 +117,10 @@ fun SoundoAtmosphericBackdrop(
 @Composable
 fun SoundoHeroHeader(
     onSettingsClick: () -> Unit,
+    title: String? = null,
     isProActive: Boolean = false,
     onProClick: (() -> Unit)? = null,
+    horizontalPadding: Dp = SoundoSpacing.outerHorizontal,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -132,7 +135,7 @@ fun SoundoHeroHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SoundoSpacing.outerHorizontal, vertical = SoundoSpacing.s),
+            .padding(horizontal = horizontalPadding, vertical = SoundoSpacing.s),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -143,7 +146,7 @@ fun SoundoHeroHeader(
         ) {
             SoundoBrandEqualizerMark(modifier = Modifier.size(24.dp))
             Text(
-                text = stringResource(R.string.app_name),
+                text = title ?: stringResource(R.string.app_name),
                 style = SoundoTypography.sectionTitle.copy(
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
