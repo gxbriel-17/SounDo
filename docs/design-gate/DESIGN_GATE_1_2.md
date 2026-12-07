@@ -74,13 +74,14 @@
 
 ## 4. Baseline 1.1 и сравнение 1.1 → 1.2
 
-- **Снятые скриншоты 1.1 (на чистой установке без скачанных треков):**
+- **Снятые скриншоты 1.1 (реальный APK на `emulator-5554`):**
   - [`baseline-1.1/01_home_search.png`](baseline-1.1/01_home_search.png) — главный экран (Поиск/Ссылка)
-  - [`baseline-1.1/02_library.png`](baseline-1.1/02_library.png) — Библиотека (пустое состояние)
+  - [`baseline-1.1/02_library.png`](baseline-1.1/02_library.png) — Библиотека
   - [`baseline-1.1/03_settings.png`](baseline-1.1/03_settings.png) — Настройки
-  - [`baseline-1.1/04_full_player.png`](baseline-1.1/04_full_player.png) — полноэкранный плеер (текущий линейный `Slider` / fallback seekbar)
-- **Исходный SeekBar и Fallback (1.1):** стандартный линейный `Slider` без waveform; фон плеера — однотонный `bgPrimary` без извлечения палитры обложки.
-- **Кандидат 1.2:** добавляет `UnifiedPlayerHost` с атмосферным градиентом из обложки (fallback — тёплый нейтральный градиент темы), `scrimOverlay` для контраста текста и `WaveformSeekBar` (при отсутствии реальных `peaks` — автоматический fallback на линейный `SeekBar`, см. `DesignGate12Previews.kt`).
+  - [`baseline-1.1/04_mini_player.png`](baseline-1.1/04_mini_player.png) — Главный экран с активным Mini-Player
+  - [`baseline-1.1/05_full_player.png`](baseline-1.1/05_full_player.png) — Полноэкранный плеер 1.1 (исходный `SeekBar`, квадратная обложка, `Очередь` / `Таймер сна` / `1.0x`)
+- **Исходный SeekBar и Fallback (1.1):** стандартный линейный `Slider` без waveform; фон плеера — мягкий тёмный градиент без динамического извлечения палитры обложки.
+- **Кандидат 1.2:** добавляет `UnifiedPlayerHost` с атмосферным градиентом из обложки (fallback — нейтральный тёплый градиент темы), `scrimOverlay` для контраста текста и `WaveformSeekBar` (при отсутствии реальных `peaks` — автоматический fallback на линейный `SeekBar`, см. `DesignGate12Previews.kt`).
 
 ---
 
