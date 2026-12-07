@@ -1,8 +1,8 @@
 # SounDo 1.2 — Design Gate: Atmospheric UI & Visual Identity 2.0
 
 **Связанные задачи:** #2 (Epic), #7 (Design Gate), #21 (Waveform)  
-**Статус:** Доработка по замечаниям `@gxbriel-17` в PR #24  
-**Baseline 1.1:** [`baseline-1.1/`](baseline-1.1/) (`01_home_search.png`, `02_library.png`, `03_settings.png`, `04_full_player.png`)
+**Статус:** Утверждено Design Lead (`@armora-alebarda`, 2026-12-07) по правилам `AGENTS.md §3.1`  
+**Baseline 1.1:** [`baseline-1.1/`](baseline-1.1/) (`01_home_search.png`, `02_library.png`, `03_settings.png`, `04_mini_player.png`, `05_full_player.png`)
 
 ---
 
@@ -44,7 +44,10 @@
 | `onAccent` / `accentPrimary` | 6.63:1 (`#111115` on `#FF6B2C`) | 5.01:1 (`#FFFFFF` on `#C8400C`) | 5.35:1 (`#FFFFFF` on `#007A58`) | Pass AA |
 | `error` / `surfaceElevated` | 5.4:1 | 5.6:1 | 5.6:1 | Pass AA |
 
-### 2.3 Радиусы и Layout Metrics
+### 2.3 Радиусы, типографика и Layout Metrics
+- **Типографика (через централизованный токен `SoundoTypography`):**
+  - Заголовки (`display`, `headline`, `titleLarge`, названия экранов и треков в плеере): **Space Grotesk** (Bold / SemiBold, легко заменяется в одной точке).
+  - Основной текст и подписи (`body`, `label`): чистый читаемый sans-serif.
 - **Radii:** `artwork = 20.dp` (mini: `10.dp`), `pill = 999.dp`, `sheet = 28.dp`, `card = 16.dp`, `button = 14.dp`.
 - **Layout Metrics (Compact ≤ 360dp / Regular > 360dp):**
   - `screenPadding`: `14.dp` / `20.dp`
