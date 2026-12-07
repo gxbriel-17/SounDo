@@ -1,0 +1,8 @@
+{
+  "device": "SYNTHETIC",
+  "refresh_hz": 60,
+  "variant": "benchmark",
+  "fixture": "early-v1",
+  "compilation": "partial",
+  "scenario_version": "1"
+}

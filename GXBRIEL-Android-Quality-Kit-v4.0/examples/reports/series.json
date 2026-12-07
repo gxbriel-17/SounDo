@@ -1,0 +1,98 @@
+{
+  "schema": 4,
+  "gate": "NOT MEASURED",
+  "findings": [
+    {
+      "check": "sample_count",
+      "status": "NOT MEASURED",
+      "detail": 4,
+      "required": true
+    },
+    {
+      "check": "pss_mb_max",
+      "status": "PASS",
+      "detail": {
+        "actual": 128.0,
+        "max": 350.0
+      },
+      "required": true
+    }
+  ],
+  "metrics": {
+    "pss_mb_max": 128.0,
+    "pss_mb_p95": 127.55,
+    "pss_mb_delta": 4.0,
+    "pss_mb_slope_per_min": 2.6666666666666665,
+    "rss_mb_max": 200.0,
+    "rss_mb_p95": 199.85,
+    "rss_mb_delta": 9.0,
+    "rss_mb_slope_per_min": 6.0,
+    "cpu_percent_max": 30.0,
+    "cpu_percent_p95": 29.25,
+    "cpu_percent_delta": 2.0,
+    "cpu_percent_slope_per_min": 1.3333333333333333,
+    "thermal_status_max": 1.0,
+    "thermal_status_p95": 1.0,
+    "thermal_status_delta": 1.0,
+    "thermal_status_slope_per_min": 0.6666666666666666,
+    "gc_pause_ms_max": 2.0,
+    "gc_pause_ms_p95": 1.85,
+    "gc_pause_ms_delta": 0.0,
+    "gc_pause_ms_slope_per_min": 0.0,
+    "duration_s": 90.0
+  },
+  "series": {
+    "pss_mb": {
+      "count": 4,
+      "min": 120.0,
+      "p50": 124.5,
+      "p90": 127.1,
+      "p95": 127.55,
+      "p99": 127.91,
+      "max": 128.0,
+      "mean": 124.25
+    },
+    "rss_mb": {
+      "count": 4,
+      "min": 190.0,
+      "p50": 198.5,
+      "p90": 199.7,
+      "p95": 199.85,
+      "p99": 199.97,
+      "max": 200.0,
+      "mean": 196.75
+    },
+    "cpu_percent": {
+      "count": 4,
+      "min": 20.0,
+      "p50": 23.5,
+      "p90": 28.5,
+      "p95": 29.25,
+      "p99": 29.85,
+      "max": 30.0,
+      "mean": 24.25
+    },
+    "thermal_status": {
+      "count": 4,
+      "min": 0.0,
+      "p50": 0.5,
+      "p90": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0,
+      "mean": 0.5
+    },
+    "gc_pause_ms": {
+      "count": 4,
+      "min": 0.0,
+      "p50": 0.5,
+      "p90": 1.7000000000000002,
+      "p95": 1.85,
+      "p99": 1.9700000000000002,
+      "max": 2.0,
+      "mean": 0.75
+    }
+  },
+  "note": "Endpoint growth is a screening signal, not proof of leak. Counters may reset; power/thermal/GC inputs must be collected and labeled by project tooling.",
+  "module": "series"
+}

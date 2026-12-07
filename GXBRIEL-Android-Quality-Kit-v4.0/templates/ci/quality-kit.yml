@@ -1,0 +1,17 @@
+# Copy/adapt into project's .github/workflows. No secrets, connected tests, or automatic release.
+name: Quality Kit self-tests
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  kit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -v
+      # Optional Pillow for screenshots; pin verified dependency versions/hashes in your project.
+      # Add SDK/Java/Gradle local build steps only after reviewing project-specific task graph.
+      # Never run connected tasks here; upload sanitized evidence from controlled hardware runner separately.

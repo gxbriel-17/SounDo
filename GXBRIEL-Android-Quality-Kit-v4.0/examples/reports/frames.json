@@ -1,0 +1,74 @@
+{
+  "schema": 4,
+  "gate": "FAIL",
+  "findings": [
+    {
+      "check": "sample_size",
+      "status": "NOT MEASURED",
+      "detail": 4,
+      "required": true
+    },
+    {
+      "check": "jank_percent",
+      "status": "FAIL",
+      "detail": {
+        "actual": 25.0,
+        "max": 2.0
+      },
+      "required": true
+    },
+    {
+      "check": "overrun_p95_ms",
+      "status": "FAIL",
+      "detail": {
+        "actual": 5.350000000000001,
+        "max": 0.0
+      },
+      "required": true
+    }
+  ],
+  "metrics": {
+    "frames": 4,
+    "jank_percent": 25.0,
+    "frame_duration_p95_ms": 21.900000000000002,
+    "frame_duration_p99_ms": 23.580000000000002,
+    "overrun_p95_ms": 5.350000000000001,
+    "presented_interval_fps": 44.99775011249437,
+    "present_interval_p95_ms": 31.663999999999998,
+    "explicit_dropped_frames": 0
+  },
+  "duration": {
+    "count": 4,
+    "min": 8.0,
+    "p50": 10.0,
+    "p90": 19.800000000000004,
+    "p95": 21.900000000000002,
+    "p99": 23.580000000000002,
+    "max": 24.0,
+    "mean": 13.0
+  },
+  "overrun": {
+    "count": 4,
+    "min": -8.0,
+    "p50": -4.0,
+    "p90": 3.700000000000002,
+    "p95": 5.350000000000001,
+    "p99": 6.670000000000002,
+    "max": 7.0,
+    "mean": -2.25
+  },
+  "presentation_interval": {
+    "count": 3,
+    "min": 16.67,
+    "p50": 16.67,
+    "p90": 29.997999999999998,
+    "p95": 31.663999999999998,
+    "p99": 32.99679999999999,
+    "max": 33.33,
+    "mean": 22.223333333333333
+  },
+  "unknown_jank_frames": 0,
+  "known_jank_frames": 4,
+  "note": "Only selected app layer and interval; FPS is an interval estimate from observed unique presentation times, not display refresh or CPU duration. Missing labels prevent full jank rate.",
+  "module": "frames"
+}

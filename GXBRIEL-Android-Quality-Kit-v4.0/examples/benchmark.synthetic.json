@@ -1,0 +1,1 @@
+{"quality_context":{"device":"SYNTHETIC","refresh_hz":60,"variant":"benchmark","fixture":"early-v1","compilation":"partial","scenario_version":"1"},"benchmarks":[{"name":"upgradesScrollFlingBaselineProfile","metrics":{"frameDurationCpuMsP95":{"median":13,"runs":[12,13,13,14,13]},"frameOverrunMsP95":{"median":-2,"runs":[-3,-2,-2,-1,-2]}}}]}

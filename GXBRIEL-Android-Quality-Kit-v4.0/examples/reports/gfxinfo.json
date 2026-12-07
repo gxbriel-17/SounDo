@@ -1,0 +1,63 @@
+{
+  "schema": 4,
+  "gate": "FAIL",
+  "findings": [
+    {
+      "check": "single_window_table",
+      "status": "PASS",
+      "detail": {
+        "tables": 1,
+        "conflicts": 0
+      },
+      "required": true
+    },
+    {
+      "check": "sample_size",
+      "status": "NOT MEASURED",
+      "detail": {
+        "valid": 3,
+        "invalid": 0,
+        "flags_skipped": 0,
+        "duplicates": 0
+      },
+      "required": true
+    },
+    {
+      "check": "completion_over_deadline_percent",
+      "status": "FAIL",
+      "detail": {
+        "actual": 33.333333333333336,
+        "max": 2.0
+      },
+      "required": true
+    }
+  ],
+  "metrics": {
+    "frames": 3,
+    "completion_p95_ms": 20.666667,
+    "completion_p99_ms": 21.466667,
+    "completion_over_deadline_percent": 33.333333333333336
+  },
+  "completion": {
+    "count": 3,
+    "min": 10.0,
+    "p50": 11.666667,
+    "p90": 19.666667,
+    "p95": 20.666667,
+    "p99": 21.466667,
+    "max": 21.666667,
+    "mean": 14.444444666666667
+  },
+  "deadline_overrun": {
+    "count": 3,
+    "min": -6.666667,
+    "p50": -5.0,
+    "p90": 3.0,
+    "p95": 4.0,
+    "p99": 4.800000000000001,
+    "max": 5.0,
+    "mean": -2.2222223333333333
+  },
+  "note": "Rolling gfxinfo buffer; completion timing is not display presentation, GPU duration, or FrameTimeline jank. Require one window/table and a known capture interval. Do not mix with Macrobenchmark percentiles.",
+  "module": "gfxinfo"
+}

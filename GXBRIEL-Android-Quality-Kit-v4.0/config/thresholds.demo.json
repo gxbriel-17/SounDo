@@ -1,0 +1,65 @@
+{
+  "min_frames": 300,
+  "min_samples": 10,
+  "min_duration_s": 60,
+  "frame_budgets": {
+    "jank_percent": {
+      "max": 2
+    },
+    "overrun_p95_ms": {
+      "max": 0
+    }
+  },
+  "series_budgets": {
+    "pss_mb_max": {
+      "max": 350
+    }
+  },
+  "asset_budgets": {
+    "max_dimension": {
+      "max": 4096
+    }
+  },
+  "screenshot_budgets": {
+    "changed_pixel_percent": {
+      "max": 0.5
+    }
+  },
+  "save_rules": {
+    "schemaVersion": {
+      "type": "integer",
+      "min": 1
+    }
+  },
+  "manifest_policy": {
+    "flags": {
+      "usesCleartextTraffic": "false"
+    }
+  },
+  "min_tests": 1,
+  "max_skipped": 0,
+  "required_modules": [
+    "frames",
+    "series"
+  ],
+  "comment": "DEMO ONLY. Not accepted production thresholds; calibrate per app/device.",
+  "gfxinfo_budgets": {
+    "completion_over_deadline_percent": {
+      "max": 2
+    }
+  },
+  "logcat_budgets": {
+    "fatal_exception_hits": {
+      "max": 0
+    },
+    "anr_hits": {
+      "max": 0
+    }
+  },
+  "min_latency_samples": 20,
+  "latency_budgets": {
+    "tap/p95": {
+      "max": 50
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "min_iterations": 5,
+  "performance_budgets": {
+    "upgradesScrollFlingBaselineProfile": {
+      "frameOverrunMsP95": {
+        "field": "median",
+        "max": 0,
+        "max_growth_absolute": 1
+      },
+      "frameDurationCpuMsP95": {
+        "field": "median",
+        "max": 16.67,
+        "max_growth_percent": 10
+      }
+    }
+  },
+  "comment": "Demo only; exact metric names must match actual exported JSON."
+}

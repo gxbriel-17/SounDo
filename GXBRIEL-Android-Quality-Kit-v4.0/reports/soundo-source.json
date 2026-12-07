@@ -1,0 +1,1242 @@
+{
+  "schema": 4,
+  "gate": "NOT MEASURED",
+  "findings": [
+    {
+      "check": "source_review",
+      "status": "NOT MEASURED",
+      "detail": "Heuristic locations only; inspect call context and traces",
+      "required": true
+    }
+  ],
+  "files_scanned": 200,
+  "hits": [
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/codex/soundclouddownload/ControlledParityTest.kt",
+      "line": 45
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/codex/soundclouddownload/ControlledParityTest.kt",
+      "line": 135
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/codex/soundclouddownload/ControlledParityTest.kt",
+      "line": 224
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/codex/soundclouddownload/ControlledParityTest.kt",
+      "line": 249
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/codex/soundclouddownload/SoundCloudIntegrationTest.kt",
+      "line": 33
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/codex/soundclouddownload/SoundCloudIntegrationTest.kt",
+      "line": 38
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/codex/soundclouddownload/SoundCloudIntegrationTest.kt",
+      "line": 78
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/codex/soundclouddownload/SoundCloudIntegrationTest.kt",
+      "line": 114
+    },
+    {
+      "rule": "io_candidate",
+      "file": "androidTest/java/com/codex/soundclouddownload/SoundCloudIntegrationTest.kt",
+      "line": 127
+    },
+    {
+      "rule": "per_frame_loop",
+      "file": "androidTest/java/com/codex/soundclouddownload/SoundCloudIntegrationTest.kt",
+      "line": 133
+    },
+    {
+      "rule": "per_frame_loop",
+      "file": "androidTest/java/com/codex/soundclouddownload/SoundCloudIntegrationTest.kt",
+      "line": 144
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/codex/soundclouddownload/SoundCloudIntegrationTest.kt",
+      "line": 235
+    },
+    {
+      "rule": "per_frame_loop",
+      "file": "androidTest/java/com/codex/soundclouddownload/SoundCloudIntegrationTest.kt",
+      "line": 257
+    },
+    {
+      "rule": "io_candidate",
+      "file": "androidTest/java/com/gxbriel/soundo/ArtworkQualityRegressionTest.kt",
+      "line": 26
+    },
+    {
+      "rule": "eager_bitmap",
+      "file": "androidTest/java/com/gxbriel/soundo/ArtworkQualityRegressionTest.kt",
+      "line": 30
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/ArtworkQualityRegressionTest.kt",
+      "line": 44
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/LibrarySelectionUiRegressionTest.kt",
+      "line": 50
+    },
+    {
+      "rule": "io_candidate",
+      "file": "androidTest/java/com/gxbriel/soundo/LibrarySelectionUiRegressionTest.kt",
+      "line": 67
+    },
+    {
+      "rule": "io_candidate",
+      "file": "androidTest/java/com/gxbriel/soundo/LibrarySelectionUiRegressionTest.kt",
+      "line": 73
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/LibrarySelectionUiRegressionTest.kt",
+      "line": 88
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerQueueRegressionTest.kt",
+      "line": 209
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerQueueRegressionTest.kt",
+      "line": 218
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerQueueRegressionTest.kt",
+      "line": 225
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerQueueRegressionTest.kt",
+      "line": 226
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerQueueRegressionTest.kt",
+      "line": 258
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerRestoreRegressionTest.kt",
+      "line": 25
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerRestoreRegressionTest.kt",
+      "line": 45
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerRestoreRegressionTest.kt",
+      "line": 49
+    },
+    {
+      "rule": "native_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerRestoreRegressionTest.kt",
+      "line": 54
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerRestoreRegressionTest.kt",
+      "line": 62
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerRestoreRegressionTest.kt",
+      "line": 77
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerRestoreRegressionTest.kt",
+      "line": 118
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerRestoreRegressionTest.kt",
+      "line": 126
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerRestoreRegressionTest.kt",
+      "line": 138
+    },
+    {
+      "rule": "mutable_state",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerUiRegressionTest.kt",
+      "line": 62
+    },
+    {
+      "rule": "mutable_state",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerUiRegressionTest.kt",
+      "line": 63
+    },
+    {
+      "rule": "mutable_state",
+      "file": "androidTest/java/com/gxbriel/soundo/PlayerUiRegressionTest.kt",
+      "line": 111
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/SettingsUiRegressionTest.kt",
+      "line": 26
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/SettingsUiRegressionTest.kt",
+      "line": 50
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/SettingsUiRegressionTest.kt",
+      "line": 56
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/SettingsUiRegressionTest.kt",
+      "line": 72
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/SettingsUiRegressionTest.kt",
+      "line": 74
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "androidTest/java/com/gxbriel/soundo/StorageManagerAtomicTest.kt",
+      "line": 20
+    },
+    {
+      "rule": "io_candidate",
+      "file": "androidTest/java/com/gxbriel/soundo/StorageManagerAtomicTest.kt",
+      "line": 23
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/yutudo_net_transport.c",
+      "line": 632
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/yutudo_net_transport.c",
+      "line": 1235
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/yutudo_net_transport.c",
+      "line": 1337
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/conev.c",
+      "line": 29
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/conev.c",
+      "line": 30
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/conev.c",
+      "line": 31
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/conev.c",
+      "line": 332
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/conev.c",
+      "line": 350
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/conev.c",
+      "line": 352
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/conev.c",
+      "line": 355
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/desync.c",
+      "line": 106
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/desync.c",
+      "line": 128
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/extend.c",
+      "line": 549
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/kavl.h",
+      "line": 45
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/kavl.h",
+      "line": 134
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/main.c",
+      "line": 240
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/main.c",
+      "line": 278
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/main.c",
+      "line": 400
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/mpool.c",
+      "line": 237
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/byedpi/proxy.c",
+      "line": 459
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/gzip.c",
+      "line": 41
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/kavl.h",
+      "line": 45
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/kavl.h",
+      "line": 134
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 18
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 20
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 137
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 167
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 222
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 331
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 413
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 468
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 511
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 570
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 656
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/pools.c",
+      "line": 713
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/resolver.c",
+      "line": 212
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/tpws.c",
+      "line": 190
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/tpws.c",
+      "line": 237
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/tpws.c",
+      "line": 316
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/tpws_conn.c",
+      "line": 151
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/tpws_conn.c",
+      "line": 620
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/tpws_conn.c",
+      "line": 1216
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/tpws_conn.c",
+      "line": 1598
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/uthash.h",
+      "line": 76
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/uthash.h",
+      "line": 108
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/uthash.h",
+      "line": 118
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/uthash.h",
+      "line": 804
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/uthash.h",
+      "line": 805
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/uthash.h",
+      "line": 817
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/uthash.h",
+      "line": 976
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/conev.c",
+      "line": 29
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/conev.c",
+      "line": 30
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/conev.c",
+      "line": 31
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/conev.c",
+      "line": 332
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/conev.c",
+      "line": 350
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/conev.c",
+      "line": 352
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/conev.c",
+      "line": 355
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/desync.c",
+      "line": 106
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/desync.c",
+      "line": 128
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/extend.c",
+      "line": 549
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/kavl.h",
+      "line": 45
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/kavl.h",
+      "line": 134
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/main.c",
+      "line": 240
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/main.c",
+      "line": 278
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/main.c",
+      "line": 400
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/mpool.c",
+      "line": 237
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/third_party/byedpi/proxy.c",
+      "line": 465
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/epoll-shim/src/epoll.c",
+      "line": 189
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/epoll-shim/src/epollfd_ctx.c",
+      "line": 33
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/epoll-shim/src/epoll_shim_ctx.c",
+      "line": 22
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/cpp/tpws/epoll-shim/src/epoll_shim_ctx.c",
+      "line": 115
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 337
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 338
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 353
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 354
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 355
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 356
+    },
+    {
+      "rule": "per_frame_loop",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 364
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 459
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 464
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 465
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 466
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 467
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 468
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 471
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 472
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 498
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 499
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 500
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 501
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 502
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 503
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 504
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 505
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 506
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 607
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1283
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1816
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1817
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1818
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1819
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1820
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1821
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1822
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1826
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1827
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1832
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1833
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1838
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1857
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1858
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 1911
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 2160
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 2533
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 2534
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 2911
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 2912
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3124
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3141
+    },
+    {
+      "rule": "render_layers",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3189
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3370
+    },
+    {
+      "rule": "render_layers",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3510
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3722
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3821
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3824
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3825
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 3826
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 4154
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 4155
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 4156
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 4157
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/MainActivity.kt",
+      "line": 4158
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/ads/AdBannerHost.kt",
+      "line": 29
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/backend/ByeDpiEngine.kt",
+      "line": 63
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/PlaylistDownloadOrchestrator.kt",
+      "line": 43
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/PlaylistDownloadOrchestrator.kt",
+      "line": 44
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/RutubeProvider.kt",
+      "line": 18
+    },
+    {
+      "rule": "per_frame_loop",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudApiV2RequestGovernor.kt",
+      "line": 131
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudDownloadEngine.kt",
+      "line": 58
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudDownloadEngine.kt",
+      "line": 75
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudDownloadEngine.kt",
+      "line": 93
+    },
+    {
+      "rule": "per_frame_loop",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudNativeResolver.kt",
+      "line": 59
+    },
+    {
+      "rule": "per_frame_loop",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudNativeResolver.kt",
+      "line": 136
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudProvider.kt",
+      "line": 30
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudResolver.kt",
+      "line": 128
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudResolver.kt",
+      "line": 171
+    },
+    {
+      "rule": "io_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudStrategyBenchmark.kt",
+      "line": 140
+    },
+    {
+      "rule": "io_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudStrategyBenchmark.kt",
+      "line": 145
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudTrackRegistry.kt",
+      "line": 16
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/SoundCloudTrackRegistry.kt",
+      "line": 17
+    },
+    {
+      "rule": "io_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/StorageManager.kt",
+      "line": 83
+    },
+    {
+      "rule": "io_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/StorageManager.kt",
+      "line": 117
+    },
+    {
+      "rule": "io_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/StorageManager.kt",
+      "line": 223
+    },
+    {
+      "rule": "io_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/StorageManager.kt",
+      "line": 230
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/StorageManager.kt",
+      "line": 276
+    },
+    {
+      "rule": "eager_bitmap",
+      "file": "main/java/com/codex/soundclouddownload/library/LibraryRepository.kt",
+      "line": 967
+    },
+    {
+      "rule": "io_candidate",
+      "file": "main/java/com/codex/soundclouddownload/library/LibraryRepository.kt",
+      "line": 969
+    },
+    {
+      "rule": "eager_bitmap",
+      "file": "main/java/com/codex/soundclouddownload/library/LibraryRepository.kt",
+      "line": 970
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/network/DiagnosticReportExporter.kt",
+      "line": 40
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/network/LocalProxyRuntime.kt",
+      "line": 66
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/network/LocalProxyRuntime.kt",
+      "line": 77
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "main/java/com/codex/soundclouddownload/network/LocalProxyRuntime.kt",
+      "line": 131
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "main/java/com/codex/soundclouddownload/network/LocalProxyRuntime.kt",
+      "line": 143
+    },
+    {
+      "rule": "native_wait",
+      "file": "main/java/com/codex/soundclouddownload/network/SniSubstitutionProvider.kt",
+      "line": 23
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/network/SoundCloudCalibrationRunner.kt",
+      "line": 326
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/network/SoundCloudCalibrationRunner.kt",
+      "line": 398
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/network/SoundCloudCalibrationRunner.kt",
+      "line": 450
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/network/SoundCloudProfileRepository.kt",
+      "line": 64
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/network/SoundCloudProfileRepository.kt",
+      "line": 268
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/network/SoundCloudProfileRepository.kt",
+      "line": 339
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/network/StrategyHistoryStore.kt",
+      "line": 95
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/network/StrategyHistoryStore.kt",
+      "line": 171
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/playback/PlaybackService.kt",
+      "line": 151
+    },
+    {
+      "rule": "eager_bitmap",
+      "file": "main/java/com/codex/soundclouddownload/playback/PlaybackService.kt",
+      "line": 165
+    },
+    {
+      "rule": "io_candidate",
+      "file": "main/java/com/codex/soundclouddownload/playback/PlaybackService.kt",
+      "line": 234
+    },
+    {
+      "rule": "per_frame_loop",
+      "file": "main/java/com/codex/soundclouddownload/playback/PlayerRepository.kt",
+      "line": 681
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/search/ResultDiversifier.kt",
+      "line": 24
+    },
+    {
+      "rule": "composition_hotpath",
+      "file": "main/java/com/codex/soundclouddownload/search/UniversalSearchRanker.kt",
+      "line": 139
+    },
+    {
+      "rule": "lifecycle_observer",
+      "file": "main/java/com/codex/soundclouddownload/ui/NetworkLabScreen.kt",
+      "line": 58
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/ui/NetworkLabScreen.kt",
+      "line": 66
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/backend/hitmo/HitmoProvider.kt",
+      "line": 68
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "main/java/com/codex/soundclouddownload/backend/hitmo/HitmoProvider.kt",
+      "line": 380
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/ui/components/SoundoComponents.kt",
+      "line": 1759
+    },
+    {
+      "rule": "unbounded_cache_candidate",
+      "file": "main/java/com/codex/soundclouddownload/ui/components/SoundoComponents.kt",
+      "line": 1760
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/ui/components/SoundoPlayerArtwork.kt",
+      "line": 32
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/ui/components/SoundoPlayerArtwork.kt",
+      "line": 33
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/ui/components/SoundoPlayerArtwork.kt",
+      "line": 34
+    },
+    {
+      "rule": "mutable_state",
+      "file": "main/java/com/codex/soundclouddownload/ui/components/SoundoPlayerControls.kt",
+      "line": 343
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudApiV2GovernorTest.kt",
+      "line": 16
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudApiV2GovernorTest.kt",
+      "line": 35
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudApiV2GovernorTest.kt",
+      "line": 53
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudApiV2GovernorTest.kt",
+      "line": 71
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudApiV2GovernorTest.kt",
+      "line": 85
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudApiV2GovernorTest.kt",
+      "line": 108
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudApiV2GovernorTest.kt",
+      "line": 130
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudClientIdProviderTest.kt",
+      "line": 11
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudClientIdProviderTest.kt",
+      "line": 29
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudClientIdProviderTest.kt",
+      "line": 46
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudClientIdProviderTest.kt",
+      "line": 64
+    },
+    {
+      "rule": "blocking_wait",
+      "file": "test/java/com/codex/soundclouddownload/backend/SoundCloudClientIdProviderTest.kt",
+      "line": 83
+    },
+    {
+      "rule": "io_candidate",
+      "file": "test/java/com/codex/soundclouddownload/search/AntiHardcodingVerificationTest.kt",
+      "line": 38
+    }
+  ],
+  "note": "No snippets emitted to avoid accidental secret exposure. False positives expected; no auto-fixes.",
+  "module": "source"
+}

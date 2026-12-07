@@ -1,0 +1,23 @@
+{
+  "schema": 4,
+  "gate": "PASS",
+  "findings": [
+    {
+      "check": "json_structure",
+      "status": "PASS",
+      "detail": "Valid JSON object",
+      "required": true
+    },
+    {
+      "check": "schemaVersion",
+      "status": "PASS",
+      "detail": "Schema field check; contents suppressed",
+      "required": true
+    }
+  ],
+  "bytes": 57,
+  "sha256": "699615c741e5da1d11cbac6d139ba561ac4c93c44aafe3914806cdc388104890",
+  "recovery": "NOT ASSESSED",
+  "note": "Read-only structural check. Actual restore, atomic writes, migration and offline-grant correctness require project tests; never use production saves in CI.",
+  "module": "save"
+}

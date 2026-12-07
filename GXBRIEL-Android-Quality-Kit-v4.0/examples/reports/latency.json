@@ -1,0 +1,45 @@
+{
+  "schema": 4,
+  "gate": "NOT MEASURED",
+  "findings": [
+    {
+      "check": "tap/samples",
+      "status": "NOT MEASURED",
+      "detail": 3,
+      "required": true
+    },
+    {
+      "check": "tap/p95",
+      "status": "PASS",
+      "detail": {
+        "actual": 46.4,
+        "max": 50.0
+      },
+      "required": true
+    }
+  ],
+  "metrics": {
+    "tap/count": 3,
+    "tap/min": 26.0,
+    "tap/p50": 32.0,
+    "tap/p90": 44.8,
+    "tap/p95": 46.4,
+    "tap/p99": 47.68,
+    "tap/max": 48.0,
+    "tap/mean": 35.333333333333336
+  },
+  "scenarios": {
+    "tap": {
+      "count": 3,
+      "min": 26.0,
+      "p50": 32.0,
+      "p90": 44.8,
+      "p95": 46.4,
+      "p99": 47.68,
+      "max": 48.0,
+      "mean": 35.333333333333336
+    }
+  },
+  "note": "Use independently captured monotonic input-to-present or explicitly named startup/audio/operation timing; never confuse pointer callback time with visual presentation latency.",
+  "module": "latency"
+}

@@ -92,6 +92,7 @@ git rev-parse origin/master
 
 ## 6. Защита архитектуры и качества
 
+- Перед задачами по производительности, качеству, стабильности, тестированию или релизу сверяться с `GXBRIEL-Android-Quality-Kit-v4.0/AGENTS.md`, `README.md` и `docs/ENGINEERING-PLAYBOOK.md`; выполнять только проверки, относящиеся к задаче. Не считать синтетические данные или эвристический source scan доказательством производительности и не запускать действия на устройстве без отдельного согласованного scope.
 - Сохранить существующий production pipeline поиска/скачивания, Room/MediaStore, восстановление библиотеки, dedup, плеер и морфинг UnifiedPlayerHost.
 - UI — эволюция существующих SoundoColors/Spacing/Radius/Typography/Motion, без параллельной дизайн-системы. Сохранить Dark/Light/Mint, RU/EN, доступность, Android 7+, release ads и debug/release parity.
 - Не переносить progress ticks в корень Compose; не добавлять IO/декодирование/blur в строки LazyColumn. Тяжёлые эффекты ограничить плеером и кешировать. Проверять производительность на сопоставимых сценариях, не выдавать idle FPS за scroll benchmark.
