@@ -8,6 +8,7 @@ import com.gxbriel.soundo.backend.SoundCloudNativeResolver
 import com.gxbriel.soundo.backend.SoundCloudRequestPriority
 import com.gxbriel.soundo.backend.TrackSearchResult
 import com.gxbriel.soundo.backend.YtDlpRuntimeManager
+import com.gxbriel.soundo.network.NetworkRetryPolicy
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -55,9 +56,8 @@ object SoundCloudSearchEngine {
         }.onFailure { if (it is CancellationException || it is InterruptedException) throw it }
         var apiResults = apiAttempt.getOrNull()
 
-        val apiStatus = apiAttempt.exceptionOrNull()
-            ?.let { it as? ApiV2StatusException }
-            ?.statusCode
+        var apiError = apiAttempt.exceptionOrNull()
+        var apiStatus = (apiError as? ApiV2StatusException)?.statusCode
 
         if (apiResults == null && apiStatus in setOf(401, 403) && intent.type != QueryIntentType.AMBIGUOUS) {
             AppLogger.i(TAG, "SC_SEARCH_V2_API_REFRESH_CLIENT_ID")
@@ -67,16 +67,12 @@ object SoundCloudSearchEngine {
                 fetchViaApiV2(context, trimmedQuery, limit = maxOf(limit * 2, 20), proxyUrl = proxyUrl)
             }.onFailure { if (it is CancellationException || it is InterruptedException) throw it }
             apiResults = retryAttempt.getOrNull()
-            if (retryAttempt.isFailure) {
-                val retryStatus = (retryAttempt.exceptionOrNull() as? ApiV2StatusException)?.statusCode
-                if (retryStatus == 429 || retryStatus in 500..599 || retryStatus == 403 || retryStatus == 404) {
-                    throw retryAttempt.exceptionOrNull()!!
-                }
-            }
+            apiError = retryAttempt.exceptionOrNull()
+            apiStatus = (apiError as? ApiV2StatusException)?.statusCode
         }
 
         if (apiResults == null && (apiStatus == 429 || apiStatus == 403 || apiStatus == 404 || apiStatus in 500..599)) {
-            throw apiAttempt.exceptionOrNull()!!
+            throw apiError ?: apiAttempt.exceptionOrNull()!!
         }
 
         val rawTracks = mutableListOf<SoundCloudSearchTrack>()
@@ -89,15 +85,10 @@ object SoundCloudSearchEngine {
         } else {
             // Fallback to yt-dlp search if API v2 was unavailable
             AppLogger.i(TAG, "SC_SEARCH_V2_FALLBACK_YTDLP executing...")
-            val ytTracks = runCatching {
+            val ytAttempt = runCatching {
                 fetchViaYtDlp(context, trimmedQuery, limit = maxOf(limit * 2, 15), proxyUrl = proxyUrl)
             }.onFailure { if (it is CancellationException || it is InterruptedException) throw it }
-                .getOrElse { error ->
-                    val status = apiStatus ?: (apiAttempt.exceptionOrNull() as? ApiV2StatusException)?.statusCode
-                    if (status == 429 || status in 500..599 || status == 403 || status == 404) throw apiAttempt.exceptionOrNull()!!
-                    if (error is CancellationException || error is InterruptedException) throw error
-                    emptyList()
-                }
+            val ytTracks = resolveYtDlpFallback(apiError, ytAttempt)
             rawTracks.addAll(ytTracks)
             AppLogger.i(TAG, "SC_SEARCH_V2_YTDLP_RESULT count=${rawTracks.size}")
         }
@@ -297,6 +288,16 @@ object SoundCloudSearchEngine {
             val collection = json.optJSONArray("collection") ?: return@execute emptyList()
             parseTracksCollection(collection)
         }
+    }
+
+    internal fun <T> resolveYtDlpFallback(
+        apiError: Throwable?,
+        ytDlpAttempt: Result<T>,
+    ): T = ytDlpAttempt.getOrElse { ytDlpError ->
+        if (apiError != null && NetworkRetryPolicy.shouldTryAnotherRoute(apiError)) {
+            throw apiError
+        }
+        throw ytDlpError
     }
 
     private fun parseTracksCollection(collection: JSONArray): List<SoundCloudSearchTrack> {
