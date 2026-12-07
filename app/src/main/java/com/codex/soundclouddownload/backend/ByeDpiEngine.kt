@@ -1,6 +1,7 @@
 package com.gxbriel.soundo.backend
 
 import com.gxbriel.soundo.network.LocalProxyEndpoint
+import com.gxbriel.soundo.network.preserveCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -91,7 +92,7 @@ class ByeDpiEngine private constructor() {
                     return@runCatching ep
                 }
                 throw lastException ?: IllegalStateException("Failed to start ByeDPI after 3 attempts")
-            }
+            }.preserveCancellation()
         }
     }
 

@@ -3,9 +3,12 @@ package com.gxbriel.soundo.backend
 import com.gxbriel.soundo.network.NetworkErrorClassifier
 import com.gxbriel.soundo.network.NetworkErrorClassifier.ErrorKind
 import com.gxbriel.soundo.network.NetworkRetryPolicy
+import com.gxbriel.soundo.network.preserveCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -45,6 +48,28 @@ class NetworkSelfHealingTest {
     @Test
     fun cancellationDoesNotAdvanceRetryPolicyOrRecordFailure() {
         assertTrue(NetworkRetryPolicy.candidatesAfterFailure(listOf("A", "B"), 0, CancellationException()).isEmpty())
+    }
+
+    @Test
+    fun resultWrappersRethrowCancellationAndInterruption() {
+        val cancelled = CancellationException("cancelled while starting proxy")
+        try {
+            Result.failure<Unit>(cancelled).preserveCancellation()
+            fail("Cancellation must escape Result wrappers")
+        } catch (actual: CancellationException) {
+            assertSame(cancelled, actual)
+        }
+
+        val interrupted = InterruptedException("interrupted while starting proxy")
+        try {
+            Result.failure<Unit>(interrupted).preserveCancellation()
+            fail("Interruption must escape Result wrappers")
+        } catch (actual: InterruptedException) {
+            assertSame(interrupted, actual)
+        }
+
+        val ordinaryFailure = IllegalStateException("engine failed")
+        assertSame(ordinaryFailure, Result.failure<Unit>(ordinaryFailure).preserveCancellation().exceptionOrNull())
     }
 
     @Test

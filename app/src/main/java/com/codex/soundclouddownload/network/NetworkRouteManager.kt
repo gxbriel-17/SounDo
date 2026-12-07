@@ -316,18 +316,16 @@ object NetworkRouteManager {
                     port = 10800,
                     strategyName = "tpws",
                     args = strategy.cliArgs,
-                ).getOrNull()
-                endpoint?.toSocks5Url()
-                    ?: throw IllegalStateException("TPWS failed to start for ${strategy.id}")
+                ).getOrElse { throw it }
+                endpoint.toSocks5Url()
             }
             else -> {
                 val endpoint = ByeDpiEngine.getInstance().start(
                     strategyArgs = strategy.cliArgs,
                     bindAddress = "127.0.0.1",
                     port = 10800,
-                ).getOrNull()
-                endpoint?.toSocks5Url()
-                    ?: throw IllegalStateException("ByeDPI failed to start for ${strategy.id}; lastError=${ByeDpiEngine.getInstance().lastError()}")
+                ).getOrElse { throw it }
+                endpoint.toSocks5Url()
             }
         }
     }

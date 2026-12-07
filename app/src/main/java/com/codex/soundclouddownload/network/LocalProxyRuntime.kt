@@ -100,7 +100,7 @@ class LocalProxyRuntime {
                 globalEndpoint = it
                 AppLogger.i(TAG, "Local SOCKS proxy READY: ${it.toSocks5Url()} (session=$sessId)")
             }
-        }
+        }.preserveCancellation()
     }
 
     fun stop() {

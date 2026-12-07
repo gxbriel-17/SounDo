@@ -1,6 +1,7 @@
 package com.gxbriel.soundo.backend
 
 import com.gxbriel.soundo.network.LocalProxyEndpoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -43,6 +44,7 @@ class TpwsEngine private constructor() {
                 Result.failure(RuntimeException(err))
             }
         } catch (t: Throwable) {
+            if (t is CancellationException || t is InterruptedException) throw t
             AppLogger.e("TpwsEngine", "Failed to start tpws: ${t.message}", t)
             Result.failure(t)
         }
