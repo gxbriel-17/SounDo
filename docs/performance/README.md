@@ -8,9 +8,19 @@ Issue: [#48](https://github.com/gxbriel-17/SounDo/issues/48)
 - Product package: `com.gxbriel.soundo`.
 - Benchmark package: `com.gxbriel.soundo.benchmark`, signed with the local debug key and isolated from production app data.
 - App build type: `benchmark`, non-debuggable, profileable, R8-minified, release resource shrinking, debug-signed.
-- Macrobenchmark and Baseline Profile infrastructure is an initial slice covering cold startup and the primary Home/Library tab transition.
-- Performance is **NOT MEASURED** until raw reports from the approved device and repeatable context are attached. No frame-rate or regression claim is made from build or test results.
+- Macrobenchmark and Baseline Profile infrastructure covers cold startup, Home/Library transitions, and the search-focus position regression.
+- A local exploratory run completed on one TrebleDroid GSI. It is not a representative stock-device baseline; no budgets or release performance claims are set from it.
 - No budgets are enabled yet. Set them only after a stable, repeated baseline on the agreed device classes.
+
+## Latest local run
+
+- Code under test: PR #51 head plus the checked-in first-party source profile in this follow-up.
+- Benchmark APK SHA-256: `98CCCBCE017D24F7A50E8D878003340137BEF9313A8D6EAA4C53506883A8860D`.
+- Device: TrebleDroid with GApps GSI, Android 14 / API 34, ARM64, 8 CPU cores, 8 GB RAM. CPU was not locked; sustained performance mode was off. The GSI is not a supported stock-device class.
+- `:benchmark:connectedBenchmarkBenchmarkAndroidTest`: `OK (6 tests)`; the Baseline Profile generator test is expected to be skipped by the Macrobenchmark test variant.
+- Five cold-start iterations: median TTID 741.59 ms with the SounDo profile and 1050.38 ms without it. Coefficients of variation were 12.8% and 6.6%, respectively. Treat this single-device comparison as exploratory.
+- The search-focus position regression passed on the same APK. The initial benchmark APK was verified to contain first-party rules, including `com.gxbriel.soundo.MainActivity`, in the merged profile.
+- Raw metrics and Perfetto traces remain in the ignored `benchmark/build/outputs/connected_android_test_additional_output/` directory. They include local device/build metadata; inspect and sanitize before sharing.
 
 ## Build and run
 
@@ -25,16 +35,18 @@ Generate the profile on an explicitly approved Android 13+ physical device. Set 
 ```powershell
 $env:ANDROID_SERIAL = "<approved-serial>"
 ./gradlew :benchmark:collectNonMinifiedBenchmarkBaselineProfile `
-  -Pandroid.injected.device.serial=<approved-serial> `
+  --project-prop 'android.injected.device.serial=<approved-serial>' `
   --no-configuration-cache
 ```
+
+The checked-in app profile is the first-party rule extract at `app/src/main/baseline-prof.txt`. Profile generation writes raw output under `benchmark/build/outputs/connected_android_test_additional_output/`; inspect and update the source profile deliberately after a new capture.
 
 Run the Macrobenchmark suite with the same explicit serial:
 
 ```powershell
 $env:ANDROID_SERIAL = "<approved-serial>"
 ./gradlew :benchmark:connectedBenchmarkBenchmarkAndroidTest `
-  -Pandroid.injected.device.serial=<approved-serial> `
+  --project-prop 'android.injected.device.serial=<approved-serial>' `
   --no-configuration-cache
 ```
 

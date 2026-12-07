@@ -156,6 +156,14 @@ composeCompiler {
     enableStrongSkippingMode = true
 }
 
+baselineProfile {
+    mergeIntoMain = true
+    saveInSrc = true
+    filter {
+        include("com.gxbriel.soundo.**")
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
 
