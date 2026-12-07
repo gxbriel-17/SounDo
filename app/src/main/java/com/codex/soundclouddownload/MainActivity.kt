@@ -960,6 +960,7 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                                 )
                                 LibraryRepository.rememberSavedAudioAsync(context, res, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
+                                activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                                 SoundoHaptics.success(view)
                                 quickDownloadedIds = quickDownloadedIds + result.id
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_saved_file, res.displayName), android.widget.Toast.LENGTH_SHORT).show()
@@ -1080,6 +1081,7 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                                 SoundoHaptics.success(view)
                                 LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
+                                activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                             } catch (t: Throwable) {
                                 error = t.userMessage(context, R.string.download_track_error_fallback)
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
