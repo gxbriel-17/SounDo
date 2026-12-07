@@ -1,0 +1,459 @@
+package com.gxbriel.soundo.backend
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.util.concurrent.ConcurrentHashMap
+
+object StorageManager {
+    private const val TAG = "StorageManager"
+    private const val SOUNDCLOUD_DIR = "SaunDo"
+    private const val SOUNDO_RELATIVE_PATH = "Music/SounDo/"
+    private const val SOUNDCLOUD_RELATIVE_PATH = "Music/SaunDo/"
+    private const val LEGACY_RELATIVE_PATH = "Music/SounDo/"
+    private const val PLAYLIST_MANIFEST = "playlists.json"
+
+    suspend fun saveAudioFileAtomic(
+        context: Context,
+        sourceFile: File,
+        desiredFileName: String,
+        mimeType: String = "audio/mpeg",
+        artist: String? = null,
+        title: String? = null,
+        durationMs: Long? = null,
+        sourceTrackId: String? = null,
+    ): SaveResult {
+        val cleanName = sanitizeFileName(desiredFileName)
+        val relativePath = SOUNDCLOUD_RELATIVE_PATH
+        val key = trackIdentityKey(
+            artist = artist,
+            title = title,
+            desiredFileName = cleanName,
+            sourceTrackId = sourceTrackId,
+        )
+
+        return getSaveMutex(key).withLock {
+            val existing = findExistingAudioInMediaStore(
+                context = context,
+                desiredFileName = cleanName,
+                artist = artist,
+                title = title,
+                durationMs = durationMs,
+                sourceFileSize = sourceFile.length(),
+            )
+            if (existing != null) {
+                AppLogger.i(TAG, "MEDIASTORE_SAVE_EXISTING key=$key uri=${existing.uri} name=\"${existing.displayName}\"")
+                return@withLock SaveResult.Existing(existing)
+            }
+
+            AppLogger.i(TAG, "MEDIASTORE_INSERT_START name=\"$cleanName\" mime=$mimeType size=${sourceFile.length()} relativePath=\"$relativePath\" key=$key")
+            val created = insertAudioFile(context, sourceFile, cleanName, mimeType, relativePath, durationMs)
+            AppLogger.i(TAG, "MEDIASTORE_SAVE_CREATED key=$key uri=${created.uri} name=\"${created.displayName}\"")
+            SaveResult.Created(created)
+        }
+    }
+
+    private fun insertAudioFile(
+        context: Context,
+        sourceFile: File,
+        cleanName: String,
+        mimeType: String,
+        relativePath: String,
+        durationMs: Long?,
+    ): SavedAudioFile {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+
+            // Check if a file with the same name already exists in MediaStore and attempt to clean/reuse it
+            val existingUri = findMediaStoreUriByName(context, cleanName)
+            if (existingUri != null) {
+                val deleted = runCatching { resolver.delete(existingUri, null, null) > 0 }.getOrDefault(false)
+                if (!deleted) {
+                    // If deletion failed due to Scoped Storage, try direct overwrite
+                    val overwritten = runCatching {
+                        resolver.openOutputStream(existingUri, "wt")?.use { outputStream ->
+                            FileInputStream(sourceFile).use { inputStream ->
+                                inputStream.copyTo(outputStream)
+                            }
+                            true
+                        } ?: false
+                    }.getOrDefault(false)
+
+                    if (overwritten) {
+                        AppLogger.i(TAG, "MEDIASTORE_OVERWRITE_COMPLETE uri=$existingUri ($cleanName)")
+                        return SavedAudioFile(
+                            uri = existingUri,
+                            displayName = cleanName,
+                            bytes = sourceFile.length(),
+                            relativePath = relativePath,
+                            durationMs = durationMs ?: 0L,
+                        )
+                    }
+                }
+            }
+
+            val contentValues = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, cleanName)
+                put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
+                put(MediaStore.Audio.Media.RELATIVE_PATH, relativePath)
+                durationMs?.takeIf { it > 0L }?.let { put(MediaStore.Audio.Media.DURATION, it) }
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+
+            val uri: Uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, contentValues)
+                ?: throw SoundCloudException(SoundCloudError.StorageError("Не удалось создать запись в MediaStore"))
+            AppLogger.i(TAG, "MEDIASTORE_INSERT uri=$uri")
+
+            try {
+                resolver.openOutputStream(uri)?.use { outputStream ->
+                    FileInputStream(sourceFile).use { inputStream ->
+                        inputStream.copyTo(outputStream)
+                    }
+                } ?: throw SoundCloudException(SoundCloudError.StorageError("Не удалось открыть поток записи"))
+
+                contentValues.clear()
+                contentValues.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                resolver.update(uri, contentValues, null, null)
+
+                AppLogger.i(TAG, "MEDIASTORE_INSERT_COMPLETE uri=$uri pending=false")
+                AppLogger.i(TAG, "Audio track saved to MediaStore: $uri ($cleanName)")
+                return SavedAudioFile(
+                    uri = uri,
+                    displayName = cleanName,
+                    bytes = sourceFile.length(),
+                    relativePath = relativePath,
+                    durationMs = durationMs ?: 0L,
+                )
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw SoundCloudException(SoundCloudError.StorageError("Ошибка сохранения аудио: ${e.message}"))
+            }
+        } else {
+            val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+            val scDir = File(musicDir, SOUNDCLOUD_DIR).apply { mkdirs() }
+            val destFile = uniqueFile(scDir, cleanName)
+
+            sourceFile.copyTo(destFile, overwrite = true)
+            val uri = Uri.fromFile(destFile)
+            AppLogger.i(TAG, "Audio track saved to file: ${destFile.absolutePath}")
+            return SavedAudioFile(
+                uri = uri,
+                displayName = cleanName,
+                bytes = destFile.length(),
+                relativePath = destFile.absolutePath,
+                durationMs = durationMs ?: 0L,
+            )
+        }
+    }
+
+    private fun sanitizeFileName(name: String): String {
+        return name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
+    }
+
+    fun listSavedAudioFiles(context: Context): List<SavedAudioFile> {
+        return listOfNotNull(
+            querySavedAudioFiles(context, SOUNDO_RELATIVE_PATH),
+            querySavedAudioFiles(context, SOUNDCLOUD_RELATIVE_PATH),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) querySavedAudioFiles(context, LEGACY_RELATIVE_PATH) else emptyList(),
+        ).flatten()
+            .distinctBy { it.uri.toString() }
+            .sortedByDescending { it.dateAddedSeconds }
+    }
+
+    fun listPrimarySavedAudioFiles(context: Context): List<SavedAudioFile> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            listOfNotNull(
+                querySavedAudioFiles(context, SOUNDO_RELATIVE_PATH),
+                querySavedAudioFiles(context, SOUNDCLOUD_RELATIVE_PATH),
+                querySavedAudioFiles(context, LEGACY_RELATIVE_PATH),
+            ).flatten()
+                .distinctBy { it.uri.toString() }
+                .sortedByDescending { it.dateAddedSeconds }
+        } else {
+            emptyList()
+        }
+
+    fun deleteSavedPlaylistManifest(context: Context) {
+        runCatching { playlistManifestFile(context).delete() }
+            .onFailure { AppLogger.w(TAG, "Playlist manifest delete failed: ${it.message}") }
+    }
+
+    fun deleteSavedAudio(context: Context, uri: Uri): Boolean {
+        return runCatching {
+            if (uri.scheme == "file") {
+                val f = File(uri.path.orEmpty())
+                if (f.exists()) f.delete() else true
+            } else {
+                context.contentResolver.delete(uri, null, null) > 0
+            }
+        }.getOrElse {
+            AppLogger.w(TAG, "Audio delete failed: uri=$uri error=${it.message}")
+            false
+        }
+    }
+
+    fun savePlaylistManifest(context: Context, playlist: SavedPlaylist) {
+        val file = playlistManifestFile(context)
+        val existing = listSavedPlaylists(context).filterNot { it.id == playlist.id }
+        val all = existing + playlist
+        val json = JSONArray().apply {
+            all.forEach { item ->
+                put(JSONObject().apply {
+                    put("id", item.id)
+                    put("title", item.title)
+                    put("coverUrl", item.coverUrl)
+                    put("trackCount", item.trackCount)
+                    put("succeeded", item.succeeded)
+                    put("failed", item.failed)
+                    put("updatedAtMs", item.updatedAtMs)
+                    put("previewTracks", JSONArray(item.previewTracks))
+                })
+            }
+        }
+        file.parentFile?.mkdirs()
+        file.writeText(json.toString(), Charsets.UTF_8)
+    }
+
+    fun listSavedPlaylists(context: Context): List<SavedPlaylist> {
+        val file = playlistManifestFile(context)
+        if (!file.exists() || file.length() == 0L) return emptyList()
+        return runCatching {
+            val array = JSONArray(file.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val preview = obj.optJSONArray("previewTracks")
+                    add(
+                        SavedPlaylist(
+                            id = obj.optString("id"),
+                            title = obj.optString("title", "Плейлист"),
+                            coverUrl = obj.optString("coverUrl").takeIf { it.isNotBlank() && it != "null" },
+                            trackCount = obj.optInt("trackCount"),
+                            succeeded = obj.optInt("succeeded"),
+                            failed = obj.optInt("failed"),
+                            previewTracks = buildList {
+                                if (preview != null) {
+                                    for (j in 0 until preview.length()) add(preview.optString(j))
+                                }
+                            },
+                            updatedAtMs = obj.optLong("updatedAtMs", System.currentTimeMillis()),
+                        ),
+                    )
+                }
+            }.filter { it.id.isNotBlank() }
+        }.getOrElse {
+            AppLogger.w(TAG, "Playlist manifest read failed: ${it.message}")
+            emptyList()
+        }
+    }
+
+    private fun playlistManifestFile(context: Context): File =
+        File(context.filesDir, PLAYLIST_MANIFEST)
+
+    private fun uniqueFile(dir: File, desiredName: String): File {
+        val baseName = desiredName.substringBeforeLast('.', desiredName)
+        val extension = desiredName.substringAfterLast('.', "")
+        var candidate = File(dir, desiredName)
+        var index = 1
+        while (candidate.exists()) {
+            val suffix = " ($index)"
+            val name = if (extension.isBlank()) "$baseName$suffix" else "$baseName$suffix.$extension"
+            candidate = File(dir, name)
+            index += 1
+        }
+        return candidate
+    }
+
+    private val saveMutexMap = ConcurrentHashMap<String, Mutex>()
+
+    private fun getSaveMutex(key: String): Mutex =
+        saveMutexMap.computeIfAbsent(key) { Mutex() }
+
+    private fun findMediaStoreUriByName(context: Context, displayName: String): Uri? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME)
+        val selection = "${MediaStore.Audio.Media.DISPLAY_NAME} = ?"
+        val selectionArgs = arrayOf(displayName)
+        return runCatching {
+            context.contentResolver.query(collection, projection, selection, selectionArgs, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID))
+                    android.content.ContentUris.withAppendedId(collection, id)
+                } else null
+            }
+        }.getOrNull()
+    }
+
+    fun createDeletePendingIntent(context: Context, uris: List<Uri>): android.app.PendingIntent? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val validUris = uris.filter { it.scheme == "content" }
+            if (validUris.isNotEmpty()) {
+                return runCatching {
+                    MediaStore.createDeleteRequest(context.contentResolver, validUris)
+                }.getOrNull()
+            }
+        }
+        return null
+    }
+
+    fun findExistingAudioInMediaStore(
+        context: Context,
+        desiredFileName: String,
+        artist: String? = null,
+        title: String? = null,
+        durationMs: Long? = null,
+        sourceFileSize: Long? = null,
+    ): SavedAudioFile? {
+        val files = listSavedAudioFiles(context)
+        if (files.isEmpty()) return null
+
+        val cleanDesired = normalizeBaseName(sanitizeFileName(desiredFileName), stripCopySuffix = false)
+        val desiredCandidate = normalizeBaseName(sanitizeFileName(desiredFileName), stripCopySuffix = true)
+
+        val normalizedArtist = normalizeName(artist.orEmpty(), stripCopySuffix = false)
+        val normalizedTitle = normalizeName(title.orEmpty(), stripCopySuffix = false)
+
+        return files.firstOrNull { file ->
+            val fileClean = normalizeBaseName(file.displayName, stripCopySuffix = false)
+
+            if (fileClean == cleanDesired) {
+                return@firstOrNull true
+            }
+
+            val fileCandidate = normalizeBaseName(file.displayName, stripCopySuffix = true)
+            if (fileCandidate == desiredCandidate && desiredCandidate.isNotBlank()) {
+                return@firstOrNull true
+            }
+
+            if (normalizedArtist.isNotBlank() && normalizedTitle.isNotBlank() && metadataMatches(fileCandidate, normalizedArtist, normalizedTitle)) {
+                return@firstOrNull hasDurationMatch(file.durationMs, durationMs) || hasSizeMatch(file.bytes, sourceFileSize)
+            }
+
+            false
+        }
+    }
+
+    private fun metadataMatches(fileBaseName: String, normalizedArtist: String, normalizedTitle: String): Boolean {
+        if (normalizedArtist.isBlank() || normalizedTitle.isBlank()) return false
+        val parts = fileBaseName.split(" - ", limit = 2)
+        if (parts.size != 2) return false
+        val fileArtist = parts[0].trim()
+        val fileTitle = parts[1].trim()
+        return fileArtist == normalizedArtist && fileTitle == normalizedTitle
+    }
+
+    private fun normalizeBaseName(name: String, stripCopySuffix: Boolean): String {
+        val withoutExt = name
+            .removeSuffix(".m4a")
+            .removeSuffix(".mp3")
+            .removeSuffix(".opus")
+            .removeSuffix(".ogg")
+            .removeSuffix(".flac")
+        return normalizeName(withoutExt, stripCopySuffix)
+    }
+
+    private fun normalizeName(value: String, stripCopySuffix: Boolean): String {
+        val candidate = if (stripCopySuffix) value.replace(Regex("\\s+\\(\\d+\\)$"), "") else value
+        return candidate.trim().lowercase()
+    }
+
+    private fun hasDurationMatch(existingDurationMs: Long, requestedDurationMs: Long?): Boolean {
+        if (requestedDurationMs == null || requestedDurationMs <= 0L || existingDurationMs <= 0L) return false
+        return kotlin.math.abs(existingDurationMs - requestedDurationMs) <= 5_000L
+    }
+
+    private fun hasSizeMatch(existingBytes: Long, requestedBytes: Long?): Boolean {
+        if (requestedBytes == null || requestedBytes <= 0L || existingBytes <= 0L) return false
+        val diff = kotlin.math.abs(existingBytes - requestedBytes)
+        val tolerance = maxOf(4096L, (requestedBytes * 0.02).toLong())
+        return diff <= tolerance
+    }
+
+    private fun trackIdentityKey(
+        artist: String?,
+        title: String?,
+        desiredFileName: String,
+        sourceTrackId: String?,
+    ): String {
+        sourceTrackId?.takeIf { it.isNotBlank() }?.let { return "source:${it.trim().lowercase()}" }
+        val normalizedArtist = normalizeName(artist.orEmpty(), stripCopySuffix = false)
+        val normalizedTitle = normalizeName(title.orEmpty(), stripCopySuffix = false)
+        if (normalizedTitle.isNotBlank()) return "meta:$normalizedArtist|$normalizedTitle"
+        return "file:${normalizeBaseName(desiredFileName, stripCopySuffix = true)}"
+    }
+
+    private fun querySavedAudioFiles(context: Context, relativePath: String): List<SavedAudioFile> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+        )
+        val paths = listOf(
+            relativePath.trimEnd('/'),
+            relativePath.trimEnd('/') + "/",
+        ).distinct()
+        val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} IN (${paths.joinToString(",") { "?" }})"
+        val selectionArgs = paths.toTypedArray()
+        return runCatching {
+            context.contentResolver.query(
+                collection,
+                projection,
+                selection,
+                selectionArgs,
+                "${MediaStore.Audio.Media.DATE_ADDED} DESC",
+            )?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+                val durationColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                val pathColumn = cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                buildList {
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idColumn)
+                        add(
+                            SavedAudioFile(
+                                uri = Uri.withAppendedPath(collection, id.toString()),
+                                displayName = cursor.getString(nameColumn).orEmpty(),
+                                bytes = cursor.getLong(sizeColumn),
+                                relativePath = if (pathColumn >= 0) cursor.getString(pathColumn) else null,
+                                dateAddedSeconds = cursor.getLong(dateColumn),
+                                durationMs = if (durationColumn >= 0) cursor.getLong(durationColumn) else 0L,
+                            ),
+                        )
+                    }
+                }
+            }.orEmpty()
+        }.getOrElse {
+            AppLogger.w(TAG, "MediaStore query failed for path=$relativePath: ${it.message}")
+            emptyList()
+        }
+    }
+
+    fun getAvailableStorageBytes(context: Context): Long {
+        return runCatching {
+            val cacheSpace = context.cacheDir.usableSpace
+            val externalSpace = if (Environment.MEDIA_MOUNTED == Environment.getExternalStorageState()) {
+                context.getExternalFilesDir(null)?.usableSpace ?: cacheSpace
+            } else cacheSpace
+            minOf(cacheSpace, externalSpace)
+        }.getOrDefault(Long.MAX_VALUE)
+    }
+}
+
+

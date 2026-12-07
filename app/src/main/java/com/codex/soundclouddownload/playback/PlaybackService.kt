@@ -1,0 +1,263 @@
+package com.gxbriel.soundo.playback
+
+import android.app.PendingIntent
+import android.app.Notification
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaNotification
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.core.content.ContextCompat
+import com.gxbriel.soundo.MainActivity
+import com.gxbriel.soundo.backend.AppLogger
+import com.gxbriel.soundo.network.SoundoNetworkDispatcher
+import com.google.common.collect.ImmutableList
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private companion object {
+        const val TAG = "PlaybackService"
+    }
+
+    private var mediaSession: MediaSession? = null
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: android.content.Intent?) {
+            if (intent?.action != android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            val player = mediaSession?.player ?: return
+            if (player.isPlaying) {
+                player.pause()
+                AppLogger.i(TAG, "AUDIO_BECOMING_NOISY_PAUSE")
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        setMediaNotificationProvider(ArtworkMediaNotificationProvider(this))
+        val dataSourceFactory = com.gxbriel.soundo.network.SoundoNetworkDispatcher.createMediaDataSourceFactory(this)
+        val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(this).apply {
+            setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            setEnableDecoderFallback(true)
+        }
+        val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this).setDataSourceFactory(dataSourceFactory))
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true,
+            )
+            .build()
+            .also { it.addListener(playerListener) }
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        mediaSession = MediaSession.Builder(this, player)
+            .setId("soundcloud_archive_playback")
+            .setSessionActivity(sessionActivity)
+            .build()
+        ContextCompat.registerReceiver(
+            this,
+            noisyReceiver,
+            IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        AppLogger.i(TAG, "MEDIA_SESSION_READY notification=media3")
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player
+        if (player != null) {
+            AppLogger.i(TAG, "APP_TASK_REMOVED stopping playback")
+            PlayerRepository.onServiceStopping(player)
+            runCatching { player.stop() }
+            runCatching { player.clearMediaItems() }
+            runCatching { player.release() }
+        }
+        mediaSession?.runCatching {
+            release()
+        }
+        mediaSession = null
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(noisyReceiver) }
+        mediaSession?.run {
+            PlayerRepository.onServiceStopping(player)
+            player.release()
+            release()
+        }
+        mediaSession = null
+        super.onDestroy()
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                mediaSession?.player?.let(PlayerRepository::onTrackPlaybackBoundary)
+            }
+            val metadata = mediaItem?.mediaMetadata
+            AppLogger.i(
+                TAG,
+                "MEDIA_NOTIFICATION_METADATA title=\"${metadata?.title?.toString().orEmpty()}\" artist=\"${metadata?.artist?.toString().orEmpty()}\" artwork=${metadata?.artworkUri != null}",
+            )
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            AppLogger.i(TAG, "MEDIA_NOTIFICATION_PLAYBACK_STATE playing=$isPlaying")
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) {
+                mediaSession?.player?.let(PlayerRepository::onTrackPlaybackBoundary)
+            }
+        }
+    }
+
+    private class ArtworkMediaNotificationProvider(
+        private val context: Context,
+    ) : MediaNotification.Provider {
+        private val delegate = DefaultMediaNotificationProvider(context)
+        private val artworkCache = ConcurrentHashMap<String, Bitmap>()
+        private val artworkLoading = ConcurrentHashMap.newKeySet<String>()
+        private val artworkExecutor = Executors.newSingleThreadExecutor()
+
+        private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+        override fun createNotification(
+            mediaSession: MediaSession,
+            customLayout: ImmutableList<CommandButton>,
+            actionFactory: MediaNotification.ActionFactory,
+            callback: MediaNotification.Provider.Callback,
+        ): MediaNotification {
+            val mediaNotification = delegate.createNotification(mediaSession, customLayout, actionFactory, callback)
+            val metadata = mediaSession.player.currentMediaItem?.mediaMetadata ?: mediaSession.player.mediaMetadata
+            val artwork = metadata.artworkData?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                ?: cachedOrLoadArtwork(metadata.artworkUri?.toString(), mediaSession, customLayout, actionFactory, callback)
+            if (artwork != null) {
+                val notification = Notification.Builder
+                    .recoverBuilder(context, mediaNotification.notification)
+                    .setLargeIcon(artwork)
+                    .build()
+                AppLogger.i(TAG, "MEDIA_NOTIFICATION_ARTWORK_READY")
+                return MediaNotification(mediaNotification.notificationId, notification)
+            } else {
+                AppLogger.w(TAG, "MEDIA_NOTIFICATION_ARTWORK_MISSING uri=${metadata.artworkUri}")
+            }
+            return mediaNotification
+        }
+
+        override fun handleCustomCommand(
+            session: MediaSession,
+            action: String,
+            extras: android.os.Bundle,
+        ): Boolean = delegate.handleCustomCommand(session, action, extras)
+
+        private fun cachedOrLoadArtwork(
+            rawUri: String?,
+            mediaSession: MediaSession,
+            customLayout: ImmutableList<CommandButton>,
+            actionFactory: MediaNotification.ActionFactory,
+            callback: MediaNotification.Provider.Callback,
+        ): Bitmap? {
+            if (rawUri.isNullOrBlank()) return null
+            artworkCache[rawUri]?.let { return it }
+            if (!artworkLoading.add(rawUri)) return null
+            artworkExecutor.execute {
+                val bitmap = loadArtwork(rawUri)
+                artworkLoading.remove(rawUri)
+                if (bitmap != null) {
+                    artworkCache[rawUri] = bitmap
+                    mainHandler.post {
+                        callback.onNotificationChanged(createNotification(mediaSession, customLayout, actionFactory, callback))
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun loadArtwork(rawUri: String): Bitmap? = runCatching {
+            when {
+                rawUri.startsWith("http://") || rawUri.startsWith("https://") -> {
+                    val artworkUrl = notificationArtworkUrl(rawUri)
+                    val proxy = SoundoNetworkDispatcher.proxyForUrl(artworkUrl)
+                    AppLogger.i(TAG, "MEDIA_NOTIFICATION_ARTWORK_ROUTE route=${SoundoNetworkDispatcher.routeNameForUrl(artworkUrl)} url=$artworkUrl")
+                    val connection = if (proxy != null) {
+                        URL(artworkUrl).openConnection(proxy)
+                    } else {
+                        URL(artworkUrl).openConnection()
+                    } as HttpURLConnection
+                    connection.apply {
+                        connectTimeout = 2_500
+                        readTimeout = 2_500
+                        instanceFollowRedirects = true
+                    }
+                    connection.inputStream.use(BitmapFactory::decodeStream)?.scaledForNotification()
+                }
+                rawUri.startsWith("file://") -> {
+                    val file = java.io.File(rawUri.removePrefix("file://"))
+                    if (file.exists() && file.length() > 0) {
+                        file.inputStream().use(BitmapFactory::decodeStream)?.scaledForNotification()
+                    } else null
+                }
+                rawUri.startsWith("content://") -> {
+                    context.contentResolver.openInputStream(android.net.Uri.parse(rawUri))
+                        ?.use(BitmapFactory::decodeStream)
+                        ?.scaledForNotification()
+                }
+                else -> null
+            }
+        }.onFailure {
+            AppLogger.w(TAG, "MEDIA_NOTIFICATION_ARTWORK_LOAD_FAILED ${it.message}")
+        }.getOrNull()
+
+        private fun notificationArtworkUrl(rawUri: String): String =
+            rawUri
+                .replace("-original.jpg", "-t500x500.jpg")
+                .replace("-original.png", "-t500x500.png")
+
+
+        private fun Bitmap.scaledForNotification(): Bitmap {
+            val maxSide = maxOf(width, height)
+            if (maxSide <= 512) return this
+            val scale = 512f / maxSide
+            return Bitmap.createScaledBitmap(
+                this,
+                (width * scale).roundToInt().coerceAtLeast(1),
+                (height * scale).roundToInt().coerceAtLeast(1),
+                true,
+            )
+        }
+    }
+}
+

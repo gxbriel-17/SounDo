@@ -1,0 +1,439 @@
+package com.gxbriel.soundo.backend.hitmo
+
+import android.content.Context
+import android.net.Uri
+import com.gxbriel.soundo.backend.AppLogger
+import com.gxbriel.soundo.backend.AudioCodecInspector
+import com.gxbriel.soundo.backend.DownloadPhase
+import com.gxbriel.soundo.backend.DownloadProgress
+import com.gxbriel.soundo.backend.DownloadRequestOptions
+import com.gxbriel.soundo.backend.DownloadResult
+import com.gxbriel.soundo.backend.SoundCloudDownloadEngine
+import com.gxbriel.soundo.backend.SoundCloudError
+import com.gxbriel.soundo.backend.SoundCloudException
+import com.gxbriel.soundo.backend.SoundCloudMetadata
+import com.gxbriel.soundo.backend.StorageManager
+import com.gxbriel.soundo.backend.TrackSearchResult
+import com.gxbriel.soundo.network.SoundoNetworkDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+object HitmoProvider {
+    private const val TAG = "HitmoProvider"
+
+    // Feature flag
+    const val HITMO_PROVIDER_ENABLED = true
+
+    // Verified mirrors
+    private const val PRIMARY_HOST = "https://eu.hitmoz.com"
+    private val FALLBACK_MIRRORS = listOf("https://ru.hitmoz.org")
+
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private val downloadHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    // Circuit breaker state
+    private val consecutiveFailures = AtomicInteger(0)
+    private val circuitCooldownUntilMs = AtomicLong(0L)
+
+    // In-memory cache for resolved track metadata
+    private val metadataCache = ConcurrentHashMap<String, HitmoTrack>()
+
+    fun isHitmoUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.contains("hitmoz.com") ||
+                lower.contains("hitmoz.org") ||
+                lower.contains("hitmo.me") ||
+                lower.contains("hitmcdn.com")
+    }
+
+    /**
+     * Executes single-page search on Hitmo and returns up to [limit] results (max 5).
+     * Guaranteed fail-soft: never throws exceptions, logs and returns empty list on any error.
+     */
+    suspend fun search(
+        query: String,
+        limit: Int = 5,
+    ): List<TrackSearchResult> = withContext(Dispatchers.IO) {
+        if (!HITMO_PROVIDER_ENABLED) return@withContext emptyList()
+
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext emptyList()
+
+        val now = System.currentTimeMillis()
+        if (now < circuitCooldownUntilMs.get()) {
+            AppLogger.i(TAG, "Hitmo temporarily in circuit-breaker cooldown, skipping query=\"$trimmed\"")
+            return@withContext emptyList()
+        }
+
+        AppLogger.i(TAG, "Hitmo search started query=\"$trimmed\" limit=$limit")
+
+        val hostsToTry = listOf(PRIMARY_HOST) + FALLBACK_MIRRORS
+        for (host in hostsToTry) {
+            try {
+                val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
+                val searchUrl = "$host/search?q=$encodedQuery"
+
+                val request = Request.Builder()
+                    .url(searchUrl)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+                    .header("Referer", "$host/")
+                    .build()
+
+                val startTime = System.currentTimeMillis()
+                val response = httpClient.newCall(request).execute()
+                val latency = System.currentTimeMillis() - startTime
+
+                val statusCode = response.code
+                AppLogger.i(TAG, "Hitmo HTTP status $statusCode host=$host latency=${latency}ms")
+
+                if (!response.isSuccessful) {
+                    response.close()
+                    onProviderFailure()
+                    continue
+                }
+
+                val html = response.body?.string().orEmpty()
+                if (html.isBlank()) {
+                    onProviderFailure()
+                    continue
+                }
+
+                val tracks = HitmoHtmlParser.parseSearchPage(html, host)
+                AppLogger.i(TAG, "Hitmo parsed ${tracks.size} tracks from host=$host")
+
+                if (tracks.isNotEmpty()) {
+                    onProviderSuccess()
+                    // Cache tracks for direct resolve / download
+                    for (track in tracks) {
+                        metadataCache[track.id] = track
+                        if (!track.sourcePageUrl.isNullOrBlank()) {
+                            metadataCache[track.sourcePageUrl] = track
+                        }
+                        metadataCache[track.downloadUrl] = track
+                    }
+
+                    val effectiveLimit = limit.coerceIn(1, 5)
+                    val result = tracks.take(effectiveLimit).map { it.toTrackSearchResult() }
+                    AppLogger.i(TAG, "Hitmo returned ${result.size} tracks")
+                    return@withContext result
+                }
+            } catch (t: Throwable) {
+                AppLogger.w(TAG, "Hitmo search error on host=$host: ${t.message}")
+                onProviderFailure()
+            }
+        }
+
+        emptyList()
+    }
+
+    suspend fun fetchMetadata(
+        context: Context,
+        url: String,
+    ): SoundCloudMetadata = withContext(Dispatchers.IO) {
+        val cleanUrl = url.trim()
+        AppLogger.i(TAG, "Hitmo metadata resolve start url=$cleanUrl")
+
+        // 1. Check memory cache
+        metadataCache[cleanUrl]?.let { cached ->
+            AppLogger.i(TAG, "Hitmo metadata cache hit for $cleanUrl")
+            return@withContext cached.toSoundCloudMetadata()
+        }
+
+        // 2. If it's a song page URL, fetch and parse it
+        if (cleanUrl.contains("/song/") || !cleanUrl.endsWith(".mp3")) {
+            val hostsToTry = listOf(PRIMARY_HOST) + FALLBACK_MIRRORS
+            for (host in hostsToTry) {
+                try {
+                    val resolvedUrl = if (cleanUrl.startsWith("http")) cleanUrl else "$host/$cleanUrl"
+                    val request = Request.Builder()
+                        .url(resolvedUrl)
+                        .header("User-Agent", USER_AGENT)
+                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                        .header("Referer", "$host/")
+                        .build()
+
+                    val response = httpClient.newCall(request).execute()
+                    if (response.isSuccessful) {
+                        val html = response.body?.string().orEmpty()
+                        val track = HitmoHtmlParser.parseSingleTrackPage(html, resolvedUrl, host)
+                        if (track != null) {
+                            metadataCache[track.id] = track
+                            metadataCache[cleanUrl] = track
+                            return@withContext track.toSoundCloudMetadata()
+                        }
+                    } else {
+                        response.close()
+                    }
+                } catch (e: Exception) {
+                    AppLogger.w(TAG, "Failed resolving Hitmo track page on $host: ${e.message}")
+                }
+            }
+        }
+
+        // 3. Fallback: create metadata directly from direct MP3 link
+        val trackName = cleanUrl.substringAfterLast("/").substringBeforeLast(".")
+        val parts = trackName.split("_-_", limit = 2)
+        val artist = parts.getOrNull(0)?.replace("_", " ")?.trim() ?: "Hitmo"
+        val title = parts.getOrNull(1)?.replace("_", " ")?.replace(Regex("_[a-f0-9]+$"), "")?.trim() ?: trackName
+        val trackId = cleanUrl.hashCode().toString()
+
+        val track = HitmoTrack(
+            id = trackId,
+            title = title,
+            artist = artist,
+            durationMs = null,
+            artworkUrl = null,
+            downloadUrl = cleanUrl,
+            sourcePageUrl = cleanUrl,
+        )
+        metadataCache[cleanUrl] = track
+        track.toSoundCloudMetadata()
+    }
+
+    suspend fun downloadTrack(
+        context: Context,
+        metadata: SoundCloudMetadata,
+        options: DownloadRequestOptions = DownloadRequestOptions(),
+        onProgress: (DownloadProgress) -> Unit,
+    ): DownloadResult = withContext(Dispatchers.IO) {
+        val downloadStartMs = System.currentTimeMillis()
+        AppLogger.i(TAG, "Hitmo download requested title=\"${metadata.title}\" url=${metadata.normalizedUrl}")
+
+        onProgress(
+            DownloadProgress(
+                trackId = metadata.id,
+                phase = DownloadPhase.PREPARING,
+                percent = 0,
+                statusText = "Подготовка загрузки Hitmo..."
+            )
+        )
+
+        val directUrl = metadata.formats.firstOrNull()?.formatExpression ?: metadata.normalizedUrl
+        val cacheDir = File(context.cacheDir, "hitmo_downloads").apply { mkdirs() }
+        val tempFile = File(cacheDir, "hitmo_${metadata.id}_${System.currentTimeMillis()}.tmp")
+
+        var downloadSuccess = false
+        var activeUrl = directUrl
+
+        // Try direct download; if 403/404, attempt 1 controlled re-resolve
+        for (attempt in 0..1) {
+            try {
+                if (SoundCloudDownloadEngine.isCancelled()) {
+                    throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                }
+
+                downloadSuccess = executeFileDownload(
+                    url = activeUrl,
+                    outputFile = tempFile,
+                    trackId = metadata.id,
+                    onProgress = onProgress
+                )
+                if (downloadSuccess) break
+            } catch (t: Throwable) {
+                if (t is SoundCloudException && t.error is SoundCloudError.DownloadCancelled) throw t
+                AppLogger.w(TAG, "Hitmo download attempt $attempt failed for $activeUrl: ${t.message}")
+            }
+
+            if (attempt == 0 && (metadata.webpageUrl != null || metadata.originalUrl.isNotBlank())) {
+                AppLogger.i(TAG, "Hitmo direct URL failed, Hitmo re-resolve attempted")
+                val freshMeta = runCatching {
+                    fetchMetadata(context, metadata.webpageUrl ?: metadata.originalUrl)
+                }.getOrNull()
+
+                val freshUrl = freshMeta?.formats?.firstOrNull()?.formatExpression
+                if (!freshUrl.isNullOrBlank() && freshUrl != activeUrl) {
+                    activeUrl = freshUrl
+                }
+            }
+        }
+
+        if (!downloadSuccess || !tempFile.exists() || tempFile.length() == 0L) {
+            tempFile.delete()
+            throw SoundCloudException(
+                SoundCloudError.Download("Не удалось скачать MP3 с Hitmo. Проверьте соединение.")
+            )
+        }
+
+        onProgress(
+            DownloadProgress(
+                trackId = metadata.id,
+                phase = DownloadPhase.SAVING,
+                percent = 99,
+                statusText = "Сохранение аудиофайла..."
+            )
+        )
+
+        // Inspection & persistence via standard Soundo StorageManager
+        val inspection = AudioCodecInspector.inspectAudioFile(context, tempFile)
+        val displayArtist = metadata.artist?.ifBlank { "Hitmo" } ?: "Hitmo"
+        val fileName = "$displayArtist - ${metadata.title}.mp3"
+        val durationMs = if (inspection.durationMs > 0L) {
+            inspection.durationMs
+        } else {
+            (metadata.durationSeconds.toLong() * 1000L).takeIf { it > 0L }
+        }
+
+        val saveResult = StorageManager.saveAudioFileAtomic(
+            context = context,
+            sourceFile = tempFile,
+            desiredFileName = fileName,
+            mimeType = "audio/mpeg",
+            artist = displayArtist,
+            title = metadata.title,
+            durationMs = durationMs,
+            sourceTrackId = metadata.id,
+        )
+
+        tempFile.delete()
+        val totalMs = System.currentTimeMillis() - downloadStartMs
+        AppLogger.i(TAG, "Hitmo download finished: ${saveResult.audio.displayName} (${saveResult.audio.bytes} bytes) in ${totalMs}ms")
+
+        saveResult.toDownloadResult(trackId = metadata.id)
+    }
+
+    private fun executeFileDownload(
+        url: String,
+        outputFile: File,
+        trackId: String,
+        onProgress: (DownloadProgress) -> Unit,
+    ): Boolean {
+        val referer = extractReferer(url)
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "audio/*,*/*;q=0.9")
+            .header("Referer", referer)
+            .build()
+
+        val response = downloadHttpClient.newCall(request).execute()
+        if (!response.isSuccessful) {
+            response.close()
+            return false
+        }
+
+        val body = response.body ?: run {
+            response.close()
+            return false
+        }
+
+        val contentType = body.contentType()?.toString()?.lowercase().orEmpty()
+        // Reject HTML error pages
+        if (contentType.contains("text/html") || contentType.contains("text/plain")) {
+            AppLogger.w(TAG, "Hitmo returned HTML/text instead of audio: $contentType")
+            response.close()
+            return false
+        }
+
+        val totalBytes = body.contentLength()
+        var downloadedBytes = 0L
+        var lastProgressUpdateMs = 0L
+        var lastBytes = 0L
+        var smoothedSpeed = 0L
+
+        FileOutputStream(outputFile).use { output ->
+            body.byteStream().use { input ->
+                val buffer = ByteArray(32 * 1024)
+                var bytesRead: Int
+                while (input.read(buffer).also { bytesRead = it } != -1) {
+                    if (SoundCloudDownloadEngine.isCancelled()) {
+                        throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                    }
+                    while (SoundCloudDownloadEngine.isPaused() && !SoundCloudDownloadEngine.isCancelled()) {
+                        onProgress(
+                            DownloadProgress(
+                                trackId = trackId,
+                                phase = DownloadPhase.PAUSED,
+                                statusText = "Загрузка приостановлена"
+                            )
+                        )
+                        Thread.sleep(300)
+                    }
+
+                    output.write(buffer, 0, bytesRead)
+                    downloadedBytes += bytesRead
+
+                    val now = System.currentTimeMillis()
+                    if (now - lastProgressUpdateMs >= 300L || downloadedBytes == totalBytes) {
+                        val deltaMs = (now - lastProgressUpdateMs).coerceAtLeast(1L)
+                        val deltaBytes = downloadedBytes - lastBytes
+                        val instantSpeed = (deltaBytes * 1000L) / deltaMs
+                        smoothedSpeed = if (smoothedSpeed > 0L) (smoothedSpeed * 3L + instantSpeed) / 4L else instantSpeed
+
+                        val percent = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99) else null
+                        val eta = if (smoothedSpeed > 0L && totalBytes > 0L) ((totalBytes - downloadedBytes) / smoothedSpeed).coerceAtLeast(0L) else null
+
+                        onProgress(
+                            DownloadProgress(
+                                trackId = trackId,
+                                phase = DownloadPhase.DOWNLOADING,
+                                percent = percent,
+                                speedBytesPerSec = smoothedSpeed,
+                                etaSeconds = eta,
+                                downloadedBytes = downloadedBytes,
+                                totalBytes = if (totalBytes > 0L) totalBytes else null,
+                                statusText = "Загрузка MP3 с Hitmo...",
+                            )
+                        )
+
+                        lastProgressUpdateMs = now
+                        lastBytes = downloadedBytes
+                    }
+                }
+            }
+        }
+
+        return outputFile.exists() && outputFile.length() > 0L
+    }
+
+    private fun extractReferer(url: String): String {
+        return runCatching {
+            val uri = Uri.parse(url)
+            val scheme = uri.scheme ?: "https"
+            val host = uri.host ?: "eu.hitmoz.com"
+            "$scheme://$host/"
+        }.getOrDefault("https://eu.hitmoz.com/")
+    }
+
+    private fun onProviderSuccess() {
+        consecutiveFailures.set(0)
+    }
+
+    private fun onProviderFailure() {
+        val failures = consecutiveFailures.incrementAndGet()
+        if (failures >= 3) {
+            circuitCooldownUntilMs.set(System.currentTimeMillis() + 20_000L)
+            AppLogger.w(TAG, "Hitmo unavailable (3 consecutive failures), entering 20s cooldown")
+        }
+    }
+}

@@ -1,0 +1,1084 @@
+﻿package com.gxbriel.soundo.library
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Environment
+import android.os.SystemClock
+import android.provider.MediaStore
+import com.gxbriel.soundo.backend.AppLogger
+import com.gxbriel.soundo.backend.ByeDpiEngine
+import com.gxbriel.soundo.backend.DownloadResult
+import com.gxbriel.soundo.backend.SavedAudioFile
+import com.gxbriel.soundo.backend.SavedPlaylist
+import com.gxbriel.soundo.backend.SoundCloudMetadata
+import com.gxbriel.soundo.backend.SoundCloudProvider
+import com.gxbriel.soundo.backend.StorageManager
+import com.gxbriel.soundo.network.NetworkRouteManager
+import com.gxbriel.soundo.network.SoundoNetworkDispatcher
+import com.gxbriel.soundo.playback.PlayableTrack
+import com.gxbriel.soundo.playback.PlayerRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.Proxy
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
+
+enum class LibrarySyncState {
+    NOT_STARTED,
+    SYNCING,
+    READY
+}
+
+object LibraryRepository {
+    private const val TAG = "LibraryRepository"
+    private const val SYNC_COOLDOWN_MS = 60_000L
+    private const val SYNC_PREFS = "library_media_sync"
+    private const val KEY_MEDIASTORE_VERSION = "media_store_version"
+    private const val KEY_MEDIASTORE_GENERATION = "media_store_generation"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncRunning = AtomicBoolean(false)
+    private val filesWithoutEmbeddedArtwork = ConcurrentHashMap.newKeySet<String>()
+    private val _syncState = MutableStateFlow(LibrarySyncState.NOT_STARTED)
+    val syncState: StateFlow<LibrarySyncState> = _syncState.asStateFlow()
+    @Volatile private var lastSyncAtMs: Long = 0L
+
+    data class DeleteAllAudioResult(
+        val foundFiles: Int,
+        val deletedFiles: Int,
+    )
+
+    private var cachedTracksState: StateFlow<List<TrackEntity>>? = null
+    private var cachedTrackUiModelsState: StateFlow<List<TrackUiModel>>? = null
+    private val tracksLock = Any()
+
+    fun observeTracks(context: Context): StateFlow<List<TrackEntity>> {
+        val appContext = context.applicationContext
+        synchronized(tracksLock) {
+            val existing = cachedTracksState
+            if (existing != null) return existing
+            val state = dao(appContext).observeTracks()
+                .stateIn(
+                    scope = scope,
+                    started = kotlinx.coroutines.flow.SharingStarted.Eagerly,
+                    initialValue = emptyList(),
+                )
+            cachedTracksState = state
+            return state
+        }
+    }
+
+    fun observeTrackUiModels(context: Context): StateFlow<List<TrackUiModel>> {
+        val appContext = context.applicationContext
+        synchronized(tracksLock) {
+            val existing = cachedTrackUiModelsState
+            if (existing != null) return existing
+            val state = kotlinx.coroutines.flow.flow {
+                dao(appContext).observeTracks().collect { list ->
+                    emit(list.map { it.toTrackUiModel() })
+                }
+            }.stateIn(
+                scope = scope,
+                started = kotlinx.coroutines.flow.SharingStarted.Eagerly,
+                initialValue = emptyList(),
+            )
+            cachedTrackUiModelsState = state
+            return state
+        }
+    }
+
+    fun observePlaylists(context: Context): Flow<List<PlaylistEntity>> =
+        dao(context).observePlaylists()
+
+    private var cachedFavoritesState: StateFlow<Set<String>>? = null
+    private val favoritesLock = Any()
+
+    fun observeFavoriteTrackIds(context: Context): StateFlow<Set<String>> {
+        val appContext = context.applicationContext
+        synchronized(favoritesLock) {
+            val existing = cachedFavoritesState
+            if (existing != null) return existing
+            val state = kotlinx.coroutines.flow.flow {
+                dao(appContext).observePlaylistTracks(FAVORITES_PLAYLIST_ID).collect { list ->
+                    emit(list.map { it.trackId }.toSet())
+                }
+            }.stateIn(
+                scope = scope,
+                started = SharingStarted.Eagerly,
+                initialValue = emptySet(),
+            )
+            cachedFavoritesState = state
+            return state
+        }
+    }
+
+    suspend fun isFavorite(context: Context, trackId: String): Boolean = withContext(Dispatchers.IO) {
+        val dao = dao(context)
+        dao.playlistTrackIds(FAVORITES_PLAYLIST_ID).contains(trackId)
+    }
+
+    suspend fun toggleFavorite(context: Context, trackId: String): Boolean = withContext(Dispatchers.IO) {
+        val dao = dao(context)
+        val current = dao.playlistTrackIds(FAVORITES_PLAYLIST_ID)
+        val isFav = current.contains(trackId)
+        if (isFav) {
+            dao.removeTrackFromPlaylist(FAVORITES_PLAYLIST_ID, trackId)
+            AppLogger.i(TAG, "FAVORITE_REMOVED trackId=$trackId")
+            false
+        } else {
+            ensureFavoritesPlaylist(context)
+            val pos = current.size
+            dao.insertPlaylistTrack(PlaylistTrackEntity(playlistId = FAVORITES_PLAYLIST_ID, trackId = trackId, position = pos))
+            AppLogger.i(TAG, "FAVORITE_ADDED trackId=$trackId")
+            true
+        }
+    }
+
+    private suspend fun ensureFavoritesPlaylist(context: Context) {
+        val dao = dao(context)
+        val existing = dao.getPlaylists().firstOrNull { it.id == FAVORITES_PLAYLIST_ID }
+        if (existing == null) {
+            dao.upsertPlaylist(
+                PlaylistEntity(
+                    id = FAVORITES_PLAYLIST_ID,
+                    title = "РР·Р±СЂР°РЅРЅРѕРµ",
+                    coverUrl = null,
+                    localCoverUri = null,
+                    trackCount = 0,
+                    succeeded = 0,
+                    failed = 0,
+                    previewTracksJson = "[]",
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
+
+    suspend fun updateTrackMetadata(context: Context, trackId: String, title: String, artist: String) = withContext(Dispatchers.IO) {
+        val dao = dao(context)
+        val now = System.currentTimeMillis()
+        dao.updateTrackMetadata(trackId, title.trim(), artist.trim(), now)
+        AppLogger.i(TAG, "TRACK_METADATA_UPDATED trackId=$trackId title=\"$title\" artist=\"$artist\"")
+    }
+
+    suspend fun createPlaylist(context: Context, title: String, coverUri: Uri? = null): PlaylistEntity = withContext(Dispatchers.IO) {
+        val dao = dao(context)
+        val id = "custom_pl_${System.currentTimeMillis()}"
+        val playlist = PlaylistEntity(
+            id = id,
+            title = title.trim(),
+            coverUrl = null,
+            localCoverUri = coverUri?.toString(),
+            trackCount = 0,
+            succeeded = 0,
+            failed = 0,
+            previewTracksJson = "[]",
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        dao.upsertPlaylist(playlist)
+        AppLogger.i(TAG, "PLAYLIST_CREATED id=$id title=\"$title\"")
+        playlist
+    }
+
+    suspend fun deletePlaylist(context: Context, playlistId: String) = withContext(Dispatchers.IO) {
+        val dao = dao(context)
+        dao.clearPlaylistTracks(playlistId)
+        dao.deletePlaylist(playlistId)
+        AppLogger.i(TAG, "PLAYLIST_DELETED id=$playlistId")
+    }
+
+    suspend fun addTrackToPlaylist(context: Context, playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
+        val dao = dao(context)
+        val existing = dao.playlistTrackIds(playlistId)
+        if (!existing.contains(trackId)) {
+            dao.insertPlaylistTrack(PlaylistTrackEntity(playlistId = playlistId, trackId = trackId, position = existing.size))
+            val pl = dao.getPlaylists().firstOrNull { it.id == playlistId }
+            if (pl != null) {
+                dao.upsertPlaylist(pl.copy(trackCount = existing.size + 1, updatedAtMs = System.currentTimeMillis()))
+            }
+            AppLogger.i(TAG, "PLAYLIST_TRACK_ADDED playlistId=$playlistId trackId=$trackId")
+        }
+    }
+
+    suspend fun removeTrackFromPlaylist(context: Context, playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
+        val dao = dao(context)
+        dao.removeTrackFromPlaylist(playlistId, trackId)
+        val remaining = dao.playlistTrackIds(playlistId)
+        val pl = dao.getPlaylists().firstOrNull { it.id == playlistId }
+        if (pl != null) {
+            dao.upsertPlaylist(pl.copy(trackCount = remaining.size, updatedAtMs = System.currentTimeMillis()))
+        }
+        AppLogger.i(TAG, "PLAYLIST_TRACK_REMOVED playlistId=$playlistId trackId=$trackId")
+    }
+
+    suspend fun getTracksForPlaylist(context: Context, playlistId: String): List<TrackEntity> = withContext(Dispatchers.IO) {
+        val dao = dao(context)
+        dao.getTracksForPlaylist(playlistId)
+    }
+
+    fun observeTracksForPlaylist(context: Context, playlistId: String): Flow<List<TrackEntity>> =
+        dao(context).observeTracksForPlaylist(playlistId)
+
+    fun observeDownloads(context: Context): Flow<List<DownloadHistoryEntity>> =
+        dao(context).observeDownloads()
+
+    suspend fun deleteDownloadedTrack(context: Context, trackId: String) = withContext(Dispatchers.IO) {
+        val libraryDao = dao(context)
+        val track = libraryDao.getTracks().firstOrNull { it.id == trackId }
+        if (track != null) {
+            val deleted = StorageManager.deleteSavedAudio(context, Uri.parse(track.fileUri))
+            if (deleted) {
+                libraryDao.deleteTrack(trackId)
+                deleteCachedArtworkIfUnreferenced(context, track.localArtworkUri, track.fileUri)
+                AppLogger.i(TAG, "LIBRARY_TRACK_DELETE trackId=$trackId title=\"${track.title}\"")
+            } else {
+                libraryDao.updateTrackDownloadState(trackId, "NOT_DOWNLOADED", System.currentTimeMillis())
+                AppLogger.w(TAG, "LIBRARY_TRACK_DELETE_FAILED trackId=$trackId title=\"${track.title}\"")
+            }
+        }
+    }
+
+    private suspend fun deleteCachedArtworkIfUnreferenced(
+        context: Context,
+        localArtworkUri: String?,
+        fileUri: String,
+    ) {
+        val uri = localArtworkUri?.takeIf { it.startsWith("file://") } ?: return
+        val stillUsed = dao(context).getTracks().any { track ->
+            track.localArtworkUri == localArtworkUri || track.fileUri == fileUri
+        } || dao(context).getPlaylists().any { it.localCoverUri == localArtworkUri }
+        if (stillUsed) return
+
+        runCatching {
+            val artworkDirectory = File(context.filesDir, "artwork").canonicalFile
+            val artwork = File(Uri.parse(uri).path.orEmpty()).canonicalFile
+            if (artwork.parentFile == artworkDirectory && artwork.isFile) {
+                artwork.delete()
+            }
+        }.onFailure { error ->
+            AppLogger.w(TAG, "LIBRARY_ARTWORK_DELETE_FAILED uri=$uri error=${error.message}")
+        }
+    }
+
+    suspend fun deleteAllDownloadedAudio(context: Context): DeleteAllAudioResult = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val libraryDao = dao(appContext)
+        val allTracks = libraryDao.getTracks()
+
+        var deletedCount = 0
+
+        // 1. Delete each track in Room DB by its stored URI and file path
+        allTracks.forEach { track ->
+            runCatching {
+                val uri = Uri.parse(track.fileUri)
+                if (StorageManager.deleteSavedAudio(appContext, uri)) {
+                    deletedCount++
+                }
+            }
+        }
+
+        // 2. Query all audio files in MediaStore across all app relative paths and delete
+        val files = StorageManager.listSavedAudioFiles(appContext)
+        files.forEach { file ->
+            if (StorageManager.deleteSavedAudio(appContext, file.uri)) {
+                deletedCount++
+            }
+        }
+
+        // 3. Clear public Music directory folders if accessible
+        runCatching {
+            val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+            listOf("SaunDo", "SounDo").forEach { dirName ->
+                File(musicDir, dirName).listFiles()?.forEach { it.delete() }
+            }
+        }
+
+        // 4. Wipe Room DB completely
+        libraryDao.deleteAllPlaylistTracks()
+        libraryDao.deleteAllPlaylists()
+        libraryDao.deleteAllDownloadHistory()
+        libraryDao.deleteAllPlaylistTasks()
+        libraryDao.deleteAllPlaylistSessions()
+        libraryDao.deleteAllTracks()
+        StorageManager.deleteSavedPlaylistManifest(appContext)
+
+        AppLogger.i(TAG, "LIBRARY_DELETE_ALL_AUDIO dbTracks=${allTracks.size} mediaFiles=${files.size} deleted=$deletedCount roomCleared=true")
+        DeleteAllAudioResult(allTracks.size.coerceAtLeast(files.size), deletedCount.coerceAtLeast(allTracks.size))
+    }
+
+    suspend fun markDownloadedTrackMissingByUri(context: Context, uri: Uri) = withContext(Dispatchers.IO) {
+        dao(context).updateTrackDownloadStateByUri(uri.toString(), "NOT_DOWNLOADED", System.currentTimeMillis())
+        AppLogger.i(TAG, "LIBRARY_TRACK_MARK_MISSING uri=$uri downloadState=NOT_DOWNLOADED")
+    }
+
+    suspend fun snapshotCounts(context: Context): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val libraryDao = dao(context)
+        libraryDao.trackCount() to libraryDao.playlistCount()
+    }
+
+    suspend fun findDownloadedResult(context: Context, metadata: SoundCloudMetadata): DownloadResult? = withContext(Dispatchers.IO) {
+        val sourceCandidates = listOfNotNull(metadata.webpageUrl, metadata.normalizedUrl, metadata.originalUrl)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+        AppLogger.i(
+            TAG,
+            "SC_DUPLICATE_CHECK_START title=\"${metadata.title}\" artist=\"${metadata.artist.orEmpty()}\" sourceCandidates=${sourceCandidates.size}",
+        )
+        findDownloadedResultInternal(
+            context = context,
+            title = metadata.title,
+            artist = metadata.artist.orEmpty(),
+            sourceCandidates = sourceCandidates,
+            soundcloudId = metadata.id,
+            durationMs = metadata.durationSeconds.toLong() * 1000L,
+            desiredFileName = "${metadata.artist.orEmpty()} - ${metadata.title}",
+            thumbnailUrl = metadata.thumbnailUrl,
+        )
+    }
+
+    suspend fun findDownloadedResult(
+        context: Context,
+        title: String,
+        artist: String?,
+        sourceUrl: String?,
+    ): DownloadResult? = withContext(Dispatchers.IO) {
+        val sourceCandidates = listOfNotNull(sourceUrl?.trim()).filter { it.isNotBlank() }.toSet()
+        AppLogger.i(
+            TAG,
+            "SC_DUPLICATE_CHECK_START title=\"$title\" artist=\"${artist.orEmpty()}\" sourceCandidates=${sourceCandidates.size}",
+        )
+        findDownloadedResultInternal(
+            context = context,
+            title = title,
+            artist = artist.orEmpty(),
+            sourceCandidates = sourceCandidates,
+            soundcloudId = null,
+            durationMs = 0L,
+            desiredFileName = "${artist.orEmpty()} - $title",
+            thumbnailUrl = null,
+        )
+    }
+
+    suspend fun findDownloadedResultBySource(
+        context: Context,
+        sourceUrl: String,
+        includeMediaStoreFallback: Boolean = true,
+    ): DownloadResult? = withContext(Dispatchers.IO) {
+        val source = sourceUrl.trim()
+        if (source.isBlank()) return@withContext null
+        AppLogger.i(TAG, "SC_DUPLICATE_CHECK_START sourceUrl=\"$source\"")
+        // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
+        // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
+        // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
+        val match = dao(context).getTracks()
+            .asSequence()
+            .filter { it.downloadState == "DOWNLOADED" }
+            .firstOrNull { it.sourceUrl == source }
+        if (match != null) {
+            AppLogger.i(TAG, "SC_DUPLICATE_FOUND sourceUrl=\"$source\" uri=${match.fileUri}")
+            return@withContext DownloadResult(
+                uri = Uri.parse(match.fileUri),
+                displayName = match.displayName,
+                bytes = match.bytes,
+                trackId = match.soundcloudId,
+                relativePath = match.relativePath,
+            )
+        }
+
+        if (!includeMediaStoreFallback) {
+            AppLogger.i(TAG, "SC_DUPLICATE_MISS sourceUrl=\"$source\" roomOnly=true")
+            return@withContext null
+        }
+
+        // Fallback to MediaStore search if Room has no record for this sourceUrl
+        val mediaStoreMatch = StorageManager.findExistingAudioInMediaStore(
+            context = context,
+            desiredFileName = source.substringAfterLast('/'),
+        )
+        if (mediaStoreMatch != null) {
+            AppLogger.i(TAG, "SC_MEDIASTORE_DUPLICATE_FOUND sourceUrl=\"$source\" uri=${mediaStoreMatch.uri}")
+            val restoredTrack = mediaStoreMatch.toTrackEntity(localArtworkUri = null).copy(sourceUrl = source)
+            dao(context).upsertTrack(restoredTrack)
+            return@withContext DownloadResult(
+                uri = mediaStoreMatch.uri,
+                displayName = mediaStoreMatch.displayName,
+                bytes = mediaStoreMatch.bytes,
+                trackId = null,
+                relativePath = mediaStoreMatch.relativePath,
+            )
+        }
+
+        AppLogger.i(TAG, "SC_DUPLICATE_MISS sourceUrl=\"$source\"")
+        null
+    }
+
+    private suspend fun findDownloadedResultInternal(
+        context: Context,
+        title: String,
+        artist: String,
+        sourceCandidates: Set<String>,
+        soundcloudId: String?,
+        durationMs: Long = 0L,
+        desiredFileName: String? = null,
+        thumbnailUrl: String? = null,
+    ): DownloadResult? {
+        val metadataIdentity = identityKey(title, artist)
+        // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
+        // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
+        // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
+        val tracks = dao(context).getTracks()
+            .asSequence()
+            .filter { it.downloadState == "DOWNLOADED" }
+            .toList()
+        val match = tracks.firstOrNull { track ->
+            !track.sourceUrl.isNullOrBlank() && track.sourceUrl in sourceCandidates
+        } ?: tracks.firstOrNull { track ->
+            !track.soundcloudId.isNullOrBlank() && track.soundcloudId == soundcloudId
+        } ?: tracks.firstOrNull { track ->
+            identityKey(track.title, track.artist) == metadataIdentity
+        }
+
+        if (match != null) {
+            AppLogger.i(TAG, "SC_DUPLICATE_FOUND_ROOM title=\"$title\" artist=\"$artist\" uri=${match.fileUri}")
+            return DownloadResult(
+                uri = Uri.parse(match.fileUri),
+                displayName = match.displayName,
+                bytes = match.bytes,
+                trackId = match.soundcloudId,
+                relativePath = match.relativePath,
+            )
+        }
+
+        // 2. Room Miss: Direct MediaStore Inspection fallback (for clean reinstall / Room cleared)
+        val mediaStoreCandidateName = desiredFileName ?: if (artist.isNotBlank()) "$artist - $title" else title
+        val mediaStoreMatch = StorageManager.findExistingAudioInMediaStore(
+            context = context,
+            desiredFileName = mediaStoreCandidateName,
+            artist = artist,
+            title = title,
+            durationMs = durationMs.takeIf { it > 0L },
+        )
+
+        if (mediaStoreMatch != null) {
+            AppLogger.i(TAG, "SC_DUPLICATE_FOUND_MEDIASTORE title=\"$title\" artist=\"$artist\" uri=${mediaStoreMatch.uri} name=\"${mediaStoreMatch.displayName}\"")
+            val restoredTrack = mediaStoreMatch.toTrackEntity(localArtworkUri = null).copy(
+                soundcloudId = soundcloudId,
+                artworkUrl = thumbnailUrl,
+                sourceUrl = sourceCandidates.firstOrNull(),
+                durationMs = if (durationMs > 0L) durationMs else mediaStoreMatch.durationMs,
+            )
+            dao(context).upsertTrack(restoredTrack)
+            return DownloadResult(
+                uri = mediaStoreMatch.uri,
+                displayName = mediaStoreMatch.displayName,
+                bytes = mediaStoreMatch.bytes,
+                trackId = soundcloudId,
+                relativePath = mediaStoreMatch.relativePath,
+            )
+        }
+
+        AppLogger.i(TAG, "SC_DUPLICATE_MISS title=\"$title\" artist=\"$artist\"")
+        return null
+    }
+
+    suspend fun playlistTracks(context: Context, playlistId: String): List<TrackEntity> = withContext(Dispatchers.IO) {
+        val startMs = SystemClock.elapsedRealtime()
+        AppLogger.i(TAG, "PLAYLIST_OPEN_START playlistId=$playlistId")
+        val tracks = dao(context).getTracksForPlaylist(playlistId)
+        AppLogger.i(TAG, "PLAYLIST_QUERY_RESULT playlistId=$playlistId playlistTracks=${tracks.size}")
+        AppLogger.i(TAG, "PLAYLIST_QUERY_TIME playlistId=$playlistId queryMs=${SystemClock.elapsedRealtime() - startMs}")
+        tracks
+    }
+
+    fun syncFromStorageAsync(context: Context, force: Boolean = false) {
+        val appContext = context.applicationContext
+        val now = SystemClock.elapsedRealtime()
+        if (syncRunning.get() || (!force && now - lastSyncAtMs < SYNC_COOLDOWN_MS)) {
+            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=${syncRunning.get()} ageMs=${now - lastSyncAtMs}")
+            return
+        }
+        if (!force && !isMediaStoreChanged(appContext)) {
+            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false reason=unchanged")
+            return
+        }
+        scope.launch { syncFromStorage(appContext) }
+    }
+
+    fun rememberSavedAudioAsync(
+        context: Context,
+        result: DownloadResult,
+        thumbnailUrl: String?,
+        sourceUrl: String?,
+    ) {
+        val appContext = context.applicationContext
+        scope.launch {
+            AppLogger.i(TAG, "ROOM_INSERT_START source=download displayName=\"${result.displayName}\" uri=${result.uri}")
+            val artworkStartedAt = System.currentTimeMillis()
+            AppLogger.i(TAG, "ARTWORK_START source=download displayName=\"${result.displayName}\" url=\"${thumbnailUrl.orEmpty()}\"")
+            val localArtworkUri = bestLocalArtwork(
+                appContext,
+                cacheArtwork(appContext, thumbnailUrl),
+                extractEmbeddedArtwork(appContext, result.uri.toString()),
+            )
+            AppLogger.i(TAG, "ARTWORK_SUCCESS source=download displayName=\"${result.displayName}\" ARTWORK_TIME_MS=${System.currentTimeMillis() - artworkStartedAt} artworkLocal=${!localArtworkUri.isNullOrBlank()}")
+            val extractedDuration = extractDurationMs(appContext, result.uri)
+            val effectiveDuration = result.durationMs.takeIf { it > 0L }
+                ?: extractedDuration.takeIf { it > 0L }
+                ?: 0L
+            val track = result.toTrackEntity(
+                thumbnailUrl = thumbnailUrl,
+                sourceUrl = sourceUrl,
+                localArtworkUri = localArtworkUri,
+            ).copy(
+                durationMs = effectiveDuration
+            )
+            dao(appContext).upsertTrack(track)
+            publishArtwork(appContext, listOf(track))
+            AppLogger.i(TAG, "ROOM_INSERT_COMPLETE source=download trackId=${track.id} title=\"${track.title}\" durationMs=${track.durationMs}")
+            AppLogger.i(TAG, "ROOM_INSERT_SUCCESS source=download trackId=${track.id} title=\"${track.title}\"")
+            AppLogger.i(TAG, "LIBRARY_TRACK_UPSERT source=download title=\"${track.title}\" artworkLocal=${!track.localArtworkUri.isNullOrBlank()}")
+            syncFromStorage(appContext)
+        }
+    }
+
+    fun rememberPlaylistAsync(context: Context, playlist: SavedPlaylist, savedFiles: List<DownloadResult> = emptyList()) {
+        val appContext = context.applicationContext
+        scope.launch {
+            val libraryDao = dao(appContext)
+            val existingRelationCount = libraryDao.playlistTrackCount(playlist.id)
+            val effectivePlaylist = playlist.copy(
+                succeeded = maxOf(playlist.succeeded, savedFiles.size, existingRelationCount),
+            )
+            libraryDao.upsertPlaylist(effectivePlaylist.toEntity(cacheArtwork(appContext, playlist.coverUrl)))
+            if (savedFiles.isNotEmpty()) {
+                AppLogger.i(TAG, "PLAYLIST_DB_SAVE_START playlistId=${playlist.id} tracksCount=${savedFiles.size}")
+                libraryDao.clearPlaylistTracks(playlist.id)
+                libraryDao.upsertPlaylistTracks(
+                    savedFiles.mapIndexed { index, result ->
+                        AppLogger.i(TAG, "PLAYLIST_TRACK_SAVED playlistId=${playlist.id} trackId=${result.uri} position=$index title=\"${result.displayName}\"")
+                        PlaylistTrackEntity(
+                            playlistId = playlist.id,
+                            trackId = result.uri.toString(),
+                            position = index,
+                        )
+                    },
+                )
+            }
+            val relationCount = libraryDao.playlistTrackCount(playlist.id)
+            val orderOk = savedFiles.takeIf { it.isNotEmpty() }?.let { expected ->
+                libraryDao.playlistTrackIds(playlist.id) == expected.map { it.uri.toString() }
+            } ?: true
+            AppLogger.i(TAG, "PLAYLIST_DB_SAVE_COMPLETE playlistId=${playlist.id} tracksCount=$relationCount")
+            AppLogger.i(TAG, "PLAYLIST_ORDER_VALIDATION playlistId=${playlist.id} expected=${savedFiles.size} actual=$relationCount orderOk=$orderOk")
+            AppLogger.i(TAG, "LIBRARY_PLAYLIST_UPSERT source=download title=\"${playlist.title}\" tracks=${effectivePlaylist.succeeded}")
+        }
+    }
+
+    suspend fun syncFromStorage(context: Context) = withContext(Dispatchers.IO) {
+        if (!syncRunning.compareAndSet(false, true)) {
+            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED already_running")
+            return@withContext
+        }
+        _syncState.value = LibrarySyncState.SYNCING
+        val startMs = SystemClock.elapsedRealtime()
+        try {
+            val files = StorageManager.listSavedAudioFiles(context)
+            val playlists = StorageManager.listSavedPlaylists(context)
+            val libraryDao = dao(context)
+            val existingTracks = libraryDao.getTracks()
+            val existingById = existingTracks.associateBy { it.id }
+            val existingByIdentity = existingTracks
+                .filter { !it.artworkUrl.isNullOrBlank() || !it.localArtworkUri.isNullOrBlank() || !it.sourceUrl.isNullOrBlank() }
+                .associateBy { identityKey(it.title, it.artist) }
+            val tracks: List<TrackEntity> = files.map { saved: SavedAudioFile ->
+                val base = saved.toTrackEntity(localArtworkUri = null)
+                val existing = existingById[base.id]
+                val identityMatch = existingByIdentity[identityKey(base.title, base.artist)]
+                val effectiveDuration = if (base.durationMs > 0L) {
+                    base.durationMs
+                } else {
+                    existing?.durationMs?.takeIf { it > 0L } ?: extractDurationMs(context, saved.uri)
+                }
+                base.copy(
+                    durationMs = effectiveDuration,
+                    artworkUrl = base.artworkUrl ?: existing?.artworkUrl ?: identityMatch?.artworkUrl,
+                    localArtworkUri = existing?.localArtworkUri ?: identityMatch?.localArtworkUri,
+                    sourceUrl = existing?.sourceUrl ?: identityMatch?.sourceUrl,
+                    soundcloudId = existing?.soundcloudId ?: identityMatch?.soundcloudId,
+                )
+            }
+            val tracksToUpsert = tracks.filter { track ->
+                val existing = existingById[track.id]
+                existing == null ||
+                    existing.title != track.title ||
+                    existing.artist != track.artist ||
+                    existing.displayName != track.displayName ||
+                    existing.relativePath != track.relativePath ||
+                    existing.bytes != track.bytes ||
+                    existing.durationMs != track.durationMs ||
+                    existing.artworkUrl != track.artworkUrl ||
+                    existing.localArtworkUri != track.localArtworkUri ||
+                    existing.soundcloudId != track.soundcloudId ||
+                    existing.sourceUrl != track.sourceUrl ||
+                    existing.downloadState != track.downloadState
+            }
+            if (tracksToUpsert.isNotEmpty()) {
+                libraryDao.upsertTracks(tracksToUpsert)
+            }
+            val existingIds = existingTracks.map { it.id }.toSet()
+            val currentIds = tracks.map { it.id }.toSet()
+            val idsToDelete = existingIds - currentIds
+            if (currentIds.isEmpty()) {
+                if (existingTracks.isNotEmpty()) {
+                    libraryDao.deleteAllTracks()
+                }
+            } else if (idsToDelete.isNotEmpty()) {
+                libraryDao.deleteTracksNotIn(currentIds.toList())
+            }
+
+            val existingPlaylists = libraryDao.getPlaylists().associateBy { it.id }
+            val playlistEntities = mutableListOf<PlaylistEntity>()
+            for (playlist in playlists) {
+                val relationCount = libraryDao.playlistTrackCount(playlist.id)
+                val entity = playlist.copy(succeeded = maxOf(playlist.succeeded, relationCount)).toEntity(localCoverUri = existingPlaylists[playlist.id]?.localCoverUri)
+                val existing = existingPlaylists[entity.id]
+                if (existing == null || existing.title != entity.title || existing.trackCount != entity.trackCount || existing.succeeded != entity.succeeded || existing.failed != entity.failed || existing.localCoverUri != entity.localCoverUri) {
+                    playlistEntities.add(entity)
+                }
+            }
+            if (playlistEntities.isNotEmpty()) {
+                libraryDao.upsertPlaylists(playlistEntities)
+            }
+            val durationCount = tracks.count { t: TrackEntity -> t.durationMs > 0L }
+            val artworkCount = tracks.count { t: TrackEntity -> !t.artworkUrl.isNullOrBlank() }
+            AppLogger.i(
+                TAG,
+                "MEDIASTORE_SYNC_END totalMs=${SystemClock.elapsedRealtime() - startMs} files=${files.size} tracks=${tracks.size} upserted=${tracksToUpsert.size} deleted=${idsToDelete.size} durations=$durationCount artworkUrls=$artworkCount",
+            )
+            cacheArtworkForSyncedItems(context, tracks, playlists.map { it.toEntity(null) })
+            updateMediaStoreSnapshot(context)
+        } finally {
+            lastSyncAtMs = SystemClock.elapsedRealtime()
+            syncRunning.set(false)
+            _syncState.value = LibrarySyncState.READY
+        }
+    }
+
+    fun extractDurationMs(context: Context, uri: Uri): Long {
+        return runCatching {
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                if (uri.toString().startsWith("content://")) {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        retriever.setDataSource(pfd.fileDescriptor)
+                    }
+                } else {
+                    retriever.setDataSource(uri.toString().removePrefix("file://"))
+                }
+                val durationStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                durationStr?.toLongOrNull() ?: 0L
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrDefault(0L)
+    }
+
+    private fun dao(context: Context): LibraryDao =
+        SoundoDatabase.get(context).libraryDao()
+
+    private fun SavedAudioFile.toTrackEntity(localArtworkUri: String?): TrackEntity {
+        val (artist, title) = splitDisplayName(displayName)
+        val now = System.currentTimeMillis()
+        return TrackEntity(
+            id = uri.toString(),
+            soundcloudId = null,
+            title = title,
+            artist = artist,
+            artworkUrl = thumbnailUrl,
+            localArtworkUri = localArtworkUri,
+            fileUri = uri.toString(),
+            displayName = displayName,
+            relativePath = relativePath,
+            bytes = bytes,
+            durationMs = durationMs,
+            sourceUrl = null,
+            downloadState = "DOWNLOADED",
+            createdAt = dateAddedSeconds.takeIf { it > 0L }?.let { it * 1000L } ?: now,
+            updatedAt = now,
+        )
+    }
+
+    private fun DownloadResult.toTrackEntity(
+        thumbnailUrl: String?,
+        sourceUrl: String?,
+        localArtworkUri: String?,
+    ): TrackEntity {
+        val (artist, title) = splitDisplayName(displayName)
+        val now = System.currentTimeMillis()
+        return TrackEntity(
+            id = uri.toString(),
+            soundcloudId = trackId,
+            title = title,
+            artist = artist,
+            artworkUrl = thumbnailUrl,
+            localArtworkUri = localArtworkUri,
+            fileUri = uri.toString(),
+            displayName = displayName,
+            relativePath = relativePath,
+            bytes = bytes,
+            durationMs = durationMs,
+            sourceUrl = sourceUrl,
+            downloadState = "DOWNLOADED",
+            createdAt = now,
+            updatedAt = now,
+        )
+    }
+
+    private fun SavedPlaylist.toEntity(localCoverUri: String?): PlaylistEntity =
+        PlaylistEntity(
+            id = id,
+            title = title,
+            coverUrl = coverUrl,
+            localCoverUri = localCoverUri,
+            trackCount = trackCount,
+            succeeded = succeeded,
+            failed = failed,
+            previewTracksJson = JSONArray().apply {
+                previewTracks.forEach { put(it) }
+            }.toString(),
+            updatedAtMs = updatedAtMs,
+        )
+
+    private fun splitDisplayName(displayName: String): Pair<String, String> {
+        val clean = displayName
+            .removeSuffix(".m4a")
+            .removeSuffix(".mp3")
+            .removeSuffix(".opus")
+        val parts = clean.split(" - ", limit = 2)
+        return if (parts.size == 2) parts[0] to parts[1] else "" to clean
+    }
+
+    private fun identityKey(title: String, artist: String): String {
+        val normalizedTitle = title
+            .replace(Regex("\\s+\\(\\d+\\)$"), "")
+            .trim()
+            .lowercase()
+        return "$normalizedTitle|${artist.trim().lowercase()}"
+    }
+
+    private fun trackFileExists(context: Context, fileUri: String): Boolean =
+        runCatching {
+            context.contentResolver.openAssetFileDescriptor(Uri.parse(fileUri), "r")?.use {
+                it.length != 0L
+            } == true
+        }.getOrDefault(false)
+
+    private suspend fun cacheArtwork(context: Context, url: String?): String? {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return url
+        val candidateUrls = artworkCandidates(url)
+        val dir = File(context.filesDir, "artwork").apply { mkdirs() }
+        candidateUrls.forEach { candidate ->
+            val cached = File(dir, "${sha256(candidate)}.jpg")
+            if (cached.exists() && cached.length() > 0L) return Uri.fromFile(cached).toString()
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                var lastError: Throwable? = null
+
+            for (candidate in candidateUrls) {
+                val routeAttempts = activeArtworkRoutes(context, candidate)
+                val attempts = (routeAttempts + ("DIRECT" to null))
+                    .filter { it.second != null || it.first == "DIRECT" }
+                    .distinctBy { it.first }
+                val file = File(dir, "${sha256(candidate)}.jpg")
+                for ((routeName, attemptProxy) in attempts) {
+                    AppLogger.i(TAG, "ARTWORK_DOWNLOAD_START url=\"$candidate\" route=$routeName")
+                    runCatching {
+                        downloadArtwork(candidate, file, attemptProxy)
+                        AppLogger.i(TAG, "ARTWORK_DOWNLOAD_SUCCESS path=\"${file.absolutePath}\" size=${file.length()} route=$routeName")
+                        AppLogger.i(TAG, "ARTWORK_CACHE_SUCCESS path=\"${file.absolutePath}\"")
+                        return@runCatching Uri.fromFile(file).toString()
+                    }.onFailure {
+                        file.delete()
+                        lastError = it
+                        AppLogger.w(TAG, "ARTWORK_DOWNLOAD_FAILED url=\"$candidate\" route=$routeName reason=\"${it.message}\"")
+                    }.getOrNull()?.let { return@runCatching it }
+                }
+
+            }
+            throw lastError ?: IllegalStateException("artwork cache failed")
+            }.onFailure {
+                AppLogger.w(TAG, "LIBRARY_ARTWORK_CACHE_FAILED url=\"$url\" error=\"${it.message}\"")
+            }.getOrNull()
+        }
+    }
+
+    private fun artworkCandidates(url: String): List<String> {
+        val pattern = Regex("-(original|t500x500|t300x300|t120x120|large|badge|small|tiny|mini)\\.")
+        return listOf("t500x500", "original", "t300x300", "large")
+            .map { size -> url.replace(pattern, "-$size.") }
+            .distinct()
+    }
+
+    private suspend fun activeArtworkRoutes(context: Context, artworkUrl: String): List<Pair<String, Proxy?>> {
+        if (!SoundoNetworkDispatcher.isSoundCloudUrl(artworkUrl)) {
+            AppLogger.i(TAG, "ARTWORK_ROUTE_DIRECT_ONLY url=\"$artworkUrl\"")
+            return emptyList()
+        }
+        val routes = mutableListOf<Pair<String, Proxy?>>()
+        val isEngineRunning = ByeDpiEngine.getInstance().isRunning()
+        val sessionProxy = ByeDpiEngine.getInstance()
+            .takeIf { isEngineRunning }
+            ?.proxyEndpoint()
+            ?.toSocks5Url()
+            ?.let(::proxyFromSocksUrl)
+        if (sessionProxy != null) {
+            routes.add("SESSION_PROXY" to sessionProxy)
+        }
+
+        if (!isEngineRunning) {
+            val activeRoute = withTimeoutOrNull(8_000L) {
+                NetworkRouteManager.activateRouteForDownload(context.applicationContext)
+            }
+            val activeProxy = activeRoute?.proxyUrl?.let(::proxyFromSocksUrl)
+            if (activeProxy != null) {
+                routes.add("ACTIVE_PROXY:${activeRoute.strategyId}" to activeProxy)
+            }
+
+            if (activeRoute != null) {
+                val fallbackRoute = withTimeoutOrNull(8_000L) {
+                    NetworkRouteManager.activateFallbackRouteForDownload(context.applicationContext, activeRoute.strategyId)
+                }
+                val fallbackProxy = fallbackRoute?.proxyUrl?.let(::proxyFromSocksUrl)
+                if (fallbackProxy != null) {
+                    routes.add("BACKUP_PROXY:${fallbackRoute.strategyId}" to fallbackProxy)
+                }
+            }
+        }
+
+        val endpoint = com.gxbriel.soundo.backend.ByeDpiEngine.getInstance()
+            .takeIf { it.isRunning() }
+            ?.proxyEndpoint()
+        if (endpoint != null) {
+            routes.add("CURRENT_BYEDPI" to Proxy(Proxy.Type.SOCKS, InetSocketAddress(endpoint.host, endpoint.port)))
+        }
+        return routes.distinctBy { (_, proxy) -> proxy?.address().toString() }
+    }
+
+    private fun proxyFromSocksUrl(proxyUrl: String): Proxy? =
+        runCatching {
+            val uri = URI(proxyUrl)
+            val host = uri.host ?: return@runCatching null
+            val port = uri.port.takeIf { it > 0 } ?: return@runCatching null
+            Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port))
+        }.getOrNull()
+
+    private fun downloadArtwork(url: String, file: File, proxy: Proxy?) {
+        val connection = if (proxy != null) {
+            URI(url).toURL().openConnection(proxy)
+        } else {
+            URI(url).toURL().openConnection()
+        } as HttpURLConnection
+        connection.instanceFollowRedirects = true
+        connection.connectTimeout = 2500
+        connection.readTimeout = 3000
+        connection.setRequestProperty("User-Agent", "Mozilla/5.0")
+        if (SoundoNetworkDispatcher.isRutubeUrl(url)) {
+            connection.setRequestProperty("Referer", "https://rutube.ru/")
+        } else if (SoundoNetworkDispatcher.isSoundCloudUrl(url)) {
+            connection.setRequestProperty("Referer", "https://soundcloud.com/")
+        }
+        connection.inputStream.use { input ->
+            file.outputStream().use { output -> input.copyTo(output) }
+        }
+        check(file.length() > 0L) { "empty artwork response" }
+    }
+
+    private suspend fun cacheArtworkForSyncedItems(
+        context: Context,
+        tracks: List<TrackEntity>,
+        playlists: List<PlaylistEntity>,
+    ) = withContext(Dispatchers.IO) {
+        val updatedTracks = mutableListOf<TrackEntity>()
+        tracks.forEach { track ->
+            var localUri = track.localArtworkUri
+            // A search thumbnail can be much smaller than the cover embedded in the MP3.
+            // Check existing downloads too, so upgrading the app repairs their artwork offline.
+            val embedded = extractEmbeddedArtwork(context, track.fileUri)
+            localUri = bestLocalArtwork(context, localUri, embedded)
+            if (localUri.isNullOrBlank() || !trackLocalArtworkExists(localUri)) {
+                if (localUri.isNullOrBlank() && !track.artworkUrl.isNullOrBlank()) {
+                    localUri = cacheArtwork(context, track.artworkUrl)
+                }
+            }
+            if (!localUri.isNullOrBlank() && localUri != track.localArtworkUri) {
+                updatedTracks.add(track.copy(localArtworkUri = localUri, updatedAt = System.currentTimeMillis()))
+                AppLogger.i(TAG, "LIBRARY_ARTWORK_READY track=\"${track.title}\" path=\"$localUri\"")
+            }
+        }
+        if (updatedTracks.isNotEmpty()) {
+            dao(context).upsertTracks(updatedTracks)
+            publishArtwork(context, updatedTracks)
+        }
+
+        val updatedPlaylists = mutableListOf<PlaylistEntity>()
+        playlists.forEach { playlist ->
+            if (playlist.localCoverUri.isNullOrBlank() && !playlist.coverUrl.isNullOrBlank()) {
+                val local = cacheArtwork(context, playlist.coverUrl) ?: return@forEach
+                updatedPlaylists.add(playlist.copy(localCoverUri = local))
+                AppLogger.i(TAG, "LIBRARY_ARTWORK_CACHED type=playlist title=\"${playlist.title}\"")
+            }
+        }
+        if (updatedPlaylists.isNotEmpty()) {
+            dao(context).upsertPlaylists(updatedPlaylists)
+        }
+    }
+
+    private suspend fun publishArtwork(context: Context, tracks: List<TrackEntity>) = withContext(Dispatchers.Main.immediate) {
+        tracks.forEach { track ->
+            track.localArtworkUri?.let { PlayerRepository.updateTrackArtwork(context, track.id, Uri.parse(it)) }
+        }
+    }
+
+    internal fun bestLocalArtwork(context: Context, current: String?, candidate: String?): String? {
+        fun resolution(uri: String?): Int {
+            if (uri.isNullOrBlank()) return 0
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            runCatching {
+                val parsed = Uri.parse(uri)
+                if (parsed.scheme == "file" || parsed.scheme == null) {
+                    BitmapFactory.decodeFile(parsed.path, options)
+                } else {
+                    context.contentResolver.openInputStream(parsed)?.use { input ->
+                        BitmapFactory.decodeStream(input, null, options)
+                    }
+                }
+            }
+            return minOf(options.outWidth, options.outHeight).coerceAtLeast(0)
+        }
+        val currentRes = resolution(current)
+        val candidateRes = resolution(candidate)
+        return when {
+            // Candidate wins only if meaningfully better (>100px margin) OR current is unusably small
+            candidateRes > currentRes + 100 -> candidate
+            currentRes >= 400 -> current   // good enough — don't replace with anything lower
+            candidateRes > currentRes -> candidate
+            currentRes > 0 -> current
+            else -> null
+        }
+    }
+
+    private fun extractEmbeddedArtwork(context: Context, fileUri: String): String? {
+        val uri = Uri.parse(fileUri)
+        val dir = File(context.filesDir, "artwork").apply { mkdirs() }
+        val targetFile = File(dir, "${sha256(fileUri)}.jpg")
+        if (targetFile.exists() && targetFile.length() > 0L) {
+            return Uri.fromFile(targetFile).toString()
+        }
+        if (fileUri in filesWithoutEmbeddedArtwork) return null
+
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            if (fileUri.startsWith("content://")) {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    retriever.setDataSource(pfd.fileDescriptor)
+                } ?: return null
+            } else {
+                retriever.setDataSource(fileUri.removePrefix("file://"))
+            }
+            val pictureBytes = retriever.embeddedPicture ?: run {
+                filesWithoutEmbeddedArtwork.add(fileUri)
+                return null
+            }
+            if (pictureBytes.isEmpty()) return null
+
+            targetFile.outputStream().use { out ->
+                out.write(pictureBytes)
+            }
+            AppLogger.i(TAG, "EMBEDDED_ARTWORK_EXTRACTED uri=$fileUri path=\"${targetFile.absolutePath}\" size=${pictureBytes.size}")
+            Uri.fromFile(targetFile).toString()
+        } catch (e: Exception) {
+            AppLogger.w(TAG, "EMBEDDED_ARTWORK_EXTRACTION_FAILED uri=$fileUri: ${e.message}")
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun trackLocalArtworkExists(uriStr: String?): Boolean {
+        if (uriStr.isNullOrBlank()) return false
+        if (uriStr.startsWith("file://")) {
+            return File(uriStr.removePrefix("file://")).let { it.exists() && it.length() > 0L }
+        }
+        if (uriStr.startsWith("/")) {
+            return File(uriStr).let { it.exists() && it.length() > 0L }
+        }
+        return true
+    }
+
+    private fun sha256(value: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun isMediaStoreChanged(context: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return true
+        return runCatching {
+            val version = MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val generation = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val prefs = context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+            val storedVersion = prefs.getString(KEY_MEDIASTORE_VERSION, null)
+            val storedGeneration = prefs.getLong(KEY_MEDIASTORE_GENERATION, -1L)
+            storedVersion != version || storedGeneration != generation
+        }.getOrDefault(true)
+    }
+
+    private fun updateMediaStoreSnapshot(context: Context) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
+        runCatching {
+            context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_MEDIASTORE_VERSION, MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL_PRIMARY))
+                .putLong(KEY_MEDIASTORE_GENERATION, MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY))
+                .apply()
+        }
+    }
+}
+
+fun TrackEntity.toPlayableTrack(): PlayableTrack =
+    PlayableTrack(
+        id = id,
+        title = title,
+        artist = artist,
+        uri = Uri.parse(fileUri),
+        artworkUri = (localArtworkUri ?: artworkUrl)?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+        artworkUrl = artworkUrl,
+        durationMs = durationMs,
+    )
+
+fun PlaylistEntity.previewTracks(): List<String> =
+    runCatching {
+        val array = JSONArray(previewTracksJson)
+        buildList {
+            for (i in 0 until array.length()) {
+                array.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+        }
+    }.getOrDefault(emptyList())

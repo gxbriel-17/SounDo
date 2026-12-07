@@ -1,0 +1,86 @@
+cmake_minimum_required(VERSION 3.22.1)
+
+project("soundclouddownload_native" C)
+
+add_compile_definitions(__ANDROID__ _GNU_SOURCE _DEFAULT_SOURCE)
+add_compile_options(-std=gnu99 -O2 -Wall -Wno-unused-parameter -Wno-unused-function)
+
+find_library(log-lib log)
+find_package(ZLIB REQUIRED)
+
+# 1. Main JNI proxy transport library
+add_library(
+    yutudo_net_transport
+    SHARED
+    yutudo_net_transport.c
+)
+
+target_link_libraries(
+    yutudo_net_transport
+    ${log-lib}
+)
+
+# 2. libbyedpi.so native shared library
+file(GLOB BYE_DPI_SRC third_party/byedpi/*.c)
+
+add_library(
+    byedpi
+    SHARED
+    ${BYE_DPI_SRC}
+    SoundCloudByeDpiJni.c
+)
+
+target_include_directories(byedpi PRIVATE third_party/byedpi)
+target_compile_options(byedpi PRIVATE -std=gnu99 -O2 -D_XOPEN_SOURCE=500 -D__ANDROID__)
+target_compile_definitions(byedpi PRIVATE ANDROID_APP)
+target_link_libraries(
+    byedpi
+    ${log-lib}
+)
+
+# 3. ByeDPI (ciadpi) native executable
+add_executable(
+    ciadpi
+    byedpi/main.c
+    byedpi/conev.c
+    byedpi/desync.c
+    byedpi/extend.c
+    byedpi/mpool.c
+    byedpi/packets.c
+    byedpi/proxy.c
+)
+
+target_include_directories(ciadpi PRIVATE byedpi)
+target_link_libraries(
+    ciadpi
+    ${log-lib}
+)
+
+# 3. tpws (zapret) native shared library
+add_library(
+    tpws
+    SHARED
+    SoundCloudTpwsJni.c
+    tpws/gzip.c
+    tpws/helpers.c
+    tpws/hostlist.c
+    tpws/ipset.c
+    tpws/params.c
+    tpws/pools.c
+    tpws/protocol.c
+    tpws/redirect.c
+    tpws/resolver.c
+    tpws/sec.c
+    tpws/tamper.c
+    tpws/tpws.c
+    tpws/tpws_conn.c
+    tpws/andr/getifaddrs.c
+    tpws/andr/netlink.c
+)
+
+target_include_directories(tpws PRIVATE tpws tpws/andr)
+target_link_libraries(
+    tpws
+    ${log-lib}
+    ZLIB::ZLIB
+)

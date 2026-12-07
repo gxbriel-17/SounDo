@@ -1,0 +1,160 @@
+package com.gxbriel.soundo.library
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface LibraryDao {
+    @Query("SELECT * FROM tracks ORDER BY createdAt DESC")
+    fun observeTracks(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks ORDER BY createdAt DESC")
+    suspend fun getTracks(): List<TrackEntity>
+
+    @Query("SELECT COUNT(*) FROM tracks")
+    suspend fun trackCount(): Int
+
+    @Query(
+        """
+        SELECT tracks.* FROM tracks
+        INNER JOIN playlist_tracks ON playlist_tracks.trackId = tracks.id
+        WHERE playlist_tracks.playlistId = :playlistId
+        ORDER BY playlist_tracks.position ASC
+        """,
+    )
+    suspend fun getTracksForPlaylist(playlistId: String): List<TrackEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTracks(tracks: List<TrackEntity>)
+
+    @Query("DELETE FROM tracks WHERE id NOT IN (:ids)")
+    suspend fun deleteTracksNotIn(ids: List<String>)
+
+    @Query("DELETE FROM tracks WHERE id = :trackId")
+    suspend fun deleteTrack(trackId: String)
+
+    @Query("DELETE FROM tracks")
+    suspend fun deleteAllTracks()
+
+    @Query("DELETE FROM playlist_tracks")
+    suspend fun deleteAllPlaylistTracks()
+
+    @Query("DELETE FROM playlists")
+    suspend fun deleteAllPlaylists()
+
+    @Query("DELETE FROM download_history")
+    suspend fun deleteAllDownloadHistory()
+
+    @Query("DELETE FROM playlist_download_sessions")
+    suspend fun deleteAllPlaylistSessions()
+
+    @Query("DELETE FROM playlist_download_tasks")
+    suspend fun deleteAllPlaylistTasks()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTrack(track: TrackEntity)
+
+    @Query("UPDATE tracks SET downloadState = :downloadState, updatedAt = :updatedAt WHERE id = :trackId")
+    suspend fun updateTrackDownloadState(trackId: String, downloadState: String, updatedAt: Long)
+
+    @Query("UPDATE tracks SET downloadState = :downloadState, updatedAt = :updatedAt WHERE fileUri = :fileUri")
+    suspend fun updateTrackDownloadStateByUri(fileUri: String, downloadState: String, updatedAt: Long)
+
+    @Query("UPDATE tracks SET title = :title, artist = :artist, updatedAt = :updatedAt WHERE id = :trackId")
+    suspend fun updateTrackMetadata(trackId: String, title: String, artist: String, updatedAt: Long)
+
+    @Query("SELECT * FROM playlists ORDER BY updatedAtMs DESC")
+    fun observePlaylists(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM playlists ORDER BY updatedAtMs DESC")
+    suspend fun getPlaylists(): List<PlaylistEntity>
+
+    @Query("SELECT COUNT(*) FROM playlists")
+    suspend fun playlistCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylists(playlists: List<PlaylistEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylist(playlist: PlaylistEntity)
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylist(playlistId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylistTracks(items: List<PlaylistTrackEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylistTrack(item: PlaylistTrackEntity)
+
+    @Query("SELECT COUNT(*) FROM playlist_tracks")
+    suspend fun playlistTrackCount(): Int
+
+    @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun playlistTrackCount(playlistId: String): Int
+
+    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC")
+    suspend fun playlistTrackIds(playlistId: String): List<String>
+
+    @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId")
+    fun observePlaylistTracks(playlistId: String): Flow<List<PlaylistTrackEntity>>
+
+    @Query(
+        """
+        SELECT tracks.* FROM tracks
+        INNER JOIN playlist_tracks ON playlist_tracks.trackId = tracks.id
+        WHERE playlist_tracks.playlistId = :playlistId
+        ORDER BY playlist_tracks.position ASC
+        """,
+    )
+    fun observeTracksForPlaylist(playlistId: String): Flow<List<TrackEntity>>
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
+    suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String)
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun clearPlaylistTracks(playlistId: String)
+
+    @Query("SELECT * FROM download_history ORDER BY createdAtMs DESC")
+    fun observeDownloads(): Flow<List<DownloadHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDownloadHistory(item: DownloadHistoryEntity)
+
+    // Playlist Download Sessions
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylistSession(session: PlaylistDownloadSessionEntity)
+
+    @Query("SELECT * FROM playlist_download_sessions WHERE id = :sessionId LIMIT 1")
+    suspend fun getPlaylistSession(sessionId: String): PlaylistDownloadSessionEntity?
+
+    @Query("SELECT * FROM playlist_download_sessions WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED') ORDER BY updatedAtMs DESC")
+    suspend fun getActivePlaylistSessions(): List<PlaylistDownloadSessionEntity>
+
+    @Query("UPDATE playlist_download_sessions SET status = :status, updatedAtMs = :updatedAtMs WHERE id = :sessionId")
+    suspend fun updatePlaylistSessionStatus(sessionId: String, status: String, updatedAtMs: Long)
+
+    @Query("UPDATE playlist_download_sessions SET completedTracks = :completed, failedTracks = :failed, skippedTracks = :skipped, status = :status, updatedAtMs = :updatedAtMs WHERE id = :sessionId")
+    suspend fun updatePlaylistSessionProgress(sessionId: String, completed: Int, failed: Int, skipped: Int, status: String, updatedAtMs: Long)
+
+    // Playlist Download Tasks
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylistTasks(tasks: List<PlaylistDownloadTaskEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylistTask(task: PlaylistDownloadTaskEntity)
+
+    @Query("SELECT * FROM playlist_download_tasks WHERE sessionId = :sessionId ORDER BY position ASC")
+    suspend fun getTasksForSession(sessionId: String): List<PlaylistDownloadTaskEntity>
+
+    @Query("UPDATE playlist_download_tasks SET status = :status, error = :error, fileUri = :fileUri, bytes = :bytes, updatedAtMs = :updatedAtMs WHERE sessionId = :sessionId AND position = :position")
+    suspend fun updatePlaylistTaskState(sessionId: String, position: Int, status: String, error: String?, fileUri: String?, bytes: Long?, updatedAtMs: Long)
+
+    @Query("UPDATE playlist_download_tasks SET status = 'QUEUED' WHERE sessionId = :sessionId AND status = 'DOWNLOADING'")
+    suspend fun resetInterruptedTasks(sessionId: String)
+}
+
+

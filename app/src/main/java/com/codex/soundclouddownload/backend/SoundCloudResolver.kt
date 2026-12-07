@@ -1,0 +1,234 @@
+package com.gxbriel.soundo.backend
+
+import android.content.Context
+import com.gxbriel.soundo.network.ActiveRoute
+import com.gxbriel.soundo.search.SoundCloudSearchTrack
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.util.concurrent.TimeUnit
+
+data class SoundCloudPlaylistResolveResult(
+    val title: String,
+    val entries: List<SoundCloudPlaylistEntry>,
+    val artworkUrl: String? = null,
+    val author: String? = null,
+)
+
+object SoundCloudResolver {
+    private const val TAG = "SCResolver"
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+    private fun buildHttpClient(proxyUrl: String?): OkHttpClient {
+        val builder = OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+
+        if (!proxyUrl.isNullOrBlank()) {
+            val clean = proxyUrl.replace("socks5h://", "").replace("socks5://", "").replace("http://", "")
+            val parts = clean.split(":")
+            val host = parts.getOrNull(0).orEmpty()
+            val port = parts.getOrNull(1)?.toIntOrNull() ?: 10800
+            if (host.isNotBlank() && port > 0) {
+                builder.proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port)))
+            }
+        }
+        return builder.build()
+    }
+
+    suspend fun resolvePlaylist(
+        context: Context,
+        url: String,
+        proxyUrl: String? = null,
+    ): SoundCloudPlaylistResolveResult = withContext(Dispatchers.IO) {
+        val activeRoute = proxyUrl?.let { ActiveRoute(strategyId = "BYEDPI_SC_01", proxyUrl = it) }
+        val cleanUrl = SoundCloudUrlNormalizer.normalize(url, activeRoute).canonicalUrl
+        val clientIdProvider = SoundCloudClientIdProvider.create(context, proxyUrl)
+        var clientId = clientIdProvider.getClientId()
+        val client = buildHttpClient(proxyUrl)
+
+        val resolveUrl = "https://api-v2.soundcloud.com/resolve".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("url", cleanUrl)
+            ?.addQueryParameter("client_id", clientId)
+            ?.build()
+            ?: throw IllegalStateException("Invalid api-v2 resolve URL")
+
+        AppLogger.i(TAG, "SC_RESOLVE_START url=$cleanUrl")
+        AppLogger.i(TAG, "SC_RESOLVE_HOST host=api-v2.soundcloud.com")
+        AppLogger.i(TAG, "SC_RESOLVE_METHOD method=api-v2")
+
+        val responseStart = System.currentTimeMillis()
+        var responseBody: String? = null
+
+        for (attempt in 0..1) {
+            try {
+                val currentUrl = "https://api-v2.soundcloud.com/resolve".toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("url", cleanUrl)
+                    ?.addQueryParameter("client_id", clientId)
+                    ?.build() ?: break
+
+                client.newCall(
+                    Request.Builder()
+                        .url(currentUrl)
+                        .header("Accept", "application/json")
+                        .header("User-Agent", USER_AGENT)
+                        .header("Referer", "https://soundcloud.com/")
+                        .build(),
+                ).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (response.code in listOf(401, 403) && attempt == 0) {
+                        AppLogger.w(TAG, "SC_CLIENT_ID_STALE status=${response.code} -> refreshing client_id")
+                        clientId = clientIdProvider.refreshClientId()
+                        return@use
+                    }
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("Не удалось открыть плейлист: HTTP ${response.code} ${body.take(180)}")
+                    }
+                    responseBody = body
+                }
+            } catch (t: Throwable) {
+                if (attempt == 1) throw t
+            }
+            if (responseBody != null) break
+        }
+
+        val body = responseBody ?: throw IllegalStateException("Не удалось открыть плейлист")
+        parseAndFetchAllPlaylistTracks(context, body, clientId, client)
+    }
+
+    private fun parseAndFetchAllPlaylistTracks(
+        context: Context,
+        responseBody: String,
+        clientId: String,
+        client: OkHttpClient,
+    ): SoundCloudPlaylistResolveResult {
+        val root = JSONObject(responseBody)
+        val playlist = root.optJSONObject("playlist") ?: root
+        val title = playlist.optString("title").ifBlank { "Плейлист" }
+        val rawArtworkUrl = playlist.optString("artwork_url")
+            .takeIf { it.isNotBlank() && it != "null" }
+            ?: playlist.optJSONObject("user")?.optString("avatar_url")?.takeIf { it.isNotBlank() && it != "null" }
+        val playlistArtworkUrl = rawArtworkUrl?.replace("-large.jpg", "-t500x500.jpg")
+        val playlistAuthor = playlist.optJSONObject("user")?.optString("username")?.takeIf { it.isNotBlank() }
+        val entriesJson = playlist.optJSONArray("tracks")
+            ?: playlist.optJSONArray("entries")
+            ?: root.optJSONArray("collection")
+            ?: throw IllegalStateException("Плейлист не содержит треков")
+
+        val fullTracksMap = mutableMapOf<Int, JSONObject>()
+        val missingTrackIds = mutableListOf<Pair<Int, String>>() // (index, trackId)
+
+        for (index in 0 until entriesJson.length()) {
+            val item = entriesJson.optJSONObject(index) ?: continue
+            val hasFullData = item.has("title") && (item.has("permalink_url") || item.has("media"))
+            val trackId = item.optString("id").ifBlank { item.optString("urn").substringAfterLast(":") }
+
+            if (hasFullData) {
+                fullTracksMap[index] = item
+            } else if (trackId.isNotBlank()) {
+                missingTrackIds.add(index to trackId)
+            }
+        }
+
+        AppLogger.i(
+            TAG,
+            "SC_PLAYLIST_TRACKS_INSPECT total=${entriesJson.length()} full=${fullTracksMap.size} missing=${missingTrackIds.size}"
+        )
+
+        // Batch fetch missing track stubs in chunks of up to 50
+        if (missingTrackIds.isNotEmpty()) {
+            val chunks = missingTrackIds.chunked(50)
+            for (chunk in chunks) {
+                val idsParam = chunk.joinToString(",") { it.second }
+                val tracksBatchUrl = "https://api-v2.soundcloud.com/tracks".toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("ids", idsParam)
+                    ?.addQueryParameter("client_id", clientId)
+                    ?.build() ?: continue
+
+                try {
+                    client.newCall(
+                        Request.Builder()
+                            .url(tracksBatchUrl)
+                            .header("Accept", "application/json")
+                            .header("User-Agent", USER_AGENT)
+                            .header("Referer", "https://soundcloud.com/")
+                            .build()
+                    ).execute().use { response ->
+                        if (response.isSuccessful) {
+                            val body = response.body?.string().orEmpty()
+                            val array = JSONArray(body)
+                            val fetchedById = mutableMapOf<String, JSONObject>()
+                            for (i in 0 until array.length()) {
+                                val trackObj = array.optJSONObject(i) ?: continue
+                                val tid = trackObj.optString("id").ifBlank { trackObj.optString("urn").substringAfterLast(":") }
+                                if (tid.isNotBlank()) fetchedById[tid] = trackObj
+                            }
+
+                            for ((idx, tid) in chunk) {
+                                fetchedById[tid]?.let { fullTracksMap[idx] = it }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    AppLogger.w(TAG, "SC_PLAYLIST_BATCH_FETCH_FAILED chunk_size=${chunk.size} reason=${t.message}")
+                }
+            }
+        }
+
+        val parsedTracks = mutableListOf<SoundCloudSearchTrack>()
+        val entries = mutableListOf<SoundCloudPlaylistEntry>()
+
+        for (index in 0 until entriesJson.length()) {
+            val item = fullTracksMap[index] ?: continue
+            val track = SoundCloudNativeResolver.parseTrackJson(item)
+            parsedTracks.add(track)
+
+            val durationSec = ((track.durationMs ?: 0L) / 1000L).toInt()
+            val entryUrl = track.canonicalUrl.ifBlank { "https://soundcloud.com/tracks/${track.id}" }
+
+            val trackArtwork = track.artworkUrl?.replace("-large.jpg", "-t500x500.jpg") ?: track.artworkUrl
+
+            entries.add(
+                SoundCloudPlaylistEntry(
+                    title = track.title.ifBlank { "Track ${index + 1}" },
+                    url = entryUrl,
+                    id = track.id,
+                    artist = track.uploader?.username,
+                    artworkUrl = trackArtwork,
+                    durationSeconds = durationSec,
+                )
+            )
+        }
+
+        if (entries.isEmpty()) {
+            throw IllegalStateException("Плейлист не содержит доступных треков")
+        }
+
+        // Register all parsed tracks in memory for instant 0ms reuse during downloads
+        SoundCloudTrackRegistry.registerAll(parsedTracks)
+
+        AppLogger.i(
+            TAG,
+            "SC_RESOLVE_PLAYLIST_COMPLETE title=\"$title\" total_entries=${entries.size} registered_in_cache=${parsedTracks.size} artwork_present=${!playlistArtworkUrl.isNullOrBlank()}"
+        )
+
+        val finalArtwork = playlistArtworkUrl ?: entries.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+        return SoundCloudPlaylistResolveResult(
+            title = title,
+            entries = entries,
+            artworkUrl = finalArtwork,
+            author = playlistAuthor,
+        )
+    }
+}

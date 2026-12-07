@@ -1,0 +1,4472 @@
+﻿package com.gxbriel.soundo
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.Icons
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.runtime.withFrameNanos
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import com.gxbriel.soundo.R
+import com.gxbriel.soundo.SettingsRepository
+import com.gxbriel.soundo.ads.AdBannerHost
+import com.gxbriel.soundo.ads.AdManager
+import com.gxbriel.soundo.ads.AdPlacement
+import com.gxbriel.soundo.backend.AppLogger
+import com.gxbriel.soundo.backend.DownloadProgress
+import com.gxbriel.soundo.backend.DownloadRequestOptions
+import com.gxbriel.soundo.backend.DownloadResult
+import com.gxbriel.soundo.backend.DownloadService
+import com.gxbriel.soundo.backend.PlaylistDownloadOrchestrator
+import com.gxbriel.soundo.backend.PlaylistQueue
+import com.gxbriel.soundo.backend.HitmoSearchProvider
+import com.gxbriel.soundo.backend.hitmo.HitmoProvider
+import com.gxbriel.soundo.backend.RutubeProvider
+import com.gxbriel.soundo.backend.RutubeSearchProvider
+import com.gxbriel.soundo.backend.SearchSource
+import com.gxbriel.soundo.backend.SoundCloudDownloadEngine
+import com.gxbriel.soundo.backend.SoundCloudMetadata
+import com.gxbriel.soundo.backend.SoundCloudProvider
+import com.gxbriel.soundo.backend.SoundCloudSearchProvider
+import com.gxbriel.soundo.backend.TrackSearchResult
+import com.gxbriel.soundo.backend.TrackQueueItem
+import com.gxbriel.soundo.backend.TrackQueueState
+import com.gxbriel.soundo.library.DownloadHistoryEntity
+import com.gxbriel.soundo.library.FAVORITES_PLAYLIST_ID
+import com.gxbriel.soundo.library.LibraryRepository
+import com.gxbriel.soundo.library.PlaylistEntity
+import com.gxbriel.soundo.library.TrackEntity
+import com.gxbriel.soundo.library.TrackUiModel
+import com.gxbriel.soundo.library.toPlayableTrack
+import com.gxbriel.soundo.network.NetworkRouteManager
+import com.gxbriel.soundo.network.NetworkFingerprint
+import com.gxbriel.soundo.network.SoundCloudCalibrationManager
+import com.gxbriel.soundo.network.SoundCloudProfileRepository
+import com.gxbriel.soundo.playback.PlayableTrack
+import com.gxbriel.soundo.playback.PlayerRepository
+import com.gxbriel.soundo.playback.PlayerUiState
+import com.gxbriel.soundo.playback.RepeatMode
+import com.gxbriel.soundo.ui.NetworkLabScreen
+import com.gxbriel.soundo.ui.components.SoundoActionCard
+import com.gxbriel.soundo.ui.components.SoundoArtworkImageLoaders
+import com.gxbriel.soundo.ui.components.SoundoBottomNavigationBar
+import com.gxbriel.soundo.ui.components.SoundoEmptyRecentHint
+import com.gxbriel.soundo.ui.userMessage
+import com.gxbriel.soundo.ui.theme.SoundoSystemBars
+import com.gxbriel.soundo.ui.components.SoundoErrorCard
+import com.gxbriel.soundo.ui.components.SoundoHeader
+import com.gxbriel.soundo.ui.components.LibraryJankCounters
+import com.gxbriel.soundo.ui.components.SoundoNetworkTipBanner
+import com.gxbriel.soundo.ui.components.SoundoPlaybackActions
+import com.gxbriel.soundo.ui.components.SoundoPrimaryButton
+import com.gxbriel.soundo.ui.components.SoundoPlayerControls
+import com.gxbriel.soundo.ui.components.SoundoPlayerArtworkSpacing
+import com.gxbriel.soundo.ui.components.SoundoPlayerHeaderHeight
+import com.gxbriel.soundo.ui.components.SoundoPlayerText
+import com.gxbriel.soundo.ui.components.SoundoResolvingCard
+import com.gxbriel.soundo.ui.components.SoundoSecondaryButton
+import com.gxbriel.soundo.ui.components.SoundoSectionHeader
+import com.gxbriel.soundo.ui.components.SoundoSegmentedControl
+import com.gxbriel.soundo.ui.components.SoundoTextField
+import com.gxbriel.soundo.ui.components.SoundoTrackResultCard
+import com.gxbriel.soundo.ui.components.SoundoTrackRow
+import com.gxbriel.soundo.ui.components.formatBytes
+import com.gxbriel.soundo.ui.components.formatDuration
+import com.gxbriel.soundo.ui.components.formatEta
+import com.gxbriel.soundo.ui.components.rememberSoundoArtworkImageLoader
+import com.gxbriel.soundo.ui.components.SoundoPlayerArtwork
+import com.gxbriel.soundo.ui.components.stableSoundoArtworkRequest
+import com.gxbriel.soundo.ui.theme.SoundoColors
+import com.gxbriel.soundo.ui.theme.SoundoDarkColorScheme
+import com.gxbriel.soundo.ui.theme.SoundoLightColorScheme
+import com.gxbriel.soundo.ui.theme.SoundoMintColorScheme
+import com.gxbriel.soundo.ui.theme.SoundoRadius
+import com.gxbriel.soundo.ui.theme.SoundoSpacing
+import com.gxbriel.soundo.ui.theme.SoundoTypography
+import com.gxbriel.soundo.ui.theme.SoundoHaptics
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private enum class AppTab { Download, Library }
+private enum class LibraryTab { Tracks, Playlists, Artists }
+private enum class TrackSortOrder(val titleRes: Int) {
+    DATE_DESC(R.string.sort_newest),
+    DATE_ASC(R.string.sort_oldest),
+    TITLE_ASC(R.string.sort_title),
+    ARTIST_ASC(R.string.sort_artist),
+    DURATION_DESC(R.string.sort_duration),
+}
+private enum class AppThemeMode { Dark, Light, Mint }
+private enum class PlayerPresentationState { COLLAPSED, EXPANDED }
+
+private fun libraryContentBottomPadding(hasPlayer: Boolean, hasSelection: Boolean): Dp = when {
+    hasPlayer && hasSelection -> 184.dp
+    hasPlayer || hasSelection -> 104.dp
+    else -> SoundoSpacing.xxl
+}
+
+private fun hasAudioLibraryPermission(context: android.content.Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+    val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+}
+
+private fun audioLibraryPermissionName(): String =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+
+private data class ArtistUiModel(
+    val name: String,
+    val tracks: List<TrackUiModel>,
+    val artworkUrl: String?,
+)
+
+class MainActivity : AppCompatActivity() {
+    override fun onStart() {
+        super.onStart()
+        PlayerRepository.connect(this)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
+        setContent {
+            SoundoApp()
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun SoundoApp() {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val language by SettingsRepository.language(context).collectAsState(initial = SettingsRepository.LANGUAGE_RU)
+    val persistedTheme by SettingsRepository.theme(context).collectAsState(initial = SettingsRepository.THEME_DARK)
+    val themeMode = when (persistedTheme) {
+        SettingsRepository.THEME_LIGHT -> AppThemeMode.Light
+        SettingsRepository.THEME_MINT -> AppThemeMode.Mint
+        else -> AppThemeMode.Dark
+    }
+
+    val activeColorScheme = when (themeMode) {
+        AppThemeMode.Light -> SoundoLightColorScheme
+        AppThemeMode.Mint -> SoundoMintColorScheme
+        AppThemeMode.Dark -> SoundoDarkColorScheme
+    }
+
+    MaterialTheme(colorScheme = activeColorScheme) {
+        SoundoSystemBars()
+        var selectedTab by rememberSaveable { mutableStateOf(AppTab.Download) }
+        var showSettings by rememberSaveable { mutableStateOf(false) }
+        var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
+        var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
+        val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                LibraryRepository.syncFromStorageAsync(context, force = true)
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            PlayerRepository.connect(context)
+            LibraryRepository.syncFromStorageAsync(context, force = true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED
+            ) {
+                audioPermissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
+            }
+        }
+
+        LaunchedEffect(selectedTab) {
+            if (selectedTab == AppTab.Library) {
+                LibraryRepository.syncFromStorageAsync(context)
+            }
+        }
+
+        BackHandler(enabled = playerPresentation == PlayerPresentationState.EXPANDED) {
+            playerPresentation = PlayerPresentationState.COLLAPSED
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+                containerColor = SoundoColors.appBackground,
+                bottomBar = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(SoundoColors.appBackground)
+                            .testTag("bottom_chrome")
+                            .onSizeChanged { bottomChromeHeightPx = it.height }
+                            .navigationBarsPadding()
+                            .padding(horizontal = SoundoSpacing.l)
+                            .padding(top = 4.dp, bottom = SoundoSpacing.s),
+                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                    ) {
+                        SoundoBottomNavigationBar(
+                            selectedIndex = if (selectedTab == AppTab.Download) 0 else 1,
+                            onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
+                        )
+                        when (selectedTab) {
+                            AppTab.Download -> {
+                                AdBannerHost(
+                                    placement = AdPlacement.MainBanner,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            AppTab.Library -> {
+                                AdBannerHost(
+                                    placement = AdPlacement.LibraryBanner,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                },
+            ) { padding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                ) {
+                    when (selectedTab) {
+                        AppTab.Download -> DownloadScreen(onSettingsClick = { showSettings = true })
+                        AppTab.Library -> LibraryScreen(
+                            onSettingsClick = { showSettings = true },
+                            onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
+                        )
+                    }
+                }
+            }
+
+            UnifiedPlayerHost(
+                presentationState = playerPresentation,
+                bottomChromeHeightPx = bottomChromeHeightPx.toFloat(),
+                onPresentationChange = { playerPresentation = it },
+            )
+        }
+
+        if (showSettings) {
+            SettingsSheet(
+                language = language,
+                themeMode = themeMode,
+                onDismiss = { showSettings = false },
+            )
+        }
+    }
+}
+
+private fun isSoundCloudUrl(input: String): Boolean {
+    return SoundCloudProvider.isSoundCloudUrl(input)
+}
+
+private object DownloadScreenState {
+    val scope = MainScope()
+
+    var input by mutableStateOf("")
+    var metadata by mutableStateOf<SoundCloudMetadata?>(null)
+    var playlistQueue by mutableStateOf<PlaylistQueue?>(null)
+    var playlistItems by mutableStateOf<List<TrackQueueItem>>(emptyList())
+    var searchResults by mutableStateOf<List<TrackSearchResult>>(emptyList())
+    var selectedFormat by mutableIntStateOf(0)
+    var progress by mutableStateOf(DownloadProgress())
+    var isResolving by mutableStateOf(false)
+    var isDownloading by mutableStateOf(false)
+    var isPaused by mutableStateOf(false)
+    var downloadedResult by mutableStateOf<DownloadResult?>(null)
+    var error by mutableStateOf<String?>(null)
+    var quickQueueIds by mutableStateOf(setOf<String>())
+    var quickDownloadedIds by mutableStateOf(setOf<String>())
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun DownloadScreen(onSettingsClick: () -> Unit) {
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val view = LocalView.current
+    val scope = DownloadScreenState.scope
+    var input by DownloadScreenState::input
+    var metadata by DownloadScreenState::metadata
+    var playlistQueue by DownloadScreenState::playlistQueue
+    var playlistItems by DownloadScreenState::playlistItems
+    var searchResults by DownloadScreenState::searchResults
+    var selectedFormat by DownloadScreenState::selectedFormat
+    var progress by DownloadScreenState::progress
+    var isResolving by DownloadScreenState::isResolving
+    var isDownloading by DownloadScreenState::isDownloading
+    var isPaused by DownloadScreenState::isPaused
+    var downloadedResult by DownloadScreenState::downloadedResult
+    var error by DownloadScreenState::error
+    var quickQueueIds by DownloadScreenState::quickQueueIds
+    var quickDownloadedIds by DownloadScreenState::quickDownloadedIds
+    val favoriteIds by LibraryRepository.observeFavoriteTrackIds(context).collectAsState()
+    val dismissedNetworkTip by SettingsRepository.dismissedNetworkTip(context).collectAsState(initial = false)
+    val dismissedNetworkTipProfileId by SettingsRepository.dismissedNetworkTipProfileId(context).collectAsState(initial = null)
+    val networkTestAtMs by SettingsRepository.networkTestAtMs(context).collectAsState(initial = null)
+    val networkTestProfileId by SettingsRepository.networkTestProfileId(context).collectAsState(initial = null)
+    val searchHistory by SettingsRepository.searchHistory(context).collectAsState(initial = emptyList())
+    var showNetworkLab by rememberSaveable { mutableStateOf(false) }
+    var currentNetworkProfileId by remember { mutableStateOf(NetworkFingerprint.fromContext(context).profileId) }
+    val calibrationState by SoundCloudCalibrationManager.state.collectAsState()
+    val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            LibraryRepository.syncFromStorageAsync(context, force = true)
+        } else {
+            android.widget.Toast.makeText(
+                context,
+                context.getString(R.string.audio_access_required),
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    fun ensureAudioLibraryReady(): Boolean {
+        if (hasAudioLibraryPermission(context)) return true
+        audioPermissionLauncher.launch(audioLibraryPermissionName())
+        return false
+    }
+
+    var clipboardScUrl by remember { mutableStateOf<String?>(null) }
+    var dismissedClipboardUrl by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        currentNetworkProfileId = NetworkFingerprint.fromContext(context).profileId
+        runCatching {
+            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val text = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+            if (!text.isNullOrBlank() && isSoundCloudUrl(text)) {
+                clipboardScUrl = text
+            }
+        }
+    }
+
+    LaunchedEffect(calibrationState.isComplete) {
+        if (calibrationState.isComplete) {
+            currentNetworkProfileId = NetworkFingerprint.fromContext(context).profileId
+            SoundoHaptics.success(view)
+            delay(3200L)
+            SettingsRepository.setDismissedNetworkTipForProfile(context, currentNetworkProfileId)
+            SoundCloudCalibrationManager.reset()
+        }
+    }
+
+    fun resolveInput() {
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
+        if (input.isBlank() || isResolving || isDownloading) return
+        scope.launch {
+            isResolving = true
+            error = null
+            metadata = null
+            playlistQueue = null
+            playlistItems = emptyList()
+            searchResults = emptyList()
+            downloadedResult = null
+            try {
+                val trimmed = input.trim()
+                if (RutubeProvider.isRutubeUrl(trimmed) || trimmed.contains("rutube.ru", ignoreCase = true)) {
+                    metadata = RutubeProvider.fetchMetadata(context, trimmed)
+                } else if (HitmoProvider.isHitmoUrl(trimmed)) {
+                    metadata = HitmoProvider.fetchMetadata(context, trimmed)
+                } else if (trimmed.contains("/sets/", ignoreCase = true)) {
+                    val queue = PlaylistDownloadOrchestrator.resolveQueue(context, trimmed)
+                    playlistQueue = queue
+                    playlistItems = queue.items
+                    PlaylistDownloadOrchestrator.prefetchInitial(context, queue) { playlistItems = it }
+                } else if (isSoundCloudUrl(trimmed)) {
+                    metadata = SoundCloudProvider.fetchMetadata(context, trimmed)
+                } else {
+                    SettingsRepository.addSearchQuery(context, trimmed)
+                    coroutineScope {
+                        val hmDeferred = async {
+                            runCatching { HitmoSearchProvider.search(trimmed, limit = 5) }.getOrDefault(emptyList())
+                        }
+                        val scDeferred = async {
+                            runCatching { SoundCloudSearchProvider.search(context, trimmed, limit = 5) }.getOrDefault(emptyList())
+                        }
+                        val rtDeferred = async {
+                            runCatching { RutubeSearchProvider.search(trimmed, limit = 5) }.getOrDefault(emptyList())
+                        }
+                        val hmResults = hmDeferred.await().take(5)
+                        val scResults = scDeferred.await().take(5)
+                        val rtResults = rtDeferred.await().take(5)
+                        val combined = (hmResults + scResults + rtResults).distinctBy { it.canonicalUrl }
+                        if (combined.isEmpty()) {
+                            error = context.getString(R.string.search_empty_title)
+                        } else {
+                            searchResults = combined
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                error = t.userMessage(context, R.string.metadata_error_fallback)
+                if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
+                AppLogger.e("UI", "Resolve failed: ${t.message}", t)
+            } finally {
+                isResolving = false
+            }
+        }
+    }
+
+    val playerState by PlayerRepository.state.collectAsState()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = SoundoSpacing.outerHorizontal,
+            top = SoundoSpacing.headerTopGap,
+            end = SoundoSpacing.outerHorizontal,
+            bottom = if (playerState.currentTrack != null) 104.dp else SoundoSpacing.xxl,
+        ),
+        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+    ) {
+        item {
+            SoundoHeader(
+                title = stringResource(R.string.app_name),
+                subtitle = stringResource(R.string.app_subtitle),
+                onSettingsClick = onSettingsClick,
+            )
+        }
+        if (!clipboardScUrl.isNullOrBlank() && clipboardScUrl != input && clipboardScUrl != dismissedClipboardUrl) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(SoundoRadius.medium),
+                    color = SoundoColors.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, SoundoColors.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    input = clipboardScUrl ?: ""
+                                    dismissedClipboardUrl = clipboardScUrl
+                                    resolveInput()
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(SoundoColors.primary.copy(alpha = 0.15f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ContentPaste,
+                                    contentDescription = null,
+                                    tint = SoundoColors.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.smart_clipboard_sc_title),
+                                    style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
+                                    color = SoundoColors.textPrimary,
+                                )
+                                Text(
+                                    text = clipboardScUrl.orEmpty(),
+                                    style = SoundoTypography.meta,
+                                    color = SoundoColors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = {
+                                    SoundoHaptics.tap(view)
+                                    input = clipboardScUrl ?: ""
+                                    dismissedClipboardUrl = clipboardScUrl
+                                    resolveInput()
+                                },
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.smart_clipboard_sc_action),
+                                    color = SoundoColors.primary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            IconButton(
+                                onClick = { dismissedClipboardUrl = clipboardScUrl },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.close),
+                                    tint = SoundoColors.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            SoundoActionCard(
+                title = stringResource(R.string.download_card_title),
+                subtitle = stringResource(R.string.download_card_subtitle),
+                inputValue = input,
+                onInputChange = { input = it },
+                inputPlaceholder = stringResource(R.string.search_placeholder_input),
+                inputLeadingIcon = Icons.Rounded.Search,
+                onClear = { input = "" },
+                onPaste = {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    val text = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+                    if (!text.isNullOrBlank()) {
+                        input = text
+                        resolveInput()
+                    }
+                },
+                onPrimaryAction = { resolveInput() },
+                primaryActionText = stringResource(R.string.search_action),
+                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { resolveInput() },
+                    onDone = { resolveInput() },
+                    onGo = { resolveInput() },
+                ),
+                loading = isResolving,
+            )
+        }
+        if (input.isEmpty() && searchResults.isEmpty() && metadata == null && playlistQueue == null && searchHistory.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.recent_searches),
+                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
+                            color = SoundoColors.textSecondary,
+                        )
+                        TextButton(
+                            onClick = { scope.launch { SettingsRepository.clearSearchHistory(context) } },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.clear),
+                                style = SoundoTypography.meta,
+                                color = SoundoColors.textSecondary,
+                            )
+                        }
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        items(searchHistory) { queryItem ->
+                            Surface(
+                                onClick = {
+                                    input = queryItem
+                                    resolveInput()
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = SoundoColors.surfaceElevated,
+                                border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = SoundoSpacing.m, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = SoundoColors.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = queryItem,
+                                        style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = SoundoColors.textPrimary,
+                                        maxLines = 1,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.delete),
+                                        tint = SoundoColors.textSecondary,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clickable {
+                                                scope.launch { SettingsRepository.removeSearchQuery(context, queryItem) }
+                                            },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val networkNeedsSetup = networkTestAtMs == null ||
+            networkTestProfileId.isNullOrBlank() ||
+            networkTestProfileId != currentNetworkProfileId
+        val tipDismissedForCurrentNetwork = dismissedNetworkTip &&
+            dismissedNetworkTipProfileId == currentNetworkProfileId
+
+        val hasCalibrationStatus = calibrationState.isRunning || calibrationState.isComplete || calibrationState.error != null
+        if ((networkNeedsSetup || hasCalibrationStatus) &&
+            (!tipDismissedForCurrentNetwork || calibrationState.isRunning || calibrationState.isComplete) && metadata == null && playlistQueue == null
+        ) {
+            item {
+                SoundoNetworkTipBanner(
+                    calibrationState = calibrationState,
+                    onConfigureClick = { SoundCloudCalibrationManager.start(context) },
+                    onDetailsClick = { showNetworkLab = true },
+                    onCancelClick = { SoundCloudCalibrationManager.cancel() },
+                    onDismissClick = {
+                        scope.launch {
+                            SettingsRepository.setDismissedNetworkTipForProfile(context, currentNetworkProfileId)
+                            SoundCloudCalibrationManager.reset()
+                        }
+                    },
+                )
+            }
+        }
+        if (isResolving) {
+            item { SoundoResolvingCard() }
+        }
+        if (error != null) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(SoundoRadius.medium),
+                    color = SoundoColors.error.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, SoundoColors.error.copy(alpha = 0.35f)),
+                ) {
+                    Text(
+                        text = error!!,
+                        style = SoundoTypography.bodySmall,
+                        color = SoundoColors.error,
+                        modifier = Modifier.padding(SoundoSpacing.m),
+                    )
+                }
+            }
+        }
+        if (searchResults.isNotEmpty() && metadata == null && playlistQueue == null) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.search_results_title, searchResults.size),
+                        style = SoundoTypography.sectionTitle,
+                        color = SoundoColors.primary,
+                    )
+                    TextButton(onClick = { searchResults = emptyList() }) {
+                        Text(
+                            text = stringResource(R.string.close),
+                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
+                            color = SoundoColors.primary,
+                        )
+                    }
+                }
+            }
+            items(searchResults, key = { it.id }) { result ->
+                SearchResultItem(
+                    result = result,
+                    isDownloading = quickQueueIds.contains(result.id),
+                    isDownloaded = quickDownloadedIds.contains(result.id),
+                    onClick = {
+                        scope.launch {
+                            isResolving = true
+                            error = null
+                            metadata = null
+                            try {
+                                if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
+                                    metadata = RutubeProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
+                                    metadata = HitmoProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else {
+                                    metadata = SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
+                                }
+                            } catch (t: Throwable) {
+                                error = t.userMessage(context, R.string.metadata_error_fallback)
+                                if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
+                                AppLogger.e("UI", "Resolve search item failed: ${t.message}", t)
+                            } finally {
+                                isResolving = false
+                            }
+                        }
+                    },
+                    onDownloadClick = {
+                        if (quickQueueIds.contains(result.id) || quickDownloadedIds.contains(result.id)) return@SearchResultItem
+                        if (!ensureAudioLibraryReady()) return@SearchResultItem
+                        quickQueueIds = quickQueueIds + result.id
+                        scope.launch {
+                            try {
+                                val meta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
+                                    RutubeProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
+                                    HitmoProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else {
+                                    SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
+                                }
+                                val bestOption = meta.formats.firstOrNull()
+                                val formatExp = bestOption?.formatExpression ?: bestOption?.id
+                                val duplicate = LibraryRepository.findDownloadedResult(context, meta)
+                                if (duplicate != null) {
+                                    LibraryRepository.rememberSavedAudioAsync(context, duplicate, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
+                                    quickDownloadedIds = quickDownloadedIds + result.id
+                                    android.widget.Toast.makeText(context, context.getString(R.string.download_already_saved, duplicate.displayName), android.widget.Toast.LENGTH_SHORT).show()
+                                    return@launch
+                                }
+                                activity?.let { AdManager.interstitial.showBeforeSingleDownloadIfNeeded(it) }
+                                val res = SoundCloudDownloadEngine.executeDownload(
+                                    context = context,
+                                    metadata = meta,
+                                    options = DownloadRequestOptions(audioFormatId = formatExp),
+                                    onProgress = { /* background progress */ },
+                                )
+                                LibraryRepository.rememberSavedAudioAsync(context, res, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
+                                AdManager.interstitial.noteSuccessfulSingleDownload(context)
+                                SoundoHaptics.success(view)
+                                quickDownloadedIds = quickDownloadedIds + result.id
+                                android.widget.Toast.makeText(context, context.getString(R.string.download_saved_file, res.displayName), android.widget.Toast.LENGTH_SHORT).show()
+                            } catch (t: Throwable) {
+                                if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
+                                AppLogger.e("UI", "Quick download search item failed: ${t.message}", t)
+                                android.widget.Toast.makeText(context, context.getString(R.string.download_failed_detail, t.userMessage(context)), android.widget.Toast.LENGTH_SHORT).show()
+                            } finally {
+                                quickQueueIds = quickQueueIds - result.id
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        playlistQueue?.let { queue ->
+            item {
+                PlaylistPreviewCard(
+                    queue = queue,
+                    items = playlistItems,
+                    isDownloading = isDownloading,
+                    isPaused = isPaused,
+                    progress = progress,
+                    onDownload = {
+                        if (!ensureAudioLibraryReady()) return@PlaylistPreviewCard
+                        scope.launch {
+                            isDownloading = true
+                            isPaused = false
+                            error = null
+                            try {
+                                activity?.let { AdManager.interstitial.showBeforePlaylistDownload(it, playlistItems.size) }
+                                val result = PlaylistDownloadOrchestrator.downloadPlaylist(
+                                    context = context,
+                                    queue = queue,
+                                    onQueueUpdate = { playlistItems = it },
+                                    onProgress = { progress = it },
+                                )
+                                AppLogger.i("UI", "PLAYLIST_UI_COMPLETE saved=${result.succeeded} failed=${result.failed}")
+                            } catch (t: Throwable) {
+                                error = t.userMessage(context, R.string.download_track_error_fallback)
+                                AppLogger.e("UI", "Playlist download failed: ${t.message}", t)
+                            } finally {
+                                isDownloading = false
+                                isPaused = false
+                            }
+                        }
+                    },
+                    onPauseResume = {
+                        if (isPaused) {
+                            PlaylistDownloadOrchestrator.resumeDownload()
+                            isPaused = false
+                        } else {
+                            PlaylistDownloadOrchestrator.pauseDownload()
+                            isPaused = true
+                        }
+                    },
+                    onSkip = { PlaylistDownloadOrchestrator.skipCurrentDownload() },
+                    onCancel = {
+                        PlaylistDownloadOrchestrator.cancelDownload()
+                        isDownloading = false
+                        isPaused = false
+                    },
+                    onRetryFailed = {
+                        if (!ensureAudioLibraryReady()) return@PlaylistPreviewCard
+                        scope.launch {
+                            isDownloading = true
+                            isPaused = false
+                            try {
+                                activity?.let { AdManager.interstitial.showBeforePlaylistDownload(it, playlistItems.size) }
+                                PlaylistDownloadOrchestrator.downloadPlaylist(
+                                    context = context,
+                                    queue = queue,
+                                    onQueueUpdate = { playlistItems = it },
+                                    onProgress = { progress = it },
+                                )
+                            } finally {
+                                isDownloading = false
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        metadata?.let { meta ->
+            item {
+                val isCardFavorite = downloadedResult != null && (favoriteIds.contains(downloadedResult?.trackId ?: meta.id))
+                SoundoTrackResultCard(
+                    metadata = meta,
+                    formats = meta.formats,
+                    selectedFormatIndex = selectedFormat.coerceIn(0, meta.formats.lastIndex.coerceAtLeast(0)),
+                    onFormatSelect = { selectedFormat = it },
+                    isDownloading = isDownloading,
+                    downloadProgress = progress,
+                    downloadedResult = downloadedResult,
+                    onDismiss = { metadata = null },
+                    onDownload = {
+                        if (!ensureAudioLibraryReady()) return@SoundoTrackResultCard
+                        scope.launch {
+                            isDownloading = true
+                            error = null
+                            try {
+                                val selectedOption = meta.formats.getOrNull(selectedFormat)
+                                val duplicate = LibraryRepository.findDownloadedResult(context, meta)
+                                if (duplicate != null) {
+                                    downloadedResult = duplicate
+                                    SoundoHaptics.success(view)
+                                    LibraryRepository.rememberSavedAudioAsync(context, duplicate, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
+                                    return@launch
+                                }
+                                activity?.let { AdManager.interstitial.showBeforeSingleDownloadIfNeeded(it) }
+                                val result = SoundCloudDownloadEngine.executeDownload(
+                                    context = context,
+                                    metadata = meta,
+                                    options = DownloadRequestOptions(audioFormatId = selectedOption?.formatExpression ?: selectedOption?.id),
+                                    onProgress = { progress = it },
+                                )
+                                downloadedResult = result
+                                SoundoHaptics.success(view)
+                                LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
+                                AdManager.interstitial.noteSuccessfulSingleDownload(context)
+                            } catch (t: Throwable) {
+                                error = t.userMessage(context, R.string.download_track_error_fallback)
+                                if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
+                                AppLogger.e("UI", "Download failed: ${t.message}", t)
+                            } finally {
+                                isDownloading = false
+                            }
+                        }
+                    },
+                    onCancel = { SoundCloudDownloadEngine.cancelDownload() },
+                    onPlay = {
+                        val res = downloadedResult ?: return@SoundoTrackResultCard
+                        val playable = PlayableTrack(
+                            id = res.trackId ?: meta.id,
+                            title = meta.title,
+                            artist = meta.artist ?: "",
+                            uri = res.uri,
+                            artworkUri = meta.thumbnailUrl?.let { Uri.parse(it) },
+                            artworkUrl = meta.thumbnailUrl,
+                            durationMs = meta.durationSeconds.toLong() * 1000L,
+                        )
+                        PlayerRepository.playTrack(context, playable)
+                    },
+                    onToggleFavorite = {
+                        val trackId = downloadedResult?.trackId ?: meta.id
+                        scope.launch {
+                            LibraryRepository.toggleFavorite(context, trackId)
+                        }
+                    },
+                    isFavorite = isCardFavorite,
+                    onOpen = { uri -> openUri(context, uri) },
+                    onShare = { uri -> shareUri(context, uri) },
+                )
+            }
+        }
+    }
+
+    if (showNetworkLab) {
+        ModalBottomSheet(
+            onDismissRequest = { showNetworkLab = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            dragHandle = null,
+        ) {
+            SoundoSystemBars()
+            NetworkLabScreen(
+                context = context,
+                onDismiss = { showNetworkLab = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchResultItem(
+    result: TrackSearchResult,
+    isDownloading: Boolean = false,
+    isDownloaded: Boolean = false,
+    onClick: () -> Unit,
+    onDownloadClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val targetSizePx = remember(density) { with(density) { 48.dp.roundToPx() } }
+    val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+    val artworkRequest = remember(result.artworkUrl, targetSizePx) {
+        stableSoundoArtworkRequest(
+            context = context,
+            url = result.artworkUrl,
+            contextName = "search_item",
+            targetSizePx = targetSizePx,
+        )
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(SoundoRadius.small),
+        color = SoundoColors.surface,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = SoundoSpacing.m, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(SoundoRadius.small))
+                    .background(SoundoColors.surfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (artworkRequest != null) {
+                    AsyncImage(
+                        model = artworkRequest,
+                        imageLoader = imageLoader,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = SoundoColors.primary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = result.title,
+                    style = SoundoTypography.cardTitle,
+                    color = SoundoColors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                ) {
+                    val isRutube = result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true)
+                    val isHitmo = result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)
+                    val badgeBg = when {
+                        isHitmo -> Color(0xFFFF4081).copy(alpha = 0.16f)
+                        isRutube -> Color(0xFFE52E2E).copy(alpha = 0.16f)
+                        else -> Color(0xFFFF5500).copy(alpha = 0.14f)
+                    }
+                    val badgeColor = when {
+                        isHitmo -> Color(0xFFFF4081)
+                        isRutube -> Color(0xFFFF5252)
+                        else -> Color(0xFFFF5500)
+                    }
+                    val badgeText = when {
+                        isHitmo -> "HM"
+                        isRutube -> "RT"
+                        else -> "SC"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(badgeBg)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = SoundoTypography.meta.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                            ),
+                            color = badgeColor,
+                        )
+                    }
+                    Text(
+                        text = result.artist,
+                        style = SoundoTypography.caption,
+                        color = SoundoColors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (result.durationMs != null && result.durationMs > 0) {
+                        Text(
+                            text = "В·",
+                            style = SoundoTypography.caption,
+                            color = SoundoColors.textMuted,
+                        )
+                        Text(
+                            text = formatDuration(result.durationMs / 1000),
+                            style = SoundoTypography.meta,
+                            color = SoundoColors.textMuted,
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onDownloadClick,
+                enabled = !isDownloading,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(if (isDownloaded) Color(0xFF51CF66).copy(alpha = 0.16f) else SoundoColors.primary.copy(alpha = 0.12f)),
+            ) {
+                if (isDownloading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = SoundoColors.primary,
+                    )
+                } else if (isDownloaded) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = stringResource(R.string.download_ready),
+                        tint = Color(0xFF51CF66),
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = stringResource(R.string.download),
+                        tint = SoundoColors.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistPreviewCard(
+    queue: PlaylistQueue,
+    items: List<TrackQueueItem>,
+    isDownloading: Boolean,
+    isPaused: Boolean,
+    progress: DownloadProgress,
+    onDownload: () -> Unit,
+    onPauseResume: () -> Unit,
+    onSkip: () -> Unit,
+    onCancel: () -> Unit,
+    onRetryFailed: () -> Unit,
+) {
+    var isExpanded by remember { mutableStateOf(false) }
+    val totalTracks = queue.trackCount.coerceAtLeast(items.size).coerceAtLeast(1)
+    val completedCount = items.count { it.downloadState == TrackQueueState.COMPLETED }
+    val skippedCount = items.count { it.downloadState == TrackQueueState.SKIPPED_EXISTS }
+    val failedCount = items.count { it.downloadState == TrackQueueState.FAILED }
+    val doneCount = completedCount + skippedCount
+    val remainingCount = (totalTracks - doneCount - failedCount).coerceAtLeast(0)
+    val isComplete = !isDownloading && doneCount > 0 && doneCount + failedCount >= totalTracks
+
+    val activeItem = items.firstOrNull { it.downloadState == TrackQueueState.DOWNLOADING }
+        ?: items.firstOrNull { progress.trackId != null && (it.url == progress.trackId || it.metadata?.id == progress.trackId) }
+        ?: items.firstOrNull { it.downloadState == TrackQueueState.WAITING || it.downloadState == TrackQueueState.PREFETCHING }
+
+    val currentTrackPercent = progress.percent ?: 0
+    val overallFraction = ((doneCount.toFloat() + (if (isDownloading) (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f) else 0f)) / totalTracks.toFloat()).coerceIn(0f, 1f)
+    val overallPercent = (overallFraction * 100).toInt().coerceIn(0, 100)
+
+    val animatedOverallProgress by animateFloatAsState(
+        targetValue = overallFraction,
+        animationSpec = tween(durationMillis = 350, easing = LinearEasing),
+        label = "overallPlaylistProgress",
+    )
+    val animatedTrackProgress by animateFloatAsState(
+        targetValue = (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 200, easing = LinearEasing),
+        label = "currentTrackProgress",
+    )
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(SoundoRadius.medium),
+        color = SoundoColors.surface,
+        border = if (isDownloading) BorderStroke(1.dp, SoundoColors.primary.copy(alpha = 0.4f)) else null,
+    ) {
+        Column(
+            modifier = Modifier.padding(SoundoSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+        ) {
+            // в”Ђв”Ђ Playlist Header with Large Cover в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+            ) {
+                val coverUrl = queue.artworkUrl ?: items.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(SoundoRadius.medium))
+                        .background(SoundoColors.surfaceElevated),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!coverUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = coverUrl,
+                            contentDescription = stringResource(R.string.cover),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryMusic,
+                            contentDescription = null,
+                            tint = SoundoColors.primary,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = queue.title,
+                        style = SoundoTypography.sectionTitle,
+                        color = SoundoColors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    queue.author?.takeIf { it.isNotBlank() }?.let { author ->
+                        Text(
+                            text = author,
+                            style = SoundoTypography.bodySmall,
+                            color = SoundoColors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val statusSubtitle = when {
+                        isDownloading && isPaused -> stringResource(R.string.playlist_paused_percent, overallPercent)
+                        isDownloading -> stringResource(R.string.playlist_progress, doneCount, totalTracks, overallPercent)
+                        isComplete -> stringResource(R.string.playlist_complete_count, totalTracks)
+                        doneCount > 0 -> stringResource(R.string.playlist_downloaded_count, doneCount, totalTracks)
+                        else -> stringResource(R.string.playlist_total_count, totalTracks)
+                    }
+                    Text(
+                        text = statusSubtitle,
+                        style = SoundoTypography.caption,
+                        color = if (isDownloading) SoundoColors.primary else SoundoColors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // в”Ђв”Ђ Overall Progress Section в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(SoundoRadius.small),
+                color = SoundoColors.surfaceElevated,
+            ) {
+                Column(
+                    modifier = Modifier.padding(SoundoSpacing.m),
+                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = when {
+                                isComplete -> stringResource(R.string.playlist_downloaded)
+                                isDownloading && isPaused -> stringResource(R.string.playlist_download_pause)
+                                isDownloading -> stringResource(R.string.playlist_downloading)
+                                else -> stringResource(R.string.playlist_ready)
+                            },
+                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isComplete) SoundoColors.success else SoundoColors.textPrimary,
+                        )
+                        Text(
+                            text = "$overallPercent%",
+                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isComplete) SoundoColors.success else SoundoColors.primary,
+                        )
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { animatedOverallProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = if (isComplete) SoundoColors.success else SoundoColors.primary,
+                        trackColor = SoundoColors.surface,
+                    )
+
+                    // Stats summary details
+                    val statsSummary = if (isComplete) {
+                        buildList {
+                            if (completedCount > 0) add(stringResource(R.string.playlist_stat_downloaded, completedCount))
+                            if (skippedCount > 0) add(stringResource(R.string.playlist_stat_existing, skippedCount))
+                            if (failedCount > 0) add(stringResource(R.string.playlist_stat_failed, failedCount))
+                        }.joinToString(" В· ")
+                    } else {
+                        val parts = mutableListOf<String>()
+                        parts.add(stringResource(R.string.playlist_stat_done, doneCount, totalTracks))
+                        if (remainingCount > 0 && isDownloading) parts.add(stringResource(R.string.playlist_stat_remaining, remainingCount))
+                        if (failedCount > 0) parts.add(stringResource(R.string.playlist_stat_errors, failedCount))
+                        parts.joinToString(" В· ")
+                    }
+
+                    Text(
+                        text = statsSummary,
+                        style = SoundoTypography.caption,
+                        color = SoundoColors.textSecondary,
+                    )
+                }
+            }
+
+            // в”Ђв”Ђ Active Element (Highlighted Live Track Card) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+            if (isDownloading && activeItem != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(SoundoRadius.small),
+                    color = SoundoColors.primary.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, SoundoColors.primary.copy(alpha = 0.25f)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(SoundoSpacing.m),
+                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(SoundoColors.primary),
+                            )
+                            Text(
+                                text = activeItem.title ?: stringResource(R.string.playlist_track_preparing),
+                                style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                color = SoundoColors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "$currentTrackPercent%",
+                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
+                                color = SoundoColors.primary,
+                            )
+                        }
+
+                        activeItem.artist?.takeIf { it.isNotBlank() }?.let { artist ->
+                            Text(
+                                text = artist,
+                                style = SoundoTypography.caption,
+                                color = SoundoColors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { animatedTrackProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = SoundoColors.primary,
+                            trackColor = SoundoColors.surfaceElevated,
+                        )
+
+                        // Live metrics (bytes, speed, ETA)
+                        val speedText = progress.speedBytesPerSec?.takeIf { it > 0L }?.let { stringResource(R.string.transfer_speed, formatBytes(it)) }
+                        val sizeText = if (progress.downloadedBytes != null && progress.downloadedBytes > 0) {
+                            val cur = formatBytes(progress.downloadedBytes)
+                            val tot = progress.totalBytes?.takeIf { it > 0 }?.let { " / ${formatBytes(it)}" }.orEmpty()
+                            "$cur$tot"
+                        } else null
+                        val etaText = progress.etaSeconds?.takeIf { it >= 0L }?.let { "ETA: ${formatEta(it)}" }
+                        val statusText = if (isPaused) stringResource(R.string.download_paused) else stringResource(R.string.download_streaming)
+
+                        val liveMetrics = listOfNotNull(sizeText, speedText, etaText, if (sizeText == null && speedText == null) statusText else null)
+                            .joinToString("  В·  ")
+
+                        if (liveMetrics.isNotBlank()) {
+                            Text(
+                                text = liveMetrics,
+                                style = SoundoTypography.meta,
+                                color = SoundoColors.textSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // в”Ђв”Ђ Controls: Download / Pause / Resume / Skip / Cancel / Retry в”Ђв”Ђ
+            if (!isDownloading) {
+                if (isComplete) {
+                    if (failedCount > 0) {
+                        SoundoPrimaryButton(
+                            text = stringResource(R.string.playlist_retry_failed, failedCount),
+                            onClick = onRetryFailed,
+                            icon = Icons.Rounded.Refresh,
+                        )
+                    } else {
+                        Button(
+                            onClick = onDownload,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(SoundoRadius.small),
+                            colors = ButtonDefaults.buttonColors(containerColor = SoundoColors.primary),
+                        ) {
+                            Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.download_again), style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                        }
+                    }
+                } else {
+                    SoundoPrimaryButton(
+                        text = stringResource(R.string.playlist_download_count, items.size),
+                        onClick = onDownload,
+                        enabled = true,
+                        loading = false,
+                        icon = Icons.Rounded.Download,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = onPauseResume,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(SoundoRadius.small),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isPaused) SoundoColors.primary else SoundoColors.surfaceElevated,
+                            contentColor = if (isPaused) Color.White else SoundoColors.textPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = SoundoSpacing.s, vertical = SoundoSpacing.xs),
+                    ) {
+                        Icon(
+                            imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isPaused) stringResource(R.string.resume) else stringResource(R.string.pause),
+                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onSkip,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(SoundoRadius.small),
+                        contentPadding = PaddingValues(horizontal = SoundoSpacing.s, vertical = SoundoSpacing.xs),
+                    ) {
+                        Icon(Icons.Rounded.SkipNext, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.skip),
+                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                        )
+                    }
+
+                    TextButton(
+                        onClick = onCancel,
+                        contentPadding = PaddingValues(horizontal = SoundoSpacing.s, vertical = SoundoSpacing.xs),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cancel),
+                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = SoundoColors.error,
+                        )
+                    }
+                }
+            }
+
+            // в”Ђв”Ђ Track List Collapsible в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+            val displayItems = if (isExpanded || isDownloading) items.take(if (isExpanded) items.size else 4) else items.take(3)
+            Column(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs)) {
+                displayItems.forEach { item ->
+                    val isActiveTrack = isDownloading && (item.url == activeItem?.url || item.metadata?.id == activeItem?.metadata?.id)
+                    PlaylistTrackRow(
+                        item = item,
+                        isActive = isActiveTrack,
+                        currentPercent = if (isActiveTrack) currentTrackPercent else null,
+                    )
+                }
+                val hiddenCount = items.size - displayItems.size
+                if (items.size > 3) {
+                    TextButton(
+                        onClick = { isExpanded = !isExpanded },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isExpanded) stringResource(R.string.collapse_list) else stringResource(R.string.playlist_show_all, hiddenCount),
+                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = SoundoColors.primary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistTrackRow(
+    item: TrackQueueItem,
+    isActive: Boolean,
+    currentPercent: Int?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+    val rowBorder = if (isActive) BorderStroke(1.dp, SoundoColors.primary.copy(alpha = 0.5f)) else null
+    val rowBg = if (isActive) SoundoColors.primary.copy(alpha = 0.08f) else SoundoColors.surfaceElevated
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(SoundoRadius.small),
+        color = rowBg,
+        border = rowBorder,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = SoundoSpacing.m, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            isActive -> SoundoColors.primary.copy(alpha = 0.2f)
+                            item.downloadState == TrackQueueState.COMPLETED -> SoundoColors.primary.copy(alpha = 0.15f)
+                            item.downloadState == TrackQueueState.SKIPPED_EXISTS -> SoundoColors.surface
+                            item.downloadState == TrackQueueState.FAILED -> SoundoColors.error.copy(alpha = 0.15f)
+                            else -> SoundoColors.surface
+                        }
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    isActive -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = SoundoColors.primary,
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    item.downloadState == TrackQueueState.COMPLETED -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = stringResource(R.string.download_ready),
+                            tint = SoundoColors.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    item.downloadState == TrackQueueState.SKIPPED_EXISTS -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = stringResource(R.string.already_exists),
+                            tint = SoundoColors.textMuted,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    item.downloadState == TrackQueueState.FAILED -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.status_error),
+                            tint = SoundoColors.error,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = "#${item.position}",
+                            style = SoundoTypography.meta.copy(fontWeight = FontWeight.Bold),
+                            color = SoundoColors.textMuted,
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(SoundoColors.surface),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!item.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = item.thumbnailUrl,
+                        imageLoader = imageLoader,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = SoundoColors.textMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = item.title ?: stringResource(R.string.playlist_track_preparing),
+                    style = SoundoTypography.bodySmall.copy(fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium),
+                    color = if (isActive) SoundoColors.primary else SoundoColors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = item.artist?.takeIf { it.isNotBlank() } ?: stringResource(R.string.playlist_track_position, item.position),
+                    style = SoundoTypography.meta,
+                    color = SoundoColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (isActive && currentPercent != null) {
+                Text(
+                    text = "$currentPercent%",
+                    style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
+                    color = SoundoColors.primary,
+                )
+            } else if (item.downloadState == TrackQueueState.COMPLETED) {
+                Text(
+                    text = stringResource(R.string.status_done),
+                    style = SoundoTypography.meta,
+                    color = SoundoColors.primary,
+                )
+            } else if (item.downloadState == TrackQueueState.SKIPPED_EXISTS) {
+                Text(
+                    text = stringResource(R.string.status_downloaded),
+                    style = SoundoTypography.meta,
+                    color = SoundoColors.textMuted,
+                )
+            } else if (item.downloadState == TrackQueueState.FAILED) {
+                Text(
+                    text = stringResource(R.string.status_error),
+                    style = SoundoTypography.meta,
+                    color = SoundoColors.error,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LibraryScreen(
+    onSettingsClick: () -> Unit,
+    onOpenPlayer: () -> Unit,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val trackModels by LibraryRepository.observeTrackUiModels(context).collectAsState(initial = emptyList())
+    val playlists by LibraryRepository.observePlaylists(context).collectAsState(initial = emptyList())
+    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
+    var sortOrder by rememberSaveable { mutableStateOf(TrackSortOrder.DATE_DESC) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
+    var playlistTracks by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
+    var selectedArtistName by remember { mutableStateOf<String?>(null) }
+    var selectedTrackIds by remember { mutableStateOf(setOf<String>()) }
+    var pendingDeletionIds by remember { mutableStateOf(setOf<String>()) }
+    var selectedTrackForMenu by remember { mutableStateOf<TrackUiModel?>(null) }
+    var trackToDelete by remember { mutableStateOf<TrackUiModel?>(null) }
+    var trackToEdit by remember { mutableStateOf<TrackUiModel?>(null) }
+    var trackToAddToPlaylist by remember { mutableStateOf<TrackUiModel?>(null) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistTitle by remember { mutableStateOf("") }
+    var newPlaylistCoverUri by remember { mutableStateOf<Uri?>(null) }
+    val coverPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        newPlaylistCoverUri = uri
+    }
+    val favoriteIds by LibraryRepository.observeFavoriteTrackIds(context).collectAsState()
+
+    SideEffect {
+        LibraryJankCounters.onLibraryComposed()
+    }
+
+    LaunchedEffect(selectedPlaylist?.id, favoriteIds) {
+        val playlist = selectedPlaylist ?: return@LaunchedEffect
+        playlistTracks = LibraryRepository.playlistTracks(context, playlist.id)
+    }
+
+    val filteredTracks = remember(trackModels, query, tab, sortOrder) {
+        if (tab == LibraryTab.Tracks) {
+            val base = trackModels.filter {
+                query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
+            }
+            when (sortOrder) {
+                TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
+                TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
+                TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+                TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+                TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
+            }
+        } else {
+            emptyList()
+        }
+    }
+
+    val playableTracks = remember(filteredTracks, tab) {
+        if (tab == LibraryTab.Tracks) {
+            filteredTracks.map { it.toPlayableTrack() }
+        } else {
+            emptyList()
+        }
+    }
+
+    val favoritesTitle = stringResource(R.string.favorites_title)
+    val favoritesPlaylist = remember(favoriteIds.size, favoritesTitle) {
+        PlaylistEntity(
+            id = FAVORITES_PLAYLIST_ID,
+            title = favoritesTitle,
+            coverUrl = null,
+            localCoverUri = null,
+            trackCount = favoriteIds.size,
+            succeeded = favoriteIds.size,
+            failed = 0,
+            previewTracksJson = "[]",
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    val filteredPlaylists = remember(playlists, favoritesPlaylist, query, tab) {
+        if (tab == LibraryTab.Playlists) {
+            val customAndDl = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID }
+                .filter { query.isBlank() || it.title.contains(query, true) }
+            val showFavorites = query.isBlank() || favoritesPlaylist.title.contains(query.trim(), ignoreCase = true)
+            if (showFavorites) listOf(favoritesPlaylist) + customAndDl else customAndDl
+        } else {
+            emptyList()
+        }
+    }
+
+    val allArtists = remember(trackModels, tab, selectedArtistName) {
+        if (tab == LibraryTab.Artists || selectedArtistName != null) {
+            trackModels
+                .groupBy { it.artist.ifBlank { context.getString(R.string.unknown_artist) } }
+                .map { (artistName, tracks) ->
+                    ArtistUiModel(
+                        name = artistName,
+                        tracks = tracks,
+                        artworkUrl = tracks.firstOrNull { !it.artworkSource.isNullOrBlank() }?.artworkSource,
+                    )
+                }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        } else {
+            emptyList()
+        }
+    }
+
+    val filteredArtists = remember(allArtists, query, tab) {
+        if (tab != LibraryTab.Artists) {
+            emptyList()
+        } else if (query.isBlank()) {
+            allArtists
+        } else {
+            allArtists.filter { it.name.contains(query, ignoreCase = true) }
+        }
+    }
+
+    val selectedArtist = remember(allArtists, selectedArtistName) {
+        selectedArtistName?.let { name -> allArtists.firstOrNull { it.name == name } }
+    }
+
+    val playableTracksRef = rememberUpdatedState(playableTracks)
+
+    val onLongPressTrackAction: (TrackUiModel) -> Unit = remember {
+        { track ->
+            selectedTrackIds = if (selectedTrackIds.contains(track.id)) {
+                selectedTrackIds - track.id
+            } else {
+                selectedTrackIds + track.id
+            }
+        }
+    }
+    val onMenuClickTrackAction: (TrackUiModel) -> Unit = remember {
+        { track ->
+            selectedTrackForMenu = track
+        }
+    }
+
+    if (pendingDeletionIds.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingDeletionIds = emptySet() },
+            title = { Text(stringResource(R.string.delete_selected_tracks_title)) },
+            text = { Text(stringResource(R.string.delete_selected_tracks_message, pendingDeletionIds.size)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ids = pendingDeletionIds
+                        pendingDeletionIds = emptySet()
+                        selectedTrackIds = selectedTrackIds - ids
+                        scope.launch {
+                            ids.forEach { id ->
+                                LibraryRepository.deleteDownloadedTrack(context, id)
+                                PlayerRepository.forgetUnavailableTrack(Uri.parse(id))
+                            }
+                        }
+                    },
+                ) { Text(stringResource(R.string.delete), color = SoundoColors.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletionIds = emptySet() }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    if (selectedPlaylist != null) {
+        val pl = selectedPlaylist ?: return
+        PlaylistDetailScreen(
+            playlist = pl,
+            tracks = playlistTracks,
+            onBack = { selectedPlaylist = null },
+            onPlayAll = { shuffle ->
+                PlayerRepository.playQueue(context, playlistTracks.map { it.toPlayableTrack() }, shuffle = shuffle)
+                onOpenPlayer()
+            },
+            onPlayTrack = { track ->
+                PlayerRepository.playTrack(context, track.toPlayableTrack(), playlistTracks.map { it.toPlayableTrack() })
+            },
+            onRemoveTrack = { track ->
+                scope.launch {
+                    if (pl.id == FAVORITES_PLAYLIST_ID) {
+                        LibraryRepository.toggleFavorite(context, track.id)
+                    } else {
+                        LibraryRepository.removeTrackFromPlaylist(context, pl.id, track.id)
+                    }
+                    playlistTracks = LibraryRepository.playlistTracks(context, pl.id)
+                }
+            },
+            onDeletePlaylist = if (pl.id.startsWith("custom_pl_")) {
+                {
+                    selectedPlaylist = null
+                    scope.launch {
+                        LibraryRepository.deletePlaylist(context, pl.id)
+                    }
+                }
+            } else null,
+        )
+        return
+    }
+
+    if (selectedArtist != null) {
+        val currentArtist = selectedArtist
+        val artistPlayableTracks = remember(currentArtist.tracks) {
+            currentArtist.tracks.map { it.toPlayableTrack() }
+        }
+        val artistPlayableTracksRef = rememberUpdatedState(artistPlayableTracks)
+
+        ArtistDetailScreen(
+            artist = currentArtist,
+            selectedTrackIds = selectedTrackIds,
+            onBack = {
+                if (selectedTrackIds.isNotEmpty()) {
+                    selectedTrackIds = emptySet()
+                } else {
+                    selectedArtistName = null
+                }
+            },
+            onPlayAll = { shuffle ->
+                PlayerRepository.playQueue(context, currentArtist.tracks.map { it.toPlayableTrack() }, shuffle = shuffle)
+                onOpenPlayer()
+            },
+            onPlayTrack = { track ->
+                if (selectedTrackIds.isNotEmpty()) {
+                    selectedTrackIds = if (selectedTrackIds.contains(track.id)) {
+                        selectedTrackIds - track.id
+                    } else {
+                        selectedTrackIds + track.id
+                    }
+                } else {
+                    if (PlayerRepository.currentTrackState.value.trackId == track.id) {
+                        PlayerRepository.playPause()
+                    } else {
+                        PlayerRepository.playTrack(context, track.toPlayableTrack(), artistPlayableTracksRef.value)
+                    }
+                }
+            },
+            onLongPressTrack = onLongPressTrackAction,
+            onMenuClickTrack = onMenuClickTrackAction,
+            onSelectAll = {
+                val allIds = currentArtist.tracks.map { it.id }.toSet()
+                selectedTrackIds = if (selectedTrackIds.size == allIds.size) emptySet() else allIds
+            },
+            onClearSelection = { selectedTrackIds = emptySet() },
+            onPlaySelected = {
+                val selected = currentArtist.tracks.filter { it.id in selectedTrackIds }
+                if (selected.isNotEmpty()) {
+                    PlayerRepository.playQueue(context, selected.map { it.toPlayableTrack() })
+                    onOpenPlayer()
+                }
+            },
+            onDeleteSelected = {
+                pendingDeletionIds = selectedTrackIds.intersect(currentArtist.tracks.map { it.id }.toSet())
+            },
+        )
+
+        selectedTrackForMenu?.let { track ->
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { selectedTrackForMenu = null },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.play)) },
+                    leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
+                    onClick = {
+                        selectedTrackForMenu = null
+                        PlayerRepository.playTrack(context, track.toPlayableTrack(), artistPlayableTracksRef.value)
+                        onOpenPlayer()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.play_next)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
+                    onClick = {
+                        selectedTrackForMenu = null
+                        PlayerRepository.playNext(track.toPlayableTrack(), context)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.add_to_queue)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                    onClick = {
+                        selectedTrackForMenu = null
+                        PlayerRepository.addToQueue(track.toPlayableTrack(), context)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.share)) },
+                    leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                    onClick = {
+                        selectedTrackForMenu = null
+                        shareUri(context, Uri.parse(track.fileUri))
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.delete_downloaded_file)) },
+                    leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                    onClick = {
+                        selectedTrackForMenu = null
+                        trackToDelete = track
+                    },
+                )
+            }
+        }
+
+        trackToDelete?.let { track ->
+            AlertDialog(
+                onDismissRequest = { trackToDelete = null },
+                title = { Text(stringResource(R.string.delete_track_title)) },
+                text = { Text(stringResource(R.string.delete_track_message, track.title)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val toDelete = track
+                            trackToDelete = null
+                            scope.launch {
+                                LibraryRepository.deleteDownloadedTrack(context, toDelete.id)
+                                PlayerRepository.forgetUnavailableTrack(Uri.parse(toDelete.fileUri))
+                            }
+                        },
+                    ) { Text(stringResource(R.string.delete)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { trackToDelete = null }) { Text(stringResource(R.string.cancel)) }
+                },
+            )
+        }
+        return
+    }
+
+    BackHandler(enabled = selectedTrackIds.isNotEmpty()) {
+        selectedTrackIds = emptySet()
+    }
+
+    val onPlayTrackAction: (TrackUiModel) -> Unit = remember(context, playableTracksRef) {
+        { track ->
+            if (selectedTrackIds.isNotEmpty()) {
+                selectedTrackIds = if (selectedTrackIds.contains(track.id)) {
+                    selectedTrackIds - track.id
+                } else {
+                    selectedTrackIds + track.id
+                }
+            } else {
+                if (PlayerRepository.currentTrackState.value.trackId == track.id) {
+                    PlayerRepository.playPause()
+                } else {
+                    PlayerRepository.playTrack(context, track.toPlayableTrack(), playableTracksRef.value)
+                }
+            }
+        }
+    }
+
+    val playerState by PlayerRepository.state.collectAsState()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = SoundoSpacing.outerHorizontal,
+                top = SoundoSpacing.headerTopGap,
+                end = SoundoSpacing.outerHorizontal,
+                bottom = libraryContentBottomPadding(playerState.currentTrack != null, selectedTrackIds.isNotEmpty()),
+            ),
+            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+        ) {
+            item {
+                SoundoHeader(
+                    title = stringResource(R.string.library),
+                    subtitle = stringResource(R.string.library_tracks_count, trackModels.size),
+                    onSettingsClick = onSettingsClick,
+                )
+            }
+            item {
+                SoundoTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholderText = stringResource(R.string.library_search_placeholder),
+                    leadingIcon = Icons.Rounded.Search,
+                    onClear = if (query.isNotEmpty()) { { query = "" } } else null,
+                )
+            }
+            item {
+                SoundoSegmentedControl(
+                    items = listOf(stringResource(R.string.tracks), stringResource(R.string.playlists), stringResource(R.string.artists)),
+                    selectedIndex = tab.ordinal,
+                    onSelect = { tab = LibraryTab.entries[it] },
+                )
+            }
+            when (tab) {
+                LibraryTab.Tracks -> {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.library_tracks_count, filteredTracks.size),
+                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                color = SoundoColors.textSecondary,
+                            )
+                            Box {
+                                Surface(
+                                    onClick = { showSortMenu = true },
+                                    shape = RoundedCornerShape(50),
+                                    color = SoundoColors.surfaceStrong,
+                                    border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SwapVert,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = SoundoColors.primary,
+                                        )
+                                        Text(
+                                            text = stringResource(sortOrder.titleRes),
+                                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                            color = SoundoColors.textPrimary,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDropDown,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = SoundoColors.textSecondary,
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false },
+                                ) {
+                                    TrackSortOrder.entries.forEach { order ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = stringResource(order.titleRes),
+                                                    style = SoundoTypography.bodySmall,
+                                                    color = if (order == sortOrder) SoundoColors.primary else SoundoColors.textPrimary,
+                                                    fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
+                                                )
+                                            },
+                                            onClick = {
+                                                sortOrder = order
+                                                showSortMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (filteredTracks.isEmpty()) {
+                        item { SoundoEmptyRecentHint() }
+                    } else {
+                        items(
+                            items = filteredTracks,
+                            key = { it.id },
+                            contentType = { "track_row" },
+                        ) { track ->
+                            val isCurrent = currentTrackState.trackId == track.id
+                            val isPlayingCurrent = isCurrent && currentTrackState.isPlaying
+                            val isSelected = selectedTrackIds.contains(track.id)
+                            LightweightTrackRow(
+                                track = track,
+                                isCurrentTrack = isCurrent,
+                                isPlayingCurrent = isPlayingCurrent,
+                                isSelected = isSelected,
+                                isSelectionMode = selectedTrackIds.isNotEmpty(),
+                                onPlay = onPlayTrackAction,
+                                onLongPress = onLongPressTrackAction,
+                                onMenuClick = onMenuClickTrackAction,
+                            )
+                        }
+                    }
+                }
+                LibraryTab.Playlists -> {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.playlists_count, filteredPlaylists.size),
+                                style = SoundoTypography.sectionTitle,
+                                color = SoundoColors.textPrimary,
+                            )
+                            TextButton(onClick = {
+                                newPlaylistTitle = ""
+                                newPlaylistCoverUri = null
+                                showCreatePlaylistDialog = true
+                            }) {
+                                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp), tint = SoundoColors.primary)
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.create_action), style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.primary)
+                            }
+                        }
+                    }
+                    if (filteredPlaylists.isEmpty()) {
+                        item {
+                            SoundoSectionHeader(
+                                title = stringResource(R.string.playlist_empty_title),
+                                subtitle = stringResource(R.string.playlist_empty_subtitle),
+                            )
+                        }
+                    } else {
+                        items(filteredPlaylists, key = { it.id }, contentType = { "playlist" }) { playlist ->
+                            PlaylistCard(playlist = playlist, onClick = { selectedPlaylist = playlist })
+                        }
+                    }
+                }
+                LibraryTab.Artists -> {
+                    if (filteredArtists.isEmpty()) {
+                        item {
+                            SoundoSectionHeader(
+                                title = stringResource(R.string.artists_empty_title),
+                                subtitle = stringResource(R.string.artists_empty_subtitle),
+                            )
+                        }
+                    } else {
+                        items(filteredArtists, key = { it.name }, contentType = { "artist" }) { artist ->
+                            ArtistCard(artist = artist, onClick = { selectedArtistName = artist.name })
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating multi-selection action bar
+        AnimatedVisibility(
+            visible = selectedTrackIds.isNotEmpty(),
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(SoundoSpacing.l)
+                .padding(bottom = if (playerState.currentTrack != null) 88.dp else 8.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(SoundoRadius.large),
+                color = SoundoColors.surfaceStrong,
+                border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth().testTag("selection_actions"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                    ) {
+                        IconButton(
+                            onClick = { selectedTrackIds = emptySet() },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.cancel),
+                                tint = SoundoColors.textPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Text(
+                            text = "${selectedTrackIds.size}",
+                            style = SoundoTypography.sectionTitle,
+                            color = SoundoColors.primary,
+                        )
+                        Text(
+                            text = stringResource(R.string.selection_label),
+                            style = SoundoTypography.bodySmall,
+                            color = SoundoColors.textSecondary,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                    ) {
+                        TextButton(
+                            onClick = {
+                                SoundoHaptics.tap(view)
+                                val allIds = filteredTracks.map { it.id }.toSet()
+                                selectedTrackIds = if (selectedTrackIds.size == allIds.size) emptySet() else allIds
+                            },
+                        ) {
+                            Text(
+                                text = if (selectedTrackIds.size == filteredTracks.size) stringResource(R.string.deselect_all) else stringResource(R.string.select_all),
+                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = SoundoColors.primary,
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                SoundoHaptics.tap(view)
+                                val selected = filteredTracks.filter { it.id in selectedTrackIds }
+                                if (selected.isNotEmpty()) {
+                                    PlayerRepository.playQueue(context, selected.map { it.toPlayableTrack() })
+                                    onOpenPlayer()
+                                }
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.play),
+                                tint = SoundoColors.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                SoundoHaptics.heavy(view)
+                                pendingDeletionIds = selectedTrackIds.intersect(filteredTracks.map { it.id }.toSet())
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = stringResource(R.string.delete),
+                                tint = SoundoColors.error,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selectedTrackForMenu?.let { track ->
+        val isFav = favoriteIds.contains(track.id)
+        DropdownMenu(
+            expanded = true,
+            onDismissRequest = { selectedTrackForMenu = null },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.play)) },
+                leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
+                onClick = {
+                    selectedTrackForMenu = null
+                    PlayerRepository.playTrack(context, track.toPlayableTrack(), playableTracksRef.value)
+                    onOpenPlayer()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.play_next)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
+                onClick = {
+                    selectedTrackForMenu = null
+                    PlayerRepository.playNext(track.toPlayableTrack(), context)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.add_to_queue)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                onClick = {
+                    selectedTrackForMenu = null
+                    PlayerRepository.addToQueue(track.toPlayableTrack(), context)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(if (isFav) R.string.player_remove_favorite else R.string.player_add_favorite)) },
+                leadingIcon = {
+                    Icon(
+                        if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        null,
+                        tint = if (isFav) Color(0xFFFF4081) else SoundoColors.textPrimary,
+                    )
+                },
+                onClick = {
+                    val t = track
+                    selectedTrackForMenu = null
+                    scope.launch {
+                        LibraryRepository.toggleFavorite(context, t.id)
+                    }
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.edit_action)) },
+                leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                onClick = {
+                    trackToEdit = track
+                    selectedTrackForMenu = null
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.add_to_playlist)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                onClick = {
+                    trackToAddToPlaylist = track
+                    selectedTrackForMenu = null
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.share)) },
+                leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                onClick = {
+                    selectedTrackForMenu = null
+                    shareUri(context, Uri.parse(track.fileUri))
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.delete_downloaded_file)) },
+                leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = SoundoColors.error) },
+                onClick = {
+                    selectedTrackForMenu = null
+                    trackToDelete = track
+                },
+            )
+        }
+    }
+
+    trackToEdit?.let { track ->
+        var editArtist by remember(track) { mutableStateOf(track.artist) }
+        var editTitle by remember(track) { mutableStateOf(track.title) }
+        AlertDialog(
+            onDismissRequest = { trackToEdit = null },
+            title = { Text(stringResource(R.string.edit_track)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.m)) {
+                    Text(stringResource(R.string.track_artist_label), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
+                    SoundoTextField(
+                        value = editArtist,
+                        onValueChange = { editArtist = it },
+                        placeholderText = stringResource(R.string.track_artist_label),
+                    )
+                    Text(stringResource(R.string.track_title_label), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
+                    SoundoTextField(
+                        value = editTitle,
+                        onValueChange = { editTitle = it },
+                        placeholderText = stringResource(R.string.track_title_label),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editTitle.isNotBlank(),
+                    onClick = {
+                        val t = track
+                        val newTitle = editTitle.trim()
+                        val newArtist = editArtist.trim()
+                        trackToEdit = null
+                        scope.launch {
+                            LibraryRepository.updateTrackMetadata(context, t.id, newTitle, newArtist)
+                            PlayerRepository.updateTrackMetadata(t.id, newTitle, newArtist)
+                        }
+                    },
+                ) { Text(stringResource(R.string.save_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { trackToEdit = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    trackToAddToPlaylist?.let { track ->
+        val customPlaylists = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID }
+        AlertDialog(
+            onDismissRequest = { trackToAddToPlaylist = null },
+            title = { Text(stringResource(R.string.add_to_playlist)) },
+            text = {
+                if (customPlaylists.isEmpty()) {
+                    Text(stringResource(R.string.playlist_none_created), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs), modifier = Modifier.heightIn(max = 300.dp)) {
+                        items(customPlaylists, key = { it.id }) { pl ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val t = track
+                                        trackToAddToPlaylist = null
+                                        scope.launch {
+                                            LibraryRepository.addTrackToPlaylist(context, pl.id, t.id)
+                                            android.widget.Toast.makeText(context, context.getString(R.string.playlist_added_to, pl.title), android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                shape = RoundedCornerShape(SoundoRadius.small),
+                                color = SoundoColors.surfaceElevated,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+                                ) {
+                                    Icon(Icons.Rounded.LibraryMusic, null, tint = SoundoColors.primary, modifier = Modifier.size(20.dp))
+                                    Text(pl.title, style = SoundoTypography.body, color = SoundoColors.textPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { trackToAddToPlaylist = null }) { Text(stringResource(R.string.close)) }
+            },
+        )
+    }
+
+    if (showCreatePlaylistDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreatePlaylistDialog = false },
+            title = { Text(stringResource(R.string.playlist_create_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.m)) {
+                    SoundoTextField(
+                        value = newPlaylistTitle,
+                        onValueChange = { newPlaylistTitle = it },
+                        placeholderText = stringResource(R.string.playlist_name),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(SoundoRadius.small))
+                                .background(SoundoColors.surfaceElevated)
+                                .clickable { coverPickerLauncher.launch("image/*") },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (newPlaylistCoverUri != null) {
+                                AsyncImage(model = newPlaylistCoverUri, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            } else {
+                                Icon(Icons.Rounded.Add, null, tint = SoundoColors.textSecondary)
+                            }
+                        }
+                        TextButton(onClick = { coverPickerLauncher.launch("image/*") }) {
+                            Text(stringResource(if (newPlaylistCoverUri != null) R.string.playlist_change_cover else R.string.playlist_choose_cover))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newPlaylistTitle.isNotBlank(),
+                    onClick = {
+                        val title = newPlaylistTitle.trim()
+                        val cover = newPlaylistCoverUri
+                        showCreatePlaylistDialog = false
+                        scope.launch {
+                            LibraryRepository.createPlaylist(context, title, cover)
+                        }
+                    },
+                ) { Text(stringResource(R.string.create_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreatePlaylistDialog = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    trackToDelete?.let { track ->
+        AlertDialog(
+            onDismissRequest = { trackToDelete = null },
+            title = { Text(stringResource(R.string.delete_track_title)) },
+            text = { Text(stringResource(R.string.delete_track_message, track.title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val toDelete = track
+                        trackToDelete = null
+                        scope.launch {
+                            LibraryRepository.deleteDownloadedTrack(context, toDelete.id)
+                            PlayerRepository.forgetUnavailableTrack(Uri.parse(toDelete.fileUri))
+                        }
+                    },
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { trackToDelete = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LightweightTrackRow(
+    track: TrackUiModel,
+    isCurrentTrack: Boolean,
+    isPlayingCurrent: Boolean,
+    isSelected: Boolean = false,
+    isSelectionMode: Boolean = false,
+    onPlay: (TrackUiModel) -> Unit,
+    onLongPress: ((TrackUiModel) -> Unit)? = null,
+    onMenuClick: (TrackUiModel) -> Unit,
+) {
+    SideEffect {
+        LibraryJankCounters.onTrackRowComposed(track.id)
+    }
+
+    val artworkUrl = track.artworkSource
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val targetSizePx = remember(density) { with(density) { 48.dp.roundToPx() } }
+    val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+    val artworkRequest = remember(artworkUrl, targetSizePx) {
+        stableSoundoArtworkRequest(
+            context = context,
+            url = artworkUrl,
+            contextName = "lib_track",
+            targetSizePx = targetSizePx,
+            onBuild = { LibraryJankCounters.onArtworkRequestCreated(artworkUrl) },
+        )
+    }
+
+    val view = LocalView.current
+    val clickModifier = if (onLongPress != null) {
+        Modifier.combinedClickable(
+            onClick = {
+                SoundoHaptics.tap(view)
+                onPlay(track)
+            },
+            onLongClick = {
+                SoundoHaptics.longPress(view)
+                onLongPress(track)
+            },
+        )
+    } else {
+        Modifier.clickable(
+            onClick = {
+                SoundoHaptics.tap(view)
+                onPlay(track)
+            },
+        )
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(SoundoRadius.small))
+            .background(if (isSelected) SoundoColors.surfaceElevated else SoundoColors.surface)
+            .then(if (isSelected) Modifier.border(1.5.dp, SoundoColors.primary.copy(alpha = 0.8f), RoundedCornerShape(SoundoRadius.small)) else Modifier)
+            .then(clickModifier)
+            .padding(horizontal = SoundoSpacing.m, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+    ) {
+        if (isSelectionMode) {
+            Icon(
+                imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                contentDescription = stringResource(if (isSelected) R.string.selection_checked else R.string.selection_not_checked),
+                tint = if (isSelected) SoundoColors.primary else SoundoColors.textMuted,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(SoundoRadius.small))
+                .background(SoundoColors.surfaceElevated),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (artworkRequest != null) {
+                AsyncImage(
+                    model = artworkRequest,
+                    imageLoader = imageLoader,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = SoundoColors.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = track.title,
+                    style = SoundoTypography.cardTitle,
+                    color = SoundoColors.textPrimary,
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artist,
+                    style = SoundoTypography.caption,
+                    color = SoundoColors.textSecondary,
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (!isSelectionMode) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = {
+                                SoundoHaptics.tap(view)
+                                onPlay(track)
+                            }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isPlayingCurrent) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(if (isPlayingCurrent) R.string.pause else R.string.play),
+                            tint = SoundoColors.primary,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = {
+                                SoundoHaptics.tap(view)
+                                onMenuClick(track)
+                            }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.more),
+                            tint = SoundoColors.textSecondary,
+                        )
+                    }
+                }
+            }
+        }
+}
+
+@Composable
+private fun PlaylistCard(playlist: PlaylistEntity, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(SoundoRadius.medium),
+        color = SoundoColors.surface,
+    ) {
+        Row(
+            modifier = Modifier.padding(SoundoSpacing.l),
+            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(SoundoRadius.small))
+                    .background(if (playlist.id == FAVORITES_PLAYLIST_ID) Color(0xFFFF4081).copy(alpha = 0.15f) else SoundoColors.surfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (playlist.id == FAVORITES_PLAYLIST_ID) {
+                    Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFF4081), modifier = Modifier.size(36.dp))
+                } else {
+                    val cover = playlist.localCoverUri ?: playlist.coverUrl
+                    if (!cover.isNullOrBlank()) {
+                        AsyncImage(model = cover, contentDescription = stringResource(R.string.cover), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    } else {
+                        Icon(Icons.Rounded.LibraryMusic, null, tint = SoundoColors.primary, modifier = Modifier.size(32.dp))
+                    }
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(playlist.title, style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(pluralStringResource(R.plurals.track_count, playlist.succeeded.coerceAtLeast(playlist.trackCount), playlist.succeeded.coerceAtLeast(playlist.trackCount)), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+                Text(dateLine(playlist.updatedAtMs), style = SoundoTypography.meta, color = SoundoColors.textMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistDetailScreen(
+    playlist: PlaylistEntity,
+    tracks: List<TrackEntity>,
+    onBack: () -> Unit,
+    onPlayAll: (Boolean) -> Unit,
+    onPlayTrack: (TrackEntity) -> Unit = {},
+    onRemoveTrack: ((TrackEntity) -> Unit)? = null,
+    onDeletePlaylist: (() -> Unit)? = null,
+) {
+    val playerState by PlayerRepository.state.collectAsState()
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = SoundoSpacing.outerHorizontal,
+            top = SoundoSpacing.headerTopGap,
+            end = SoundoSpacing.outerHorizontal,
+            bottom = if (playerState.currentTrack != null) 104.dp else SoundoSpacing.xxl,
+        ),
+        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
+                if (onDeletePlaylist != null) {
+                    TextButton(onClick = { showDeleteConfirm = true }) {
+                        Text(stringResource(R.string.delete_playlist), color = SoundoColors.error)
+                    }
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                val cover = playlist.localCoverUri ?: playlist.coverUrl
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.62f)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(SoundoRadius.artwork))
+                        .background(if (playlist.id == FAVORITES_PLAYLIST_ID) Color(0xFFFF4081).copy(alpha = 0.15f) else SoundoColors.surfaceElevated),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (playlist.id == FAVORITES_PLAYLIST_ID) {
+                        Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFF4081), modifier = Modifier.size(64.dp))
+                    } else if (!cover.isNullOrBlank()) {
+                        AsyncImage(model = cover, contentDescription = stringResource(R.string.cover), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    } else {
+                        Icon(Icons.Rounded.LibraryMusic, null, tint = SoundoColors.primary, modifier = Modifier.size(64.dp))
+                    }
+                }
+                Spacer(Modifier.height(SoundoSpacing.l))
+                Text(playlist.title, style = SoundoTypography.screenTitle, color = SoundoColors.textPrimary, textAlign = TextAlign.Center)
+                Text(pluralStringResource(R.plurals.track_count, tracks.size, tracks.size), style = SoundoTypography.body, color = SoundoColors.textSecondary)
+            }
+        }
+        item {
+            SoundoPlaybackActions(
+                enabled = tracks.isNotEmpty(),
+                onPlayAll = onPlayAll,
+            )
+        }
+        items(tracks, key = { it.id }) { track ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(SoundoRadius.medium))
+                    .clickable { onPlayTrack(track) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    SoundoTrackRow(
+                        title = track.title,
+                        artist = track.artist,
+                        metaLine = formatDuration((track.durationMs / 1000).takeIf { it > 0 }),
+                        thumbnailUrl = track.localArtworkUri ?: track.artworkUrl,
+                    )
+                }
+                if (onRemoveTrack != null) {
+                    IconButton(onClick = { onRemoveTrack(track) }, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.remove_action),
+                            tint = SoundoColors.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm && onDeletePlaylist != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(stringResource(R.string.playlist_delete_title)) },
+            text = { Text(stringResource(R.string.playlist_delete_message, playlist.title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeletePlaylist()
+                    },
+                ) { Text(stringResource(R.string.delete), color = SoundoColors.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DownloadHistoryCard(item: DownloadHistoryEntity) {
+    Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(SoundoRadius.medium), color = SoundoColors.surface) {
+        Column(modifier = Modifier.padding(SoundoSpacing.l), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(item.title, style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary)
+            Text("${item.status} В· ${item.downloaded}/${item.total}", style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+            if (!item.failureReason.isNullOrBlank()) {
+                Text(item.failureReason, style = SoundoTypography.meta, color = SoundoColors.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistCard(artist: ArtistUiModel, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val targetSizePx = remember(density) { with(density) { 56.dp.roundToPx() } }
+    val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+    val artworkRequest = remember(artist.artworkUrl, targetSizePx) {
+        stableSoundoArtworkRequest(
+            context = context,
+            url = artist.artworkUrl,
+            contextName = "artist_card",
+            targetSizePx = targetSizePx,
+        )
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(SoundoRadius.medium),
+        color = SoundoColors.surface,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = SoundoSpacing.l, vertical = SoundoSpacing.m),
+            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(SoundoColors.surfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (artworkRequest != null) {
+                    AsyncImage(
+                        model = artworkRequest,
+                        imageLoader = imageLoader,
+                        contentDescription = stringResource(R.string.cover),
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = null,
+                        tint = SoundoColors.primary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    artist.name,
+                    style = SoundoTypography.cardTitle,
+                    color = SoundoColors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    pluralStringResource(R.plurals.track_count, artist.tracks.size, artist.tracks.size),
+                    style = SoundoTypography.bodySmall,
+                    color = SoundoColors.textSecondary,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = SoundoColors.textMuted,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ArtistDetailScreen(
+    artist: ArtistUiModel,
+    selectedTrackIds: Set<String>,
+    onBack: () -> Unit,
+    onPlayAll: (Boolean) -> Unit,
+    onPlayTrack: (TrackUiModel) -> Unit,
+    onLongPressTrack: (TrackUiModel) -> Unit,
+    onMenuClickTrack: (TrackUiModel) -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onPlaySelected: () -> Unit,
+    onDeleteSelected: () -> Unit,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val playbackState by PlayerRepository.currentTrackState.collectAsState()
+    val density = LocalDensity.current
+    val targetSizePx = remember(density) { with(density) { 140.dp.roundToPx() } }
+    val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+    val artworkRequest = remember(artist.artworkUrl, targetSizePx) {
+        stableSoundoArtworkRequest(
+            context = context,
+            url = artist.artworkUrl,
+            contextName = "artist_detail",
+            targetSizePx = targetSizePx,
+        )
+    }
+
+    BackHandler(enabled = true) {
+        onBack()
+    }
+
+    val playerState by PlayerRepository.state.collectAsState()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = SoundoSpacing.outerHorizontal,
+                top = SoundoSpacing.headerTopGap,
+                end = SoundoSpacing.outerHorizontal,
+                bottom = libraryContentBottomPadding(playerState.currentTrack != null, selectedTrackIds.isNotEmpty()),
+            ),
+            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onBack,
+                        contentPadding = PaddingValues(horizontal = 0.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = null,
+                            tint = SoundoColors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(SoundoSpacing.s))
+                        Text(
+                            text = stringResource(R.string.back),
+                            style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold),
+                            color = SoundoColors.primary,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(SoundoSpacing.s))
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(132.dp)
+                            .clip(CircleShape)
+                            .background(SoundoColors.surfaceElevated)
+                            .shadow(8.dp, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (artworkRequest != null) {
+                            AsyncImage(
+                                model = artworkRequest,
+                                imageLoader = imageLoader,
+                                contentDescription = stringResource(R.string.cover),
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = SoundoColors.primary,
+                                modifier = Modifier.size(60.dp),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(SoundoSpacing.m))
+
+                    Text(
+                        text = artist.name,
+                        style = SoundoTypography.screenTitle,
+                        color = SoundoColors.textPrimary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Text(
+                        text = pluralStringResource(R.plurals.track_count, artist.tracks.size, artist.tracks.size),
+                        style = SoundoTypography.body,
+                        color = SoundoColors.textSecondary,
+                    )
+                }
+            }
+
+            item {
+                SoundoPlaybackActions(
+                    enabled = artist.tracks.isNotEmpty(),
+                    onPlayAll = onPlayAll,
+                )
+            }
+
+            items(
+                items = artist.tracks,
+                key = { it.id },
+                contentType = { "artist_track" },
+            ) { track ->
+                val isCurrent = playbackState.trackId == track.id
+                val isPlayingCurrent = isCurrent && playbackState.isPlaying
+                val isSelected = selectedTrackIds.contains(track.id)
+                LightweightTrackRow(
+                    track = track,
+                    isCurrentTrack = isCurrent,
+                    isPlayingCurrent = isPlayingCurrent,
+                    isSelected = isSelected,
+                    isSelectionMode = selectedTrackIds.isNotEmpty(),
+                    onPlay = onPlayTrack,
+                    onLongPress = onLongPressTrack,
+                    onMenuClick = onMenuClickTrack,
+                )
+            }
+        }
+
+        // Floating multi-selection action bar
+        AnimatedVisibility(
+            visible = selectedTrackIds.isNotEmpty(),
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(SoundoSpacing.l)
+                .padding(bottom = if (playerState.currentTrack != null) 88.dp else 8.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(SoundoRadius.large),
+                color = SoundoColors.surfaceStrong,
+                border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth().testTag("selection_actions"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                    ) {
+                        IconButton(
+                            onClick = {
+                                SoundoHaptics.tap(view)
+                                onClearSelection()
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.cancel),
+                                tint = SoundoColors.textPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Text(
+                            text = "${selectedTrackIds.size}",
+                            style = SoundoTypography.sectionTitle,
+                            color = SoundoColors.primary,
+                        )
+                        Text(
+                            text = stringResource(R.string.selection_label),
+                            style = SoundoTypography.bodySmall,
+                            color = SoundoColors.textSecondary,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                    ) {
+                        TextButton(onClick = {
+                            SoundoHaptics.tap(view)
+                            onSelectAll()
+                        }) {
+                            Text(
+                                text = if (selectedTrackIds.size == artist.tracks.size) stringResource(R.string.deselect_all) else stringResource(R.string.select_all),
+                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = SoundoColors.primary,
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                SoundoHaptics.tap(view)
+                                onPlaySelected()
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.play),
+                                tint = SoundoColors.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                SoundoHaptics.heavy(view)
+                                onDeleteSelected()
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = stringResource(R.string.delete),
+                                tint = SoundoColors.error,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnifiedPlayerHost(
+    presentationState: PlayerPresentationState,
+    bottomChromeHeightPx: Float,
+    onPresentationChange: (PlayerPresentationState) -> Unit,
+) {
+    val playerState by PlayerRepository.state.collectAsState()
+    val track = playerState.currentTrack ?: return
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val artworkImageLoader = rememberSoundoArtworkImageLoader(track.artworkUrl ?: track.artworkUri?.toString())
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val fullWidthPx = with(density) { maxWidth.toPx() }
+        val fullHeightPx = with(density) { maxHeight.toPx() }
+        val statusBarHeightPx = WindowInsets.statusBars.getTop(density)
+        val navigationBarHeightPx = WindowInsets.navigationBars.getBottom(density)
+        val availableHeight = maxHeight - with(density) { (statusBarHeightPx + navigationBarHeightPx).toDp() }
+        val expandedArtworkSize = minOf(
+            maxWidth * 0.84f,
+            (availableHeight - SoundoPlayerHeaderHeight - SoundoPlayerArtworkSpacing * 2 -
+                360.dp * density.fontScale.coerceAtLeast(1f)).coerceAtLeast(96.dp),
+        )
+        // Decode for the expanded cover even while the shared image is in the mini-player.
+        // Its animated layout starts at 42.dp and must not determine decode resolution.
+        val artworkTargetSizePx = with(density) { expandedArtworkSize.roundToPx() }
+        val localArtworkRequest = remember(track.artworkUri, artworkTargetSizePx, context) {
+            track.artworkUri?.let { uri ->
+                stableSoundoArtworkRequest(
+                    context = context,
+                    url = uri.toString(),
+                    contextName = "player_local",
+                    targetSizePx = artworkTargetSizePx,
+                    crossfadeDurationMs = 0,
+                )
+            }
+        }
+        val hqArtworkRequest = remember(track.artworkUrl, artworkTargetSizePx, context) {
+            track.artworkUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                stableSoundoArtworkRequest(
+                    context = context,
+                    url = url,
+                    contextName = "player_hq",
+                    targetSizePx = artworkTargetSizePx,
+                    crossfadeDurationMs = 350,
+                )
+            }
+        }
+        val collapsedHeight = maxOf(
+            72.dp,
+            with(density) { SoundoTypography.body.lineHeight.toDp() + 14.sp.toDp() } + SoundoSpacing.s * 2,
+        )
+        val collapsedHeightPx = with(density) { collapsedHeight.toPx() }
+        // Bottom chrome already provides the spacing above the navigation bar.
+        val collapsedTopPx = (fullHeightPx - bottomChromeHeightPx - collapsedHeightPx)
+            .coerceAtLeast(0f)
+        val expandedTopPx = 0f
+        val offsetY = remember { Animatable(collapsedTopPx) }
+
+        val draggableState = rememberDraggableState { delta ->
+            scope.launch {
+                val current = offsetY.value
+                val newOffset = if (current + delta < expandedTopPx) {
+                    expandedTopPx + (current + delta - expandedTopPx) * 0.25f
+                } else {
+                    (current + delta).coerceAtMost(collapsedTopPx)
+                }
+                offsetY.snapTo(newOffset)
+            }
+        }
+
+        LaunchedEffect(presentationState) {
+            val target = if (presentationState == PlayerPresentationState.EXPANDED) expandedTopPx else collapsedTopPx
+            if (offsetY.targetValue != target) {
+                offsetY.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
+                )
+            }
+        }
+
+        LaunchedEffect(collapsedTopPx) {
+            if (presentationState == PlayerPresentationState.COLLAPSED && !offsetY.isRunning) {
+                offsetY.snapTo(collapsedTopPx)
+            }
+        }
+
+        val isExpandedOrMoving = presentationState == PlayerPresentationState.EXPANDED || offsetY.value < collapsedTopPx - 2f
+
+        // Dark scrim background - only active when expanding or expanded
+        if (isExpandedOrMoving) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                            ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                        }
+                        val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+                        alpha = expandedFrac * 0.55f
+                    }
+                    .background(Color.Black)
+                    .clickable(enabled = presentationState == PlayerPresentationState.EXPANDED) {
+                        SoundoHaptics.gestureEnd(view)
+                        onPresentationChange(PlayerPresentationState.COLLAPSED)
+                    }
+            )
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isExpandedOrMoving) {
+                        Modifier
+                            .fillMaxHeight()
+                            .offset { IntOffset(0, offsetY.value.roundToInt()) }
+                            .graphicsLayer {
+                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                                }
+                                val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+                                val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
+                                val radiusPx = SoundoRadius.large.toPx()
+                                val bottomRadiusPx = radiusPx * collapsedFrac
+
+                                shape = GenericShape { size, _ ->
+                                    addRoundRect(
+                                        RoundRect(
+                                            rect = Rect(0f, 0f, size.width, visibleH),
+                                            topLeft = CornerRadius(radiusPx),
+                                            topRight = CornerRadius(radiusPx),
+                                            bottomLeft = CornerRadius(bottomRadiusPx),
+                                            bottomRight = CornerRadius(bottomRadiusPx),
+                                        )
+                                    )
+                                }
+                                clip = true
+                                shadowElevation = 8.dp.toPx() * (1f - collapsedFrac * 0.3f)
+                            }
+                    } else {
+                        Modifier
+                            .height(collapsedHeight)
+                            .offset { IntOffset(0, collapsedTopPx.roundToInt()) }
+                            .shadow(8.dp, RoundedCornerShape(SoundoRadius.large))
+                            .clip(RoundedCornerShape(SoundoRadius.large))
+                    }
+                )
+                .draggable(
+                    state = draggableState,
+                    orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
+                    onDragStopped = { velocity ->
+                        scope.launch {
+                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                            }
+                            val shouldExpand = if (velocity < -500f) {
+                                true
+                            } else if (velocity > 500f) {
+                                false
+                            } else {
+                                collapsedFrac < 0.65f
+                            }
+                            val targetState = if (shouldExpand) PlayerPresentationState.EXPANDED else PlayerPresentationState.COLLAPSED
+                            val targetY = if (shouldExpand) expandedTopPx else collapsedTopPx
+                            if (targetState != presentationState) SoundoHaptics.gestureEnd(view)
+                            onPresentationChange(targetState)
+                            offsetY.animateTo(
+                                targetValue = targetY,
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
+                            )
+                        }
+                    },
+                ),
+            color = SoundoColors.appBackground,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .graphicsLayer {
+                            alpha = if (collapsedTopPx <= 0f) 0f else
+                                (1f - offsetY.value / collapsedTopPx).coerceIn(0f, 1f)
+                        }
+                        .background(Brush.verticalGradient(listOf(
+                            SoundoColors.primaryContainer.copy(alpha = 0.65f),
+                            SoundoColors.appBackground,
+                            SoundoColors.appBackground,
+                        ))),
+                )
+                // Drag handle pill
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 6.dp)
+                        .width(36.dp)
+                        .height(3.5.dp)
+                        .clip(CircleShape)
+                        .graphicsLayer {
+                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                            }
+                            alpha = 0.18f + 0.35f * (1f - collapsedFrac)
+                            translationY = statusBarHeightPx * (1f - collapsedFrac)
+                        }
+                        .background(SoundoColors.textSecondary)
+                )
+
+                // Expanded Player Content
+                if (isExpandedOrMoving) {
+                    ExpandedPlayerContent(
+                        playerState = playerState,
+                        artworkSize = expandedArtworkSize,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                                }
+                                val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+                                alpha = ((expandedFrac - 0.20f) / 0.80f).coerceIn(0f, 1f)
+                                translationY = 24.dp.toPx() * (1f - expandedFrac)
+                            },
+                        onCollapse = {
+                            onPresentationChange(PlayerPresentationState.COLLAPSED)
+                        },
+                    )
+                }
+
+                // Collapsed Player Bar
+                if (!isExpandedOrMoving || presentationState == PlayerPresentationState.COLLAPSED) {
+                    CollapsedPlayerBar(
+                        playerState = playerState,
+                        height = collapsedHeight,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                                }
+                                val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+                                alpha = if (isExpandedOrMoving) ((collapsedFrac - 0.35f) / 0.65f).coerceIn(0f, 1f) else 1f
+                                translationY = if (isExpandedOrMoving) -12.dp.toPx() * expandedFrac else 0f
+                            },
+                        onOpen = {
+                            onPresentationChange(PlayerPresentationState.EXPANDED)
+                        },
+                    )
+                }
+
+                // Continuous Morphing Artwork
+                val smallXPx = with(density) { SoundoSpacing.m.toPx() }
+                val smallYPx = with(density) { ((collapsedHeight - 42.dp) / 2).toPx() }
+                val smallSizePx = with(density) { 42.dp.toPx() }
+
+                val expandedSizePx = with(density) { expandedArtworkSize.toPx() }
+                val expandedXPx = (fullWidthPx - expandedSizePx) / 2f
+                val expandedYPx = statusBarHeightPx + with(density) {
+                    (SoundoPlayerHeaderHeight + SoundoPlayerArtworkSpacing).toPx()
+                }
+
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                            }
+                            val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+
+                            val curX = smallXPx + (expandedXPx - smallXPx) * expandedFrac
+                            val curY = smallYPx + (expandedYPx - smallYPx) * expandedFrac
+
+                            IntOffset(curX.roundToInt(), curY.roundToInt())
+                        }
+                        .size(with(density) {
+                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                            }
+                            val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+                            (smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac).toDp()
+                        })
+                        .graphicsLayer {
+                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                            }
+                            val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+
+                            val radiusDp = lerp(SoundoRadius.small, SoundoRadius.artwork, expandedFrac)
+                            shape = RoundedCornerShape(radiusDp)
+                            clip = true
+                            shadowElevation = 8.dp.toPx() * expandedFrac
+                        }
+                        .background(Brush.linearGradient(listOf(SoundoColors.primaryContainer, SoundoColors.surfaceStrong))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Keep a themed placeholder visible for missing or failed artwork, including offline.
+                    Box(
+                        Modifier.fillMaxSize(0.46f)
+                            .background(SoundoColors.primary.copy(alpha = 0.08f), CircleShape)
+                            .border(1.dp, SoundoColors.primary.copy(alpha = 0.12f), CircleShape),
+                    )
+                    Icon(
+                        Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = SoundoColors.primary.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxSize(0.24f),
+                    )
+                    SoundoPlayerArtwork(
+                        localRequest = localArtworkRequest,
+                        candidateRequest = hqArtworkRequest,
+                        imageLoader = artworkImageLoader,
+                        coverDescription = stringResource(R.string.cover),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // Mini Player Progress Bar
+                val miniProgress = if (playerState.durationMs > 0) {
+                    (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(y = 70.dp)
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .graphicsLayer {
+                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                            }
+                            alpha = ((collapsedFrac - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                        }
+                        .background(SoundoColors.surfaceElevated)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(miniProgress)
+                            .background(SoundoColors.primary)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsedPlayerBar(
+    playerState: PlayerUiState,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    onOpen: () -> Unit,
+) {
+    val track = playerState.currentTrack ?: return
+    val view = LocalView.current
+    var playPulseTrigger by remember { mutableIntStateOf(0) }
+    val playPulseScale = remember { Animatable(1f) }
+
+    LaunchedEffect(playerState.isPlaying) {
+        if (playPulseTrigger > 0) {
+            playPulseScale.animateTo(0.92f, tween(60))
+            playPulseScale.animateTo(1.03f, tween(50))
+            playPulseScale.animateTo(1.0f, tween(40))
+        }
+        playPulseTrigger++
+    }
+
+    Row(
+        modifier = modifier
+            .height(height)
+            .testTag("mini_player")
+            .clickable {
+                SoundoHaptics.tap(view)
+                onOpen()
+            }
+            .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        // Reserved slot for continuous morphing artwork
+        Spacer(modifier = Modifier.size(42.dp))
+        Spacer(modifier = Modifier.width(4.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            SoundoPlayerText(
+                text = track.title,
+                style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold),
+                color = SoundoColors.textPrimary,
+                modifier = Modifier.testTag("mini_player_title"),
+            )
+            SoundoPlayerText(
+                text = track.artist,
+                style = SoundoTypography.meta.copy(lineHeight = 14.sp),
+                color = SoundoColors.textSecondary,
+                modifier = Modifier.testTag("mini_player_artist"),
+            )
+        }
+        IconButton(
+            onClick = {
+                SoundoHaptics.tap(view)
+                PlayerRepository.playPause()
+            },
+            modifier = Modifier.testTag("mini_player_play_pause").graphicsLayer {
+                scaleX = playPulseScale.value
+                scaleY = playPulseScale.value
+            },
+        ) {
+            AnimatedContent(
+                targetState = playerState.isPlaying,
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(90)) + scaleIn(initialScale = 0.85f, animationSpec = tween(90)))
+                        .togetherWith(fadeOut(animationSpec = tween(90)) + scaleOut(targetScale = 0.85f, animationSpec = tween(90)))
+                },
+                label = "collapsed_play_pause_icon",
+            ) { isPlaying ->
+                Icon(
+                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(if (isPlaying) R.string.pause else R.string.play),
+                    tint = SoundoColors.primary,
+                )
+            }
+        }
+        IconButton(
+            onClick = {
+                SoundoHaptics.tap(view)
+                PlayerRepository.next()
+            },
+            modifier = Modifier.testTag("mini_player_next"),
+        ) {
+            Icon(Icons.Rounded.SkipNext, stringResource(R.string.next), tint = SoundoColors.textPrimary)
+        }
+        IconButton(
+            onClick = {
+                SoundoHaptics.tap(view)
+                PlayerRepository.stop()
+            },
+            modifier = Modifier.testTag("mini_player_close"),
+        ) {
+            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.player_close), tint = SoundoColors.textSecondary)
+        }
+    }
+}
+
+@Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+private fun ExpandedPlayerContent(
+    playerState: PlayerUiState,
+    artworkSize: Dp,
+    modifier: Modifier = Modifier,
+    onCollapse: () -> Unit,
+) {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val track = playerState.currentTrack
+    val favoriteIds by LibraryRepository.observeFavoriteTrackIds(context).collectAsState()
+    val isCurrentFavorite = track?.id != null && favoriteIds.contains(track.id)
+    val scope = rememberCoroutineScope()
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    SoundoPlayerControls(
+        state = playerState,
+        artworkSize = artworkSize,
+        isFavorite = isCurrentFavorite,
+        modifier = modifier,
+        onCollapse = onCollapse,
+        onQueue = { showQueueSheet = true },
+        onSleepTimer = { showSleepTimerSheet = true },
+        onSpeed = { showSpeedSheet = true },
+        onFavorite = {
+            track?.id?.let { id -> scope.launch { LibraryRepository.toggleFavorite(context, id) } }
+        },
+        onPlayPause = {
+            PlayerRepository.playPause()
+        },
+        onPrevious = {
+            PlayerRepository.previous()
+        },
+        onNext = {
+            PlayerRepository.next()
+        },
+        onShuffle = {
+            PlayerRepository.toggleShuffle()
+        },
+        onRepeat = {
+            PlayerRepository.cycleRepeatMode()
+        },
+        onSeek = { position -> PlayerRepository.seekTo(position) },
+    )
+
+    if (showQueueSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showQueueSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            SoundoSystemBars()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(SoundoSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+            ) {
+                Text(stringResource(R.string.queue_sheet_title), style = SoundoTypography.screenTitle, color = SoundoColors.textPrimary)
+                Text(stringResource(R.string.queue_sheet_subtitle), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+                if (playerState.queue.isEmpty()) {
+                    Text(stringResource(R.string.queue_sheet_empty), style = SoundoTypography.body, color = SoundoColors.textSecondary)
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s), modifier = Modifier.weight(1f, fill = false).heightIn(max = 420.dp)) {
+                        itemsIndexed(playerState.queue, key = { _, item -> item.id }) { index, item ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(SoundoRadius.small),
+                                color = if (playerState.currentTrack?.id == item.id) SoundoColors.surfaceElevated else SoundoColors.surface,
+                                onClick = {
+                                    SoundoHaptics.tap(view)
+                                    PlayerRepository.playTrack(context, item, playerState.queue)
+                                },
+                            ) {
+                                Column(Modifier.padding(SoundoSpacing.m)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(SoundoRadius.small))
+                                            .background(SoundoColors.surfaceElevated),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (item.artworkUri != null) {
+                                            AsyncImage(model = item.artworkUri, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                        } else {
+                                            Icon(Icons.Rounded.MusicNote, null, tint = SoundoColors.primary)
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(item.title, style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (item.artist.isNotBlank()) {
+                                            Text(item.artist, style = SoundoTypography.meta, color = SoundoColors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                SoundoHaptics.segmentChange(view)
+                                                PlayerRepository.moveInQueue(index, index - 1)
+                                            },
+                                            enabled = index > 0,
+                                            modifier = Modifier.size(48.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                contentDescription = stringResource(R.string.queue_move_up),
+                                                tint = if (index > 0) SoundoColors.textPrimary else SoundoColors.textSecondary.copy(alpha = 0.3f),
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                SoundoHaptics.segmentChange(view)
+                                                PlayerRepository.moveInQueue(index, index + 1)
+                                            },
+                                            enabled = index < playerState.queue.size - 1,
+                                            modifier = Modifier.size(48.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = stringResource(R.string.queue_move_down),
+                                                tint = if (index < playerState.queue.size - 1) SoundoColors.textPrimary else SoundoColors.textSecondary.copy(alpha = 0.3f),
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        if (playerState.currentTrack?.id == item.id) {
+                                            Text(stringResource(R.string.now_playing), style = SoundoTypography.caption, color = SoundoColors.primary, modifier = Modifier.padding(horizontal = 4.dp))
+                                        } else {
+                                            IconButton(
+                                                onClick = {
+                                                    SoundoHaptics.tap(view)
+                                                    PlayerRepository.removeFromQueue(item.id)
+                                                },
+                                                modifier = Modifier.size(48.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = stringResource(R.string.queue_remove),
+                                                    tint = SoundoColors.error,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s)) {
+                    TextButton(onClick = {
+                        SoundoHaptics.heavy(view)
+                        PlayerRepository.clearQueue()
+                    }) { Text(stringResource(R.string.clear_action)) }
+                    TextButton(onClick = { showQueueSheet = false }) { Text(stringResource(R.string.close)) }
+                }
+                Spacer(Modifier.height(SoundoSpacing.m))
+            }
+        }
+    }
+
+    if (showSleepTimerSheet) {
+        ModalBottomSheet(onDismissRequest = { showSleepTimerSheet = false }) {
+            SoundoSystemBars()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(SoundoSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(stringResource(R.string.player_sleep_timer), style = SoundoTypography.screenTitle, color = SoundoColors.textPrimary)
+                        Text(stringResource(R.string.player_sleep_description), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+                    }
+                    if (playerState.sleepTimerRemainingSeconds != null && playerState.sleepTimerRemainingSeconds > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = SoundoColors.primary.copy(alpha = 0.15f),
+                        ) {
+                            val mins = playerState.sleepTimerRemainingSeconds / 60
+                            val secs = playerState.sleepTimerRemainingSeconds % 60
+                            Text(
+                                text = String.format(Locale.US, "%02d:%02d", mins, secs),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
+                                color = SoundoColors.primary,
+                            )
+                        }
+                    } else if (playerState.sleepTimerEndOfTrack) {
+                        Surface(
+                            shape = CircleShape,
+                            color = SoundoColors.primary.copy(alpha = 0.15f),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.player_timer_end),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
+                                color = SoundoColors.primary,
+                            )
+                        }
+                    }
+                }
+
+                val presets = listOf(15, 30, 45, 60, 90)
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    item {
+                        Surface(
+                            onClick = {
+                                SoundoHaptics.success(view)
+                                PlayerRepository.setSleepTimerEndOfTrack()
+                                showSleepTimerSheet = false
+                            },
+                            shape = RoundedCornerShape(SoundoRadius.medium),
+                            color = if (playerState.sleepTimerEndOfTrack) SoundoColors.primary.copy(alpha = 0.2f) else SoundoColors.surfaceElevated,
+                            border = if (playerState.sleepTimerEndOfTrack) BorderStroke(1.dp, SoundoColors.primary) else null,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.player_timer_end),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (playerState.sleepTimerEndOfTrack) SoundoColors.primary else SoundoColors.textPrimary,
+                            )
+                        }
+                    }
+                    items(presets) { minutes ->
+                        val isActive = playerState.sleepTimerMinutes == minutes
+                        Surface(
+                            onClick = {
+                                SoundoHaptics.success(view)
+                                PlayerRepository.setSleepTimer(minutes)
+                                showSleepTimerSheet = false
+                            },
+                            shape = RoundedCornerShape(SoundoRadius.medium),
+                            color = if (isActive) SoundoColors.primary.copy(alpha = 0.2f) else SoundoColors.surfaceElevated,
+                            border = if (isActive) BorderStroke(1.dp, SoundoColors.primary) else null,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.player_timer_minutes, minutes),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                style = SoundoTypography.body.copy(fontWeight = FontWeight.Medium),
+                                color = if (isActive) SoundoColors.primary else SoundoColors.textPrimary,
+                            )
+                        }
+                    }
+                }
+
+                if ((playerState.sleepTimerRemainingSeconds != null && playerState.sleepTimerRemainingSeconds > 0) || playerState.sleepTimerEndOfTrack) {
+                    Button(
+                        onClick = {
+                            SoundoHaptics.toggle(view, false)
+                            PlayerRepository.cancelSleepTimer()
+                            showSleepTimerSheet = false
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SoundoColors.error.copy(alpha = 0.15f),
+                            contentColor = SoundoColors.error,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.player_timer_cancel))
+                    }
+                }
+
+                Spacer(Modifier.height(SoundoSpacing.m))
+            }
+        }
+    }
+
+    if (showSpeedSheet) {
+        ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
+            SoundoSystemBars()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(SoundoSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+            ) {
+                Text(
+                    text = stringResource(R.string.playback_speed),
+                    style = SoundoTypography.screenTitle,
+                    color = SoundoColors.textPrimary,
+                )
+                val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    items(speeds) { speed ->
+                        val isSelected = playerState.playbackSpeed == speed
+                        Surface(
+                            onClick = {
+                                if (!isSelected) SoundoHaptics.segmentChange(view)
+                                PlayerRepository.setPlaybackSpeed(speed)
+                                showSpeedSheet = false
+                            },
+                            shape = RoundedCornerShape(SoundoRadius.medium),
+                            color = if (isSelected) SoundoColors.primary else SoundoColors.surface,
+                            border = if (!isSelected) androidx.compose.foundation.BorderStroke(1.dp, SoundoColors.outline) else null,
+                        ) {
+                            Text(
+                                text = "${speed}x",
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                                style = SoundoTypography.body.copy(fontWeight = FontWeight.Bold),
+                                color = if (isSelected) Color.White else SoundoColors.textPrimary,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(SoundoSpacing.m))
+            }
+        }
+    }
+}
+
+
+@Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+private fun SettingsSheet(
+    language: String,
+    themeMode: AppThemeMode,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val showLastTrackOnStart by SettingsRepository.showLastTrackOnStart(context).collectAsState(initial = true)
+    val networkTestAtMs by SettingsRepository.networkTestAtMs(context).collectAsState(initial = null)
+    var showNetworkLab by remember { mutableStateOf(false) }
+    var showDeleteAudioDialog by remember { mutableStateOf(false) }
+    var deleteInProgress by remember { mutableStateOf(false) }
+    var deleteResultText by remember { mutableStateOf<String?>(null) }
+
+    val networkTestLabel = networkTestAtMs?.let {
+        val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", context.resources.configuration.locales[0]).format(Date(it))
+        stringResource(R.string.settings_network_checked_at, dateStr)
+    } ?: stringResource(R.string.settings_network_not_configured)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+            SoundoSystemBars()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_content")
+                .verticalScroll(rememberScrollState())
+                .padding(SoundoSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+        ) {
+            SoundoSectionHeader(stringResource(R.string.settings), stringResource(R.string.settings_subtitle))
+
+            // в”Ђв”Ђ Language Section в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+            SettingsGroup(title = stringResource(R.string.language)) {
+                val russianLabel = stringResource(R.string.russian)
+                val englishLabel = stringResource(R.string.english)
+                CompactChoiceRow(
+                    tagPrefix = "settings_language",
+                    options = listOf(
+                        russianLabel to (language == SettingsRepository.LANGUAGE_RU),
+                        englishLabel to (language == SettingsRepository.LANGUAGE_EN)
+                    ),
+                    onSelected = { selected ->
+                        scope.launch {
+                            SettingsRepository.setLanguage(context, if (selected == russianLabel) SettingsRepository.LANGUAGE_RU else SettingsRepository.LANGUAGE_EN)
+                        }
+                    },
+                )
+            }
+
+            // в”Ђв”Ђ Theme Section (Dark, Light, Mint) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+            SettingsGroup(title = stringResource(R.string.theme_section)) {
+                val darkLabel = stringResource(R.string.theme_dark)
+                val lightLabel = stringResource(R.string.theme_light)
+                val mintLabel = stringResource(R.string.theme_mint)
+                CompactChoiceRow(
+                    tagPrefix = "settings_theme",
+                    options = listOf(
+                        darkLabel to (themeMode == AppThemeMode.Dark),
+                        lightLabel to (themeMode == AppThemeMode.Light),
+                        mintLabel to (themeMode == AppThemeMode.Mint),
+                    ),
+                    onSelected = { selected ->
+                        val value = when (selected) {
+                            lightLabel -> SettingsRepository.THEME_LIGHT
+                            mintLabel -> SettingsRepository.THEME_MINT
+                            else -> SettingsRepository.THEME_DARK
+                        }
+                        scope.launch { SettingsRepository.setTheme(context, value) }
+                    },
+                )
+            }
+
+            // в”Ђв”Ђ Player Section в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+            SettingsGroup(title = stringResource(R.string.settings_player_section)) {
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_restore_last_track),
+                    checked = showLastTrackOnStart,
+                    onCheckedChange = { enabled ->
+                        scope.launch { SettingsRepository.setShowLastTrackOnStart(context, enabled) }
+                    },
+                )
+            }
+
+            // в”Ђв”Ђ Network Lab & Diagnostics в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+            SettingsGroup(title = stringResource(R.string.settings_network_section)) {
+                SettingsOption(
+                    icon = Icons.Rounded.NetworkCheck,
+                    title = stringResource(R.string.settings_network_configure),
+                    subtitle = networkTestLabel,
+                    onClick = {
+                        SoundCloudCalibrationManager.reset()
+                        showNetworkLab = true
+                    },
+                )
+            }
+
+            // в”Ђв”Ђ Storage Cleanup Section в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+            SettingsGroup(title = stringResource(R.string.settings_storage_section)) {
+                SettingsOption(
+                    modifier = Modifier.testTag("settings_storage_cleanup"),
+                    icon = Icons.Rounded.Delete,
+                    title = stringResource(R.string.settings_storage_cleanup),
+                    subtitle = deleteResultText ?: stringResource(R.string.settings_storage_description),
+                    onClick = { if (!deleteInProgress) showDeleteAudioDialog = true },
+                )
+                if (deleteInProgress) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = SoundoColors.primary,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(SoundoSpacing.xxl))
+        }
+    }
+
+    if (showNetworkLab) {
+        ModalBottomSheet(
+            onDismissRequest = { showNetworkLab = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            dragHandle = null,
+        ) {
+            SoundoSystemBars()
+            NetworkLabScreen(
+                context = context,
+                onDismiss = { showNetworkLab = false },
+            )
+        }
+    }
+
+    if (showDeleteAudioDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!deleteInProgress) showDeleteAudioDialog = false },
+            title = { Text(stringResource(R.string.settings_storage_confirm_title)) },
+            text = {
+                Text(stringResource(R.string.settings_storage_confirm_message))
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !deleteInProgress,
+                    onClick = {
+                        showDeleteAudioDialog = false
+                        deleteInProgress = true
+                        deleteResultText = null
+                        scope.launch {
+                            PlayerRepository.clearQueue()
+                            val result = LibraryRepository.deleteAllDownloadedAudio(context)
+                            deleteResultText = context.getString(R.string.settings_storage_result, result.deletedFiles, result.foundFiles)
+                            deleteInProgress = false
+                        }
+                    },
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !deleteInProgress,
+                    onClick = { showDeleteAudioDialog = false },
+                ) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(SoundoRadius.medium),
+        color = SoundoColors.surface,
+    ) {
+        Column(
+            modifier = Modifier.padding(SoundoSpacing.m),
+            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+        ) {
+            Text(
+                text = title,
+                style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
+                color = SoundoColors.textSecondary,
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun CompactChoiceRow(
+    options: List<Pair<String, Boolean>>,
+    onSelected: (String) -> Unit,
+    tagPrefix: String,
+) {
+    val view = LocalView.current
+    Row(
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+    ) {
+        options.forEachIndexed { index, (label, selected) ->
+            val borderColor = if (selected) {
+                SoundoColors.primary
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            }
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(SoundoRadius.small))
+                    .testTag("${tagPrefix}_$index")
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = {
+                        if (!selected) SoundoHaptics.segmentChange(view)
+                        onSelected(label)
+                    }),
+                shape = RoundedCornerShape(SoundoRadius.small),
+                color = if (selected) SoundoColors.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = if (selected) SoundoColors.primary else SoundoColors.textPrimary,
+                border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+                tonalElevation = 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = SoundoSpacing.s, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = when (label) {
+                            stringResource(R.string.theme_light) -> Icons.Rounded.LightMode
+                            stringResource(R.string.theme_mint) -> Icons.Rounded.CheckCircle
+                            stringResource(R.string.theme_dark) -> Icons.Rounded.DarkMode
+                            else -> Icons.Rounded.Language
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(SoundoSpacing.xs))
+                    Text(
+                        text = label,
+                        style = SoundoTypography.bodySmall.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val view = LocalView.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(SoundoRadius.small))
+            .toggleable(value = checked, role = Role.Switch, onValueChange = {
+                SoundoHaptics.toggle(view, it)
+                onCheckedChange(it)
+            })
+            .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(title, style = SoundoTypography.body, color = SoundoColors.textPrimary, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun SettingsOption(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String?, onClick: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+    val view = LocalView.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(SoundoRadius.small))
+            .clickable(enabled = onClick != null) {
+                SoundoHaptics.tap(view)
+                onClick?.invoke()
+            }
+            .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+    ) {
+        Icon(icon, null, tint = SoundoColors.primary)
+        Column {
+            Text(title, style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.textPrimary)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
+        }
+    }
+}
+
+private fun TrackEntity.toPlayableTrack(): PlayableTrack =
+    PlayableTrack(
+        id = id,
+        title = title,
+        artist = artist,
+        uri = Uri.parse(fileUri),
+        artworkUri = (localArtworkUri ?: artworkUrl)?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+        artworkUrl = artworkUrl,
+        durationMs = durationMs,
+    )
+
+private fun openUri(context: android.content.Context, uri: Uri) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "audio/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+    }.onFailure { AppLogger.w("UI", "OPEN_URI_FAILED ${it.message}") }
+}
+
+private fun shareUri(context: android.content.Context, uri: Uri) {
+    runCatching {
+        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "audio/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }, context.getString(R.string.share_chooser)))
+    }.onFailure { AppLogger.w("UI", "SHARE_URI_FAILED ${it.message}") }
+}
+
+private fun dateLine(ms: Long): String =
+    SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(ms))

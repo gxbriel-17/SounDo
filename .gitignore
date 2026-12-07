@@ -1,0 +1,47 @@
+# Local Android/Gradle build outputs
+.gradle/
+.kotlin/
+build/
+**/build/
+**/.cxx/
+
+# Local IDE / machine state
+.idea/
+*.iml
+local.properties
+
+# Runtime and benchmark artifacts
+*.apk
+*.aab
+*.ap_
+*.jks
+*.keystore
+*.log
+hs_err_pid*.log
+
+# Device UI dumps, screenshots, and ad-hoc QA artifacts
+*.png
+*.xml
+*.db
+ui_*.xml
+device_*.xml
+device_*.png
+device_*.log
+window*.xml
+dump*.xml
+live*.xml
+current*.xml
+back*.xml
+focus*.xml
+fg.xml
+w.xml
+audit-ui-*/
+audit-ui-*.zip
+
+# One-off local automation scripts used during manual ADB QA
+test_*.py
+run_*.py
+capture_*.py
+generate_*.py
+inspect_*.py
+execute_*.py

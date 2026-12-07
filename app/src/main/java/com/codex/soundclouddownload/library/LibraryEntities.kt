@@ -1,0 +1,151 @@
+package com.gxbriel.soundo.library
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.compose.runtime.Immutable
+
+const val FAVORITES_PLAYLIST_ID = "favorites"
+
+@Entity(
+    tableName = "tracks",
+    indices = [Index(value = ["fileUri"], unique = true)],
+)
+@Immutable
+data class TrackEntity(
+    @PrimaryKey val id: String,
+    val soundcloudId: String?,
+    val title: String,
+    val artist: String,
+    val artworkUrl: String?,
+    val localArtworkUri: String?,
+    val fileUri: String,
+    val displayName: String,
+    val relativePath: String?,
+    val bytes: Long,
+    val durationMs: Long,
+    val sourceUrl: String?,
+    val downloadState: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Immutable
+data class TrackUiModel(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val artworkSource: String?,
+    val artworkUrl: String? = null,
+    val durationText: String,
+    val durationMs: Long,
+    val fileUri: String,
+    val bytes: Long = 0L,
+    val createdAt: Long,
+)
+
+fun TrackEntity.toTrackUiModel(): TrackUiModel {
+    val sec = durationMs / 1000L
+    val durationText = if (sec > 0L) "%d:%02d".format(sec / 60L, sec % 60L) else ""
+    return TrackUiModel(
+        id = id,
+        title = title,
+        artist = artist,
+        artworkSource = localArtworkUri ?: artworkUrl,
+        artworkUrl = artworkUrl,
+        durationText = durationText,
+        durationMs = durationMs,
+        fileUri = fileUri,
+        bytes = bytes,
+        createdAt = createdAt,
+    )
+}
+
+fun TrackUiModel.toPlayableTrack(): com.gxbriel.soundo.playback.PlayableTrack =
+    com.gxbriel.soundo.playback.PlayableTrack(
+        id = id,
+        title = title,
+        artist = artist,
+        uri = android.net.Uri.parse(fileUri),
+        artworkUri = artworkSource?.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse),
+        artworkUrl = artworkUrl,
+        durationMs = durationMs,
+        bytes = bytes,
+    )
+
+@Entity(tableName = "playlists")
+@Immutable
+data class PlaylistEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val coverUrl: String?,
+    val localCoverUri: String?,
+    val trackCount: Int,
+    val succeeded: Int,
+    val failed: Int,
+    val previewTracksJson: String,
+    val updatedAtMs: Long,
+)
+
+@Entity(tableName = "playlist_tracks", primaryKeys = ["playlistId", "trackId"])
+@Immutable
+data class PlaylistTrackEntity(
+    val playlistId: String,
+    val trackId: String,
+    val position: Int,
+)
+
+@Entity(tableName = "download_history")
+@Immutable
+data class DownloadHistoryEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val title: String,
+    val sourceUrl: String?,
+    val status: String,
+    val total: Int,
+    val downloaded: Int,
+    val skipped: Int,
+    val failed: Int,
+    val failureReason: String?,
+    val createdAtMs: Long,
+    val completedAtMs: Long?,
+)
+
+@Entity(tableName = "playlist_download_sessions")
+data class PlaylistDownloadSessionEntity(
+    @PrimaryKey val id: String,
+    val playlistUrl: String,
+    val title: String,
+    val author: String?,
+    val coverUrl: String?,
+    val totalTracks: Int,
+    val completedTracks: Int,
+    val failedTracks: Int,
+    val skippedTracks: Int,
+    val status: String,
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+)
+
+@Entity(
+    tableName = "playlist_download_tasks",
+    primaryKeys = ["sessionId", "position"]
+)
+data class PlaylistDownloadTaskEntity(
+    val sessionId: String,
+    val position: Int,
+    val trackUrl: String,
+    val trackId: String?,
+    val title: String,
+    val artist: String?,
+    val artworkUrl: String?,
+    val durationSeconds: Int,
+    val status: String,
+    val error: String?,
+    val fileUri: String?,
+    val bytes: Long?,
+    val updatedAtMs: Long,
+)
+
+
