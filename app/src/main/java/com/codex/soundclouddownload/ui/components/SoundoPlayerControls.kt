@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -240,10 +239,12 @@ fun SoundoPlayerControls(
                 Column(Modifier.padding(top = 8.dp)) {
                     key(track.id) {
                         val context = LocalContext.current
-                        var waveformPeaks by remember(track.id) {
-                            mutableStateOf(WaveformRepository.getCachedSync(track.id)?.let(WaveformPeaks::copyOf))
+                        var waveformPeaks by remember(track.id, track.uri, track.waveformUrl) {
+                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri)
+                            val remoteCached = WaveformRepository.getCachedSync(track.id, track.waveformUrl)
+                            mutableStateOf((localCached ?: remoteCached)?.let(WaveformPeaks::copyOf))
                         }
-                        LaunchedEffect(track.id) {
+                        LaunchedEffect(track.id, track.uri, track.waveformUrl) {
                             if (waveformPeaks == null) {
                                 val localPeaks = WaveformRepository.loadOrGenerateLocalWaveform(
                                     context = context,
@@ -251,15 +252,8 @@ fun SoundoPlayerControls(
                                     audioUri = track.uri,
                                     durationMs = track.durationMs,
                                 )
-                                waveformPeaks = localPeaks?.let(WaveformPeaks::copyOf)
-                                if (waveformPeaks == null) {
-                                    val fallbackUrl = WaveformRepository.getRememberedWaveformUrl(context, track.uri.toString())
-                                    waveformPeaks = WaveformRepository.loadWaveform(
-                                        context = context,
-                                        trackId = track.id,
-                                        explicitWaveformUrl = fallbackUrl,
-                                    )?.let(WaveformPeaks::copyOf)
-                                }
+                                val peaks = localPeaks ?: WaveformRepository.load(track.id, track.waveformUrl)
+                                waveformPeaks = peaks?.let(WaveformPeaks::copyOf)
                             }
                         }
                         SoundoPlayerTimeline(state.durationMs, waveformPeaks, onSeek)

@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.compose.runtime.Immutable
+import com.gxbriel.soundo.backend.SoundCloudTrackRegistry
 
 const val FAVORITES_PLAYLIST_ID = "favorites"
 
@@ -42,6 +43,7 @@ data class TrackUiModel(
     val fileUri: String,
     val bytes: Long = 0L,
     val createdAt: Long,
+    val waveformUrl: String? = null,
 )
 
 fun TrackEntity.toTrackUiModel(): TrackUiModel {
@@ -58,6 +60,7 @@ fun TrackEntity.toTrackUiModel(): TrackUiModel {
         fileUri = fileUri,
         bytes = bytes,
         createdAt = createdAt,
+        waveformUrl = soundcloudId?.let { SoundCloudTrackRegistry.get(it)?.waveformUrl },
     )
 }
 
@@ -71,6 +74,7 @@ fun TrackUiModel.toPlayableTrack(): com.gxbriel.soundo.playback.PlayableTrack =
         artworkUrl = artworkUrl,
         durationMs = durationMs,
         bytes = bytes,
+        waveformUrl = waveformUrl,
     )
 
 @Entity(tableName = "playlists")
