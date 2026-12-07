@@ -14,12 +14,12 @@ Issue: [#48](https://github.com/gxbriel-17/SounDo/issues/48)
 
 ## Latest local run
 
-- Code under test: PR #51 head plus the checked-in first-party source profile in this follow-up.
-- Benchmark APK SHA-256: `98CCCBCE017D24F7A50E8D878003340137BEF9313A8D6EAA4C53506883A8860D`.
+- Code under test: PR #51 head synced with `origin/master` at `f7a1a787e591dfe95bb9504791befa4f92c62903`, plus the checked-in first-party source profile.
+- Benchmark APK SHA-256: `CB1B36D96BF65792267E7DFC421E00D897647E056B2B196784D1DF186DBDAD65`.
 - Device: TrebleDroid with GApps GSI, Android 14 / API 34, ARM64, 8 CPU cores, 8 GB RAM. CPU was not locked; sustained performance mode was off. The GSI is not a supported stock-device class.
 - `:benchmark:connectedBenchmarkBenchmarkAndroidTest`: `OK (6 tests)`; the Baseline Profile generator test is expected to be skipped by the Macrobenchmark test variant.
-- Five cold-start iterations: median TTID 741.59 ms with the SounDo profile and 1050.38 ms without it. Coefficients of variation were 12.8% and 6.6%, respectively. Treat this single-device comparison as exploratory.
-- The search-focus position regression passed on the same APK. The initial benchmark APK was verified to contain first-party rules, including `com.gxbriel.soundo.MainActivity`, in the merged profile.
+- Five cold-start iterations: median TTID 777.25 ms with the SounDo profile and 753.76 ms without it. Coefficients of variation were 16.4% and 14.3%; this run shows no measurable startup benefit.
+- The search-focus position regression passed on the same APK. The APK build was verified to contain first-party rules, including `com.gxbriel.soundo.MainActivity`, in the merged profile.
 - Raw metrics and Perfetto traces remain in the ignored `benchmark/build/outputs/connected_android_test_additional_output/` directory. They include local device/build metadata; inspect and sanitize before sharing.
 
 ## Build and run
