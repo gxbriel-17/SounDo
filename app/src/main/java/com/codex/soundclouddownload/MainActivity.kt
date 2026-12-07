@@ -395,6 +395,13 @@ private fun SoundoApp() {
             }
         }
 
+        LaunchedEffect(DownloadScreenState.pendingSharedUrl) {
+            if (DownloadScreenState.pendingSharedUrl != null) {
+                selectedTab = AppTab.Download
+                playerPresentation = PlayerPresentationState.COLLAPSED
+            }
+        }
+
         BackHandler(enabled = playerPresentation == PlayerPresentationState.EXPANDED) {
             playerPresentation = PlayerPresentationState.COLLAPSED
         }
