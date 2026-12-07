@@ -515,11 +515,13 @@ object LibraryRepository {
             AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=${syncRunning.get()} ageMs=${now - lastSyncAtMs}")
             return
         }
-        if (!force && !isMediaStoreChanged(appContext)) {
-            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false reason=unchanged")
-            return
+        scope.launch(Dispatchers.IO) {
+            if (!force && !isMediaStoreChanged(appContext)) {
+                AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false reason=unchanged")
+                return@launch
+            }
+            syncFromStorage(appContext)
         }
-        scope.launch { syncFromStorage(appContext) }
     }
 
     fun rememberSavedAudioAsync(
@@ -552,10 +554,11 @@ object LibraryRepository {
             )
             dao(appContext).upsertTrack(track)
             publishArtwork(appContext, listOf(track))
+            updateMediaStoreSnapshot(appContext)
+            lastSyncAtMs = SystemClock.elapsedRealtime()
             AppLogger.i(TAG, "ROOM_INSERT_COMPLETE source=download trackId=${track.id} title=\"${track.title}\" durationMs=${track.durationMs}")
             AppLogger.i(TAG, "ROOM_INSERT_SUCCESS source=download trackId=${track.id} title=\"${track.title}\"")
             AppLogger.i(TAG, "LIBRARY_TRACK_UPSERT source=download title=\"${track.title}\" artworkLocal=${!track.localArtworkUri.isNullOrBlank()}")
-            syncFromStorage(appContext)
         }
     }
 
@@ -968,9 +971,16 @@ object LibraryRepository {
         }
     }
 
+    private val artworkResolutionCache = object : LinkedHashMap<String, Int>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 256
+    }
+
     internal fun bestLocalArtwork(context: Context, current: String?, candidate: String?): String? {
         fun resolution(uri: String?): Int {
             if (uri.isNullOrBlank()) return 0
+            synchronized(artworkResolutionCache) {
+                artworkResolutionCache[uri]?.let { return it }
+            }
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             runCatching {
                 val parsed = Uri.parse(uri)
@@ -982,7 +992,13 @@ object LibraryRepository {
                     }
                 }
             }
-            return minOf(options.outWidth, options.outHeight).coerceAtLeast(0)
+            val res = minOf(options.outWidth, options.outHeight).coerceAtLeast(0)
+            if (res > 0) {
+                synchronized(artworkResolutionCache) {
+                    artworkResolutionCache[uri] = res
+                }
+            }
+            return res
         }
         val currentRes = resolution(current)
         val candidateRes = resolution(candidate)

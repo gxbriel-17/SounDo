@@ -451,16 +451,20 @@ private fun SoundoApp() {
                                 onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
-                            when (selectedTab) {
-                                AppTab.Download -> {
-                                    AdBannerHost(
-                                        placement = AdPlacement.MainBanner,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                AppTab.Library -> {
+                            var libraryBannerInitialized by rememberSaveable { mutableStateOf(false) }
+                            LaunchedEffect(selectedTab) {
+                                if (selectedTab == AppTab.Library) libraryBannerInitialized = true
+                            }
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                AdBannerHost(
+                                    placement = AdPlacement.MainBanner,
+                                    active = selectedTab == AppTab.Download,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (libraryBannerInitialized) {
                                     AdBannerHost(
                                         placement = AdPlacement.LibraryBanner,
+                                        active = selectedTab == AppTab.Library,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
@@ -583,7 +587,7 @@ private fun DownloadScreen(
     val networkTestProfileId by SettingsRepository.networkTestProfileId(context).collectAsState(initial = null)
     val searchHistory by SettingsRepository.searchHistory(context).collectAsState(initial = emptyList())
     var showNetworkLab by rememberSaveable { mutableStateOf(false) }
-    var currentNetworkProfileId by remember { mutableStateOf(NetworkFingerprint.fromContext(context).profileId) }
+    var currentNetworkProfileId by remember { mutableStateOf(NetworkFingerprint.cachedOrCompute(context).profileId) }
     val calibrationState by SoundCloudCalibrationManager.state.collectAsState()
     val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -607,7 +611,9 @@ private fun DownloadScreen(
     var dismissedClipboardUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        currentNetworkProfileId = NetworkFingerprint.fromContext(context).profileId
+        currentNetworkProfileId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            NetworkFingerprint.cachedOrCompute(context).profileId
+        }
         if (DownloadScreenState.playlistQueue == null) {
             runCatching { PlaylistDownloadOrchestrator.restoreActiveSessions(context).firstOrNull() }
                 .onFailure { AppLogger.e("UI", "Failed to restore playlist session: ${it.message}", it) }

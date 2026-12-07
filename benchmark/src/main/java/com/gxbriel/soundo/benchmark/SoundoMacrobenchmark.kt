@@ -123,6 +123,15 @@ class SoundoMacrobenchmark {
         check(device.hasAnyText("Найди", "Find your sound")) {
             "Search focus unexpectedly left the idle home state"
         }
+        device.pressBack()
+        device.waitForIdle(UI_TIMEOUT_MS)
+        val searchCapsuleAfterImeDismiss = checkNotNull(findSearchCapsule()) {
+            "Search capsule disappeared after dismissing the keyboard"
+        }
+        check(abs(searchCapsuleAfterImeDismiss.visibleBounds.top - topBeforeTap) <= maxAllowedMovePx) {
+            "Search capsule did not return to its original position after keyboard dismissal: " +
+                "before=$topBeforeTap after=${searchCapsuleAfterImeDismiss.visibleBounds.top} allowed=$maxAllowedMovePx"
+        }
     }
 
     private fun measureTabTransitions(compilationMode: CompilationMode) = benchmarkRule.measureRepeated(
