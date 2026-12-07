@@ -385,7 +385,7 @@ fun SoundoBottomNavigationBar(
             val segmentWidth = totalWidth / items.size
             val animatedOffset by animateDpAsState(
                 targetValue = segmentWidth * selectedIndex,
-                animationSpec = SoundoMotion.DpNormalSpec,
+                animationSpec = SoundoMotion.FluidPillSpring,
                 label = "bottomNavOffset",
             )
             Box(

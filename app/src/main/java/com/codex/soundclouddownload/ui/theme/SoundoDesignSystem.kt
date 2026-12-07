@@ -40,6 +40,7 @@ object SoundoMotion {
     val ColorNormalSpec: AnimationSpec<Color> = tween(durationMillis = NormalMillis, easing = FastOutSlowInEasing)
     val SpringLow: AnimationSpec<Float> = spring(stiffness = Spring.StiffnessMediumLow)
     val PlayerSpring: AnimationSpec<Float> = spring(dampingRatio = 0.86f, stiffness = 420f)
+    val FluidPillSpring: AnimationSpec<Dp> = spring(dampingRatio = 0.78f, stiffness = 480f)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
