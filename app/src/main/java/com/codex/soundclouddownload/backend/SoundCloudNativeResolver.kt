@@ -292,6 +292,7 @@ object SoundCloudNativeResolver {
             isExplicit = item.optBoolean("explicit", false),
             trackAuth = item.optCleanString("track_authorization"),
             media = SoundCloudMedia(transcodings = transcodingsList),
+            waveformUrl = item.optCleanString("waveform_url")?.takeIf { it.startsWith("https://") },
         )
     }
 

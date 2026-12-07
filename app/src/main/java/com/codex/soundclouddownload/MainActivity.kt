@@ -595,41 +595,54 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                 } else {
                     SettingsRepository.addSearchQuery(context, trimmed)
                     coroutineScope {
-                        val hmDeferred = async {
-                            com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
-                                HitmoSearchProvider.search(trimmed, limit = 5)
+                        val outcomesChannel = kotlinx.coroutines.channels.Channel<com.gxbriel.soundo.search.GlobalSearchMerger.ProviderOutcome>(3)
+                        launch {
+                            outcomesChannel.send(
+                                com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
+                                    HitmoSearchProvider.search(trimmed, limit = 5)
+                                }
+                            )
+                        }
+                        launch {
+                            outcomesChannel.send(
+                                com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
+                                    SoundCloudSearchProvider.search(context, trimmed, limit = 5)
+                                }
+                            )
+                        }
+                        launch {
+                            outcomesChannel.send(
+                                com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
+                                    RutubeSearchProvider.search(trimmed, limit = 5)
+                                }
+                            )
+                        }
+                        val completedOutcomes = mutableListOf<com.gxbriel.soundo.search.GlobalSearchMerger.ProviderOutcome>()
+                        var combined: List<TrackSearchResult> = emptyList()
+                        repeat(3) {
+                            completedOutcomes.add(outcomesChannel.receive())
+                            combined = com.gxbriel.soundo.search.GlobalSearchMerger.mergeAndRank(
+                                query = trimmed,
+                                providerResults = completedOutcomes.map { it.results.take(5) },
+                            )
+                            if (combined.isNotEmpty()) {
+                                searchResults = combined
                             }
                         }
-                        val scDeferred = async {
-                            com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
-                                SoundCloudSearchProvider.search(context, trimmed, limit = 5)
-                            }
-                        }
-                        val rtDeferred = async {
-                            com.gxbriel.soundo.search.GlobalSearchMerger.runProviderSafely {
-                                RutubeSearchProvider.search(trimmed, limit = 5)
-                            }
-                        }
-                        val outcomes = listOf(hmDeferred.await(), scDeferred.await(), rtDeferred.await())
-                        val combined = com.gxbriel.soundo.search.GlobalSearchMerger.mergeAndRank(
-                            query = trimmed,
-                            providerResults = outcomes.map { it.results.take(5) },
-                        )
                         if (combined.isEmpty()) {
-                            val allFailed = outcomes.all { it.failed }
+                            val allFailed = completedOutcomes.all { it.failed }
                             error = if (allFailed) {
                                 context.getString(R.string.metadata_error_fallback)
                             } else {
                                 context.getString(R.string.search_empty_title)
                             }
-                        } else {
-                            searchResults = combined
                         }
                     }
                 }
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 error = t.userMessage(context, R.string.metadata_error_fallback)
-                if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
+                SoundoHaptics.error(view)
                 AppLogger.e("UI", "Resolve failed: ${t.message}", t)
             } finally {
                 isResolving = false
@@ -1092,6 +1105,12 @@ private fun DownloadScreen(onSettingsClick: () -> Unit) {
                                 downloadedResult = result
                                 SoundoHaptics.success(view)
                                 LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
+                                (com.gxbriel.soundo.backend.SoundCloudTrackRegistry.get(meta.id)
+                                    ?: com.gxbriel.soundo.backend.SoundCloudTrackRegistry.get(meta.normalizedUrl))
+                                    ?.waveformUrl?.let { wfUrl ->
+                                        com.gxbriel.soundo.waveform.WaveformRepository.rememberWaveformUrl(context, result.uri.toString(), wfUrl)
+                                        com.gxbriel.soundo.waveform.WaveformRepository.rememberWaveformUrl(context, meta.id, wfUrl)
+                                    }
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
                                 activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                             } catch (t: Throwable) {

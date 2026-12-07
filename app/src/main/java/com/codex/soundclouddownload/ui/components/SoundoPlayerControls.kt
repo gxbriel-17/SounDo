@@ -6,7 +6,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -47,6 +50,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,8 +62,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -80,6 +89,7 @@ import com.gxbriel.soundo.playback.RepeatMode
 import com.gxbriel.soundo.ui.theme.SoundoColors
 import com.gxbriel.soundo.ui.theme.SoundoRadius
 import com.gxbriel.soundo.ui.theme.SoundoTypography
+import com.gxbriel.soundo.waveform.WaveformRepository
 import java.util.Locale
 
 internal val SoundoPlayerHeaderHeight = 56.dp
@@ -229,7 +239,21 @@ fun SoundoPlayerControls(
                 // Recreating the gesture when the track changes prevents a drag seeking the next track.
                 Column(Modifier.padding(top = 8.dp)) {
                     key(track.id) {
-                        SoundoPlayerTimeline(state.positionMs, state.durationMs, onSeek)
+                        val context = LocalContext.current
+                        var waveformPeaks by remember(track.id) {
+                            mutableStateOf(WaveformRepository.getCachedSync(track.id))
+                        }
+                        LaunchedEffect(track.id) {
+                            if (waveformPeaks == null) {
+                                val fallbackUrl = WaveformRepository.getRememberedWaveformUrl(context, track.uri.toString())
+                                waveformPeaks = WaveformRepository.loadWaveform(
+                                    context = context,
+                                    trackId = track.id,
+                                    explicitWaveformUrl = fallbackUrl,
+                                )
+                            }
+                        }
+                        SoundoPlayerTimeline(state.positionMs, state.durationMs, waveformPeaks, onSeek)
                     }
                 }
 
@@ -338,7 +362,12 @@ private fun PlayerTool(
 
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-private fun SoundoPlayerTimeline(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
+private fun SoundoPlayerTimeline(
+    positionMs: Long,
+    durationMs: Long,
+    waveformPeaks: FloatArray?,
+    onSeek: (Long) -> Unit,
+) {
     val view = LocalView.current
     var dragging by remember { mutableStateOf(false) }
     var dragRatio by remember { mutableFloatStateOf(0f) }
@@ -347,48 +376,126 @@ private fun SoundoPlayerTimeline(positionMs: Long, durationMs: Long, onSeek: (Lo
     val duration = durationMs.coerceAtLeast(0L)
     val position = positionMs.coerceIn(0L, duration)
     val ratio = if (duration > 0L) position.toFloat() / duration else 0f
+    val displayedRatio = if (dragging) dragRatio else ratio
     val displayedPosition = if (dragging) (dragRatio * duration).toLong() else position
     val seekLabel = stringResource(R.string.player_seek)
-    Slider(
-        value = if (dragging) dragRatio else ratio,
-        enabled = duration > 0L,
-        onValueChange = {
-            val now = SystemClock.uptimeMillis()
-            if (!dragging) {
-                dragging = true
-                lastTickRatio = it
-                lastTickAtMs = now
-                SoundoHaptics.tick(view)
+
+    if (waveformPeaks != null && waveformPeaks.isNotEmpty()) {
+        val activeColor = SoundoColors.primary
+        val inactiveColor = SoundoColors.outlineSubtle
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .semantics { contentDescription = seekLabel }
+                .testTag("player_seek")
+                .pointerInput(duration) {
+                    if (duration <= 0L) return@pointerInput
+                    detectTapGestures { offset ->
+                        val tapRatio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        SoundoHaptics.gestureEnd(view)
+                        onSeek((tapRatio * duration).toLong().coerceIn(0L, duration))
+                    }
+                }
+                .pointerInput(duration) {
+                    if (duration <= 0L) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            val r = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            dragRatio = r
+                            lastTickRatio = r
+                            lastTickAtMs = SystemClock.uptimeMillis()
+                            SoundoHaptics.tick(view)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val now = SystemClock.uptimeMillis()
+                            val r = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            dragRatio = r
+                            if (kotlin.math.abs(r - lastTickRatio) >= 0.04f && now - lastTickAtMs >= 70L) {
+                                lastTickRatio = r
+                                lastTickAtMs = now
+                                SoundoHaptics.tick(view)
+                            }
+                        },
+                        onDragEnd = {
+                            if (dragging) {
+                                SoundoHaptics.gestureEnd(view)
+                                onSeek((dragRatio * duration).toLong().coerceIn(0L, duration))
+                            }
+                            dragging = false
+                        },
+                        onDragCancel = {
+                            dragging = false
+                        },
+                    )
+                },
+        ) {
+            val count = waveformPeaks.size
+            val slotWidth = size.width / count.toFloat()
+            val barWidth = (slotWidth * 0.62f).coerceAtLeast(1.5f)
+            val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+            val maxHeight = size.height
+            val minHeight = (maxHeight * 0.12f).coerceAtLeast(3f)
+            val activeCount = (displayedRatio * count)
+
+            for (i in 0 until count) {
+                val amp = waveformPeaks[i].coerceIn(0f, 1f)
+                val barHeight = (amp * maxHeight).coerceAtLeast(minHeight)
+                val x = i * slotWidth + (slotWidth - barWidth) / 2f
+                val y = (maxHeight - barHeight) / 2f
+                val color = if (i < activeCount) activeColor else inactiveColor
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(x, y),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = corner,
+                )
             }
-            dragRatio = it
-            if (kotlin.math.abs(it - lastTickRatio) >= 0.04f && now - lastTickAtMs >= 70L) {
-                lastTickRatio = it
-                lastTickAtMs = now
-                SoundoHaptics.tick(view)
-            }
-        },
-        onValueChangeFinished = {
-            if (dragging && duration > 0L) {
-                SoundoHaptics.gestureEnd(view)
-                onSeek((dragRatio * duration).toLong().coerceIn(0L, duration))
-            }
-            dragging = false
-        },
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel }.testTag("player_seek"),
-        colors = SliderDefaults.colors(
-            thumbColor = SoundoColors.primary,
-            activeTrackColor = SoundoColors.primary,
-            inactiveTrackColor = SoundoColors.outlineSubtle,
-        ),
-        thumb = {
-            Box(Modifier.size(14.dp).background(if (duration > 0L) SoundoColors.primary else SoundoColors.textDisabled, CircleShape))
-        },
-        track = {
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(SoundoColors.outlineSubtle)) {
-                Box(Modifier.fillMaxWidth(if (dragging) dragRatio else ratio).height(4.dp).background(SoundoColors.primary))
-            }
-        },
-    )
+        }
+    } else {
+        Slider(
+            value = displayedRatio,
+            enabled = duration > 0L,
+            onValueChange = {
+                val now = SystemClock.uptimeMillis()
+                if (!dragging) {
+                    dragging = true
+                    lastTickRatio = it
+                    lastTickAtMs = now
+                    SoundoHaptics.tick(view)
+                }
+                dragRatio = it
+                if (kotlin.math.abs(it - lastTickRatio) >= 0.04f && now - lastTickAtMs >= 70L) {
+                    lastTickRatio = it
+                    lastTickAtMs = now
+                    SoundoHaptics.tick(view)
+                }
+            },
+            onValueChangeFinished = {
+                if (dragging && duration > 0L) {
+                    SoundoHaptics.gestureEnd(view)
+                    onSeek((dragRatio * duration).toLong().coerceIn(0L, duration))
+                }
+                dragging = false
+            },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel }.testTag("player_seek"),
+            colors = SliderDefaults.colors(
+                thumbColor = SoundoColors.primary,
+                activeTrackColor = SoundoColors.primary,
+                inactiveTrackColor = SoundoColors.outlineSubtle,
+            ),
+            thumb = {
+                Box(Modifier.size(14.dp).background(if (duration > 0L) SoundoColors.primary else SoundoColors.textDisabled, CircleShape))
+            },
+            track = {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(SoundoColors.outlineSubtle)) {
+                    Box(Modifier.fillMaxWidth(displayedRatio).height(4.dp).background(SoundoColors.primary))
+                }
+            },
+        )
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(playerTime(displayedPosition), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
         Text(playerTime(duration), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
