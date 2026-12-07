@@ -17,6 +17,8 @@ local.properties
 *.jks
 *.keystore
 *.log
+__pycache__/
+*.py[cod]
 hs_err_pid*.log
 
 # Device UI dumps, screenshots, and ad-hoc QA artifacts
