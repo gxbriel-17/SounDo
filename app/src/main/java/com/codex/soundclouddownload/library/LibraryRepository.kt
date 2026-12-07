@@ -558,35 +558,41 @@ object LibraryRepository {
         }
     }
 
-    fun rememberPlaylistAsync(context: Context, playlist: SavedPlaylist, savedFiles: List<DownloadResult> = emptyList()) {
+    fun rememberPlaylistAsync(
+        context: Context,
+        playlist: SavedPlaylist,
+        savedFiles: List<DownloadResult> = emptyList(),
+        orderedTrackUris: List<String>? = null,
+    ) {
         val appContext = context.applicationContext
         scope.launch {
             val libraryDao = dao(appContext)
             val existingRelationCount = libraryDao.playlistTrackCount(playlist.id)
+            val trackUris = orderedTrackUris ?: savedFiles.map { it.uri.toString() }
             val effectivePlaylist = playlist.copy(
-                succeeded = maxOf(playlist.succeeded, savedFiles.size, existingRelationCount),
+                succeeded = maxOf(playlist.succeeded, trackUris.size, existingRelationCount),
             )
             libraryDao.upsertPlaylist(effectivePlaylist.toEntity(cacheArtwork(appContext, playlist.coverUrl)))
-            if (savedFiles.isNotEmpty()) {
-                AppLogger.i(TAG, "PLAYLIST_DB_SAVE_START playlistId=${playlist.id} tracksCount=${savedFiles.size}")
+            if (trackUris.isNotEmpty()) {
+                AppLogger.i(TAG, "PLAYLIST_DB_SAVE_START playlistId=${playlist.id} tracksCount=${trackUris.size}")
                 libraryDao.clearPlaylistTracks(playlist.id)
                 libraryDao.upsertPlaylistTracks(
-                    savedFiles.mapIndexed { index, result ->
-                        AppLogger.i(TAG, "PLAYLIST_TRACK_SAVED playlistId=${playlist.id} trackId=${result.uri} position=$index title=\"${result.displayName}\"")
+                    trackUris.mapIndexed { index, trackUri ->
+                        AppLogger.i(TAG, "PLAYLIST_TRACK_SAVED playlistId=${playlist.id} trackId=$trackUri position=$index")
                         PlaylistTrackEntity(
                             playlistId = playlist.id,
-                            trackId = result.uri.toString(),
+                            trackId = trackUri,
                             position = index,
                         )
                     },
                 )
             }
             val relationCount = libraryDao.playlistTrackCount(playlist.id)
-            val orderOk = savedFiles.takeIf { it.isNotEmpty() }?.let { expected ->
-                libraryDao.playlistTrackIds(playlist.id) == expected.map { it.uri.toString() }
+            val orderOk = trackUris.takeIf { it.isNotEmpty() }?.let { expected ->
+                libraryDao.playlistTrackIds(playlist.id) == expected
             } ?: true
             AppLogger.i(TAG, "PLAYLIST_DB_SAVE_COMPLETE playlistId=${playlist.id} tracksCount=$relationCount")
-            AppLogger.i(TAG, "PLAYLIST_ORDER_VALIDATION playlistId=${playlist.id} expected=${savedFiles.size} actual=$relationCount orderOk=$orderOk")
+            AppLogger.i(TAG, "PLAYLIST_ORDER_VALIDATION playlistId=${playlist.id} expected=${trackUris.size} actual=$relationCount orderOk=$orderOk")
             AppLogger.i(TAG, "LIBRARY_PLAYLIST_UPSERT source=download title=\"${playlist.title}\" tracks=${effectivePlaylist.succeeded}")
         }
     }

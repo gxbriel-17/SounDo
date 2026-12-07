@@ -180,6 +180,34 @@ class PlaylistPersistenceAndSafetyTest {
     }
 
     @Test
+    fun `playlist library links keep completed and skipped files in original task order`() {
+        val now = System.currentTimeMillis()
+        val tasks = listOf(
+            PlaylistDownloadTaskEntity("session", 1, "url-1", null, "one", null, null, 100, "COMPLETED", null, "content://audio/one", 10, now),
+            PlaylistDownloadTaskEntity("session", 2, "url-2", null, "two", null, null, 100, "SKIPPED_EXISTS", null, null, null, now),
+            PlaylistDownloadTaskEntity("session", 3, "url-3", null, "three", null, null, 100, "FAILED", "network", null, null, now),
+            PlaylistDownloadTaskEntity("session", 4, "url-4", null, "four", null, null, 100, "COMPLETED", null, null, null, now),
+            PlaylistDownloadTaskEntity("session", 5, "url-5", null, "five", null, null, 100, "QUEUED", null, null, null, now),
+        )
+
+        assertEquals(
+            listOf("content://audio/one", "content://audio/old-2", "content://audio/four"),
+            PlaylistSessionRecovery.libraryTrackUris(
+                tasks,
+                existingTrackUris = listOf("content://audio/old-1", "content://audio/old-2", "content://audio/old-3", "content://audio/four", "content://audio/old-5"),
+                sessionCompleted = true,
+            ),
+        )
+        assertTrue(
+            PlaylistSessionRecovery.libraryTrackUris(
+                tasks,
+                existingTrackUris = listOf("content://audio/one", "content://audio/two", "content://audio/three", "content://audio/four"),
+                sessionCompleted = false,
+            ).isEmpty(),
+        )
+    }
+
+    @Test
     fun `jit transcoding resolve uses background priority for playlist tasks`() {
         assertEquals(SoundCloudRequestPriority.BACKGROUND, SoundCloudRequestPriority.valueOf("BACKGROUND"))
         assertEquals(SoundCloudRequestPriority.INTERACTIVE, SoundCloudRequestPriority.valueOf("INTERACTIVE"))

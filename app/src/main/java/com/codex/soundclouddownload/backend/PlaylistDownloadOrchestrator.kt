@@ -390,7 +390,14 @@ object PlaylistDownloadOrchestrator {
             previewTracks = queue.items.take(4).map { it.title ?: it.url },
             updatedAtMs = System.currentTimeMillis(),
         )
-        LibraryRepository.rememberPlaylistAsync(context, savedPlaylist, saved)
+        val persistedTasks = dao.getTasksForSession(sessionId)
+        val existingPlaylistTrackUris = dao.playlistTrackIds(savedPlaylist.id)
+        val orderedTrackUris = PlaylistSessionRecovery.libraryTrackUris(
+            persistedTasks,
+            existingPlaylistTrackUris,
+            sessionCompleted = finalStatus == "COMPLETED",
+        )
+        LibraryRepository.rememberPlaylistAsync(context, savedPlaylist, saved, orderedTrackUris)
 
         playlistResult
     }
