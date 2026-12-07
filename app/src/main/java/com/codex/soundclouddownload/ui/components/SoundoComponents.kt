@@ -350,26 +350,29 @@ fun SoundoBottomNavigationBar(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    downloadLabel: String = stringResource(R.string.download),
+    downloadLabel: String = stringResource(R.string.home_tab),
     libraryLabel: String = stringResource(R.string.library),
 ) {
     val view = LocalView.current
     val items = listOf(
-        NavItemData(downloadLabel, Icons.Rounded.DownloadForOffline),
+        NavItemData(downloadLabel, Icons.Rounded.Home),
         NavItemData(libraryLabel, Icons.Rounded.LibraryMusic),
     )
+    val pillShape = remember { RoundedCornerShape(32.dp) }
+    val innerPillShape = remember { RoundedCornerShape(26.dp) }
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .height(SoundoHeight.bottomBar),
-        shape = RoundedCornerShape(SoundoRadius.large),
-        color = SoundoColors.bottomNavContainer,
-        tonalElevation = 10.dp,
+        shape = pillShape,
+        color = SoundoColors.bottomNavContainer.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+        shadowElevation = 12.dp,
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(6.dp),
+                .padding(5.dp),
         ) {
             val totalWidth = maxWidth
             val segmentWidth = totalWidth / items.size
@@ -383,14 +386,14 @@ fun SoundoBottomNavigationBar(
                     .offset(x = animatedOffset)
                     .width(segmentWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(SoundoRadius.medium))
-                    .background(SoundoColors.bottomNavSelectedPill),
+                    .clip(innerPillShape)
+                    .background(SoundoColors.primary.copy(alpha = 0.14f)),
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 items.forEachIndexed { index, item ->
                     val selected = index == selectedIndex
                     val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.05f else 1.0f,
+                        targetValue = if (selected) 1.06f else 1.0f,
                         animationSpec = SoundoMotion.NormalFloatSpec,
                         label = "bottomNavIconScale$index",
                     )
@@ -398,7 +401,7 @@ fun SoundoBottomNavigationBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(SoundoRadius.medium))
+                            .clip(innerPillShape)
                             .testTag("nav_tab_$index")
                             .semantics { contentDescription = item.title }
                             .clickable(
@@ -411,22 +414,28 @@ fun SoundoBottomNavigationBar(
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = item.title,
-                                tint = if (selected) SoundoColors.bottomNavSelectedText else SoundoColors.bottomNavInactiveText,
+                                tint = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .scale(iconScale),
                             )
-                            Spacer(Modifier.width(SoundoSpacing.s))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = item.title,
-                                style = SoundoTypography.body.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                style = SoundoTypography.meta.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
-                                color = if (selected) SoundoColors.bottomNavSelectedText else SoundoColors.bottomNavInactiveText,
+                                color = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
