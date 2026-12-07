@@ -135,13 +135,14 @@ object UniversalSearchRanker {
             evaluateTrack(query, queryVariants, queryTokens, track, intent, resolution, weights)
         }
 
-        val sorted = ranked.distinctBy { it.track.canonicalUrl }
+        val sorted = ranked
             .sortedWith(
                 compareByDescending<RankedCandidate> { it.finalScore }
                     .thenByDescending { it.releaseConfidence }
                     .thenByDescending { it.queryRelevance }
                     .thenBy { it.track.title.lowercase() },
             )
+            .distinctBy { it.track.canonicalUrl }
 
         // Apply Search V3 result diversification
         return ResultDiversifier.diversify(sorted, intent)

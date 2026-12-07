@@ -1,8 +1,12 @@
 package com.gxbriel.soundo.search
 
 import com.gxbriel.soundo.backend.SearchSource
+import com.gxbriel.soundo.backend.SearchStatus
 import com.gxbriel.soundo.backend.TrackSearchResult
+import com.gxbriel.soundo.backend.TrackSearchState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,5 +99,103 @@ class GlobalSearchMergerTest {
             cancelled = true
         }
         assertTrue(cancelled)
+    }
+
+    @Test
+    fun unknownDurationTracksWithDifferentUrlsAreNotCollapsed() {
+        val t1 = item("1", SearchSource.HITMO, "Numb", "Linkin Park", durationMs = null, url = "https://hitmo.example/1")
+        val t2 = item("2", SearchSource.RUTUBE, "Numb", "Linkin Park", durationMs = 0L, url = "https://rutube.example/2")
+
+        val merged = GlobalSearchMerger.mergeAndRank(
+            query = "Linkin Park Numb",
+            providerResults = listOf(listOf(t1), listOf(t2)),
+        )
+
+        assertEquals(2, merged.size)
+    }
+
+    @Test
+    fun duplicateIdsAcrossDifferentSourcesArePreservedWhenDifferentTracks() {
+        val hm = item("100", SearchSource.HITMO, "Alpha", "Artist A", durationMs = 180_000L)
+        val sc = item("100", SearchSource.SOUNDCLOUD, "Beta", "Artist B", durationMs = 210_000L)
+
+        val merged = GlobalSearchMerger.mergeAndRank(
+            query = "Alpha",
+            providerResults = listOf(listOf(hm), listOf(sc)),
+        )
+
+        assertEquals(2, merged.size)
+    }
+
+    @Test
+    fun universalRankerDistinctByCanonicalUrlKeepsHighestScoredCandidate() {
+        val url = "https://soundcloud.com/artist/song"
+        val weak = SoundCloudSearchTrack(
+            id = "weak",
+            title = "Song Cover Edit",
+            uploader = SoundCloudSearchUser(id = "u1", username = "Random"),
+            canonicalUrl = url,
+            playbackCount = 100L,
+        )
+        val strong = SoundCloudSearchTrack(
+            id = "strong",
+            title = "Song",
+            uploader = SoundCloudSearchUser(id = "u2", username = "Artist", verified = true),
+            canonicalUrl = url,
+            publisherMetadata = PublisherMetadata(artist = "Artist", isrc = "US1234567890"),
+            playbackCount = 1_000_000L,
+        )
+
+        val ranked = UniversalSearchRanker.rank("Artist Song", listOf(weak, strong))
+        assertEquals(1, ranked.size)
+        assertEquals("strong", ranked.first().track.id)
+    }
+
+    @Test
+    fun progressiveSearchEmitsPartialThenFinalAndHandlesFailuresAndCancellation() = runBlocking {
+        val states = mutableListOf<TrackSearchState>()
+        val finalOk = GlobalSearchMerger.executeProgressiveSearch(
+            query = "Alan Walker Fade",
+            providers = listOf(
+                { delay(10); listOf(item("h1", SearchSource.HITMO, "Fade (Remix)", "DJ")) },
+                { delay(30); throw RuntimeException("SC down") },
+                { delay(50); listOf(item("r1", SearchSource.RUTUBE, "Fade", "Alan Walker")) },
+            ),
+            onState = { states.add(it) },
+        )
+
+        assertEquals(SearchStatus.SEARCHING, states.first().status)
+        assertTrue(states.any { it.status == SearchStatus.PARTIAL_RESULTS })
+        assertEquals(SearchStatus.RESULTS, finalOk.status)
+        assertEquals("r1", finalOk.results.first().id)
+
+        val allFailed = GlobalSearchMerger.executeProgressiveSearch(
+            query = "test",
+            providers = listOf(
+                { throw RuntimeException("err1") },
+                { throw RuntimeException("err2") },
+            ),
+        )
+        assertEquals(SearchStatus.ERROR, allFailed.status)
+
+        val allEmpty = GlobalSearchMerger.executeProgressiveSearch(
+            query = "test",
+            providers = listOf(
+                { emptyList() },
+                { throw RuntimeException("err2") },
+            ),
+        )
+        assertEquals(SearchStatus.EMPTY, allEmpty.status)
+
+        val job = launch {
+            GlobalSearchMerger.executeProgressiveSearch(
+                query = "cancel",
+                providers = listOf({ delay(5000); emptyList() }),
+            )
+        }
+        delay(20)
+        job.cancel()
+        job.join()
+        assertTrue(job.isCancelled)
     }
 }
