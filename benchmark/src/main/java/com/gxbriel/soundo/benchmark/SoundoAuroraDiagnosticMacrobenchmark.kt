@@ -39,7 +39,9 @@ class SoundoAuroraDiagnosticMacrobenchmark {
         packageName = TARGET_PACKAGE,
         metrics = listOf(FrameTimingMetric()),
         compilationMode = CompilationMode.Partial(BaselineProfileMode.Require),
-        startupMode = StartupMode.COLD,
+        // The benchmark-only Aurora flag is passed through a fresh launch intent in setupBlock.
+        // WARM keeps that prepared Activity alive for the measured tab transitions.
+        startupMode = StartupMode.WARM,
         iterations = ITERATIONS,
         setupBlock = {
             pressHome()
@@ -54,6 +56,10 @@ class SoundoAuroraDiagnosticMacrobenchmark {
             startActivityAndWait(launchIntent)
             device.denyAudioPermissionDialogIfShown()
             check(device.wait(Until.hasObject(By.pkg(TARGET_PACKAGE)), UI_TIMEOUT_MS))
+            check(device.wait(Until.hasObject(By.desc("Трек, исполнитель или ссылка")), UI_TIMEOUT_MS) ||
+                device.wait(Until.hasObject(By.desc("Track, artist or link")), UI_TIMEOUT_MS)) {
+                "Home screen did not become ready before measuring tab transitions"
+            }
         },
     ) {
         traced("SounDo:TabToLibrary") {
@@ -74,14 +80,14 @@ class SoundoAuroraDiagnosticMacrobenchmark {
     }
 
     private fun clickNavigationItem(russian: String, english: String) {
-        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
-        val resourceName = if (english == "Library") "library" else "home_tab"
-        val resourceId = targetContext.resources.getIdentifier(resourceName, "string", TARGET_PACKAGE)
-        val localizedLabel = if (resourceId != 0) targetContext.getString(resourceId) else russian
-        val item: UiObject2? = device.findObject(By.desc(russian))
-            ?: device.findObject(By.desc(localizedLabel))
-            ?: device.findObject(By.desc(english))
-        checkNotNull(item) { "Navigation item not found: $russian / $english" }.click()
+        val index = if (english == "Library") 1 else 0
+        val item = device.wait(Until.findObject(By.desc("nav_tab_$index")), UI_TIMEOUT_MS)
+            ?: device.wait(Until.findObject(By.res(TARGET_PACKAGE, "nav_tab_$index")), UI_TIMEOUT_MS)
+            ?: device.wait(Until.findObject(By.desc(russian)), UI_TIMEOUT_MS)
+            ?: device.wait(Until.findObject(By.text(russian)), UI_TIMEOUT_MS)
+            ?: device.wait(Until.findObject(By.desc(english)), UI_TIMEOUT_MS)
+            ?: device.wait(Until.findObject(By.text(english)), UI_TIMEOUT_MS)
+        checkNotNull(item) { "Navigation item not found: nav_tab_$index ($russian / $english)" }.click()
         device.waitForIdle(UI_TIMEOUT_MS)
     }
 }
