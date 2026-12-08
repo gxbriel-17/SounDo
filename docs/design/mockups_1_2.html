@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SounDo 1.2 — Design Gate Mockups (Atmospheric UI)</title>
+<style>
+  :root {
+    --bg: #0B0B0F;
+    --surface: #15151B;
+    --surface-elevated: #1B1B22;
+    --floating: rgba(25, 25, 34, 0.92);
+    --floating-border: rgba(255, 255, 255, 0.08);
+    --primary: #FF6B2C;
+    --primary-container: #4A1B00;
+    --text: #FFFFFF;
+    --text-secondary: #B0B0BB;
+    --outline: #2F2F38;
+    --glow: rgba(255, 107, 44, 0.34);
+  }
+  body.theme-light {
+    --bg: #F6F2ED;
+    --surface: #FFFFFF;
+    --surface-elevated: #F0ECE7;
+    --floating: rgba(255, 255, 255, 0.94);
+    --floating-border: rgba(23, 24, 27, 0.08);
+    --primary: #FF6B2C;
+    --primary-container: #FFE3D7;
+    --text: #17181B;
+    --text-secondary: #65615D;
+    --outline: #D7CFC8;
+    --glow: rgba(255, 107, 44, 0.18);
+  }
+  body.theme-mint {
+    --bg: #F4FAF8;
+    --surface: #FFFFFF;
+    --surface-elevated: #E7F4EF;
+    --floating: rgba(255, 255, 255, 0.94);
+    --floating-border: rgba(16, 24, 32, 0.08);
+    --primary: #00C896;
+    --primary-container: #CFF7EA;
+    --text: #101820;
+    --text-secondary: #5E6B69;
+    --outline: #CDE2DB;
+    --glow: rgba(0, 200, 150, 0.22);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body {
+    background: #101016;
+    color: #fff;
+    min-height: 100vh;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: center;
+    background: #1B1B22;
+    padding: 12px 18px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .toolbar-title { font-weight: 700; font-size: 14px; margin-right: 8px; color: #fff; }
+  .btn-pill {
+    border: 1px solid rgba(255,255,255,0.14);
+    background: transparent;
+    color: #ccc;
+    padding: 6px 14px;
+    border-radius: 999px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    transition: all .2s ease;
+  }
+  .btn-pill.active {
+    background: var(--primary);
+    color: #fff;
+    border-color: var(--primary);
+  }
+
+  .phones-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 28px;
+    justify-content: center;
+    max-width: 1440px;
+  }
+  .phone-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .phone-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: #B0B0BB;
+    letter-spacing: 0.2px;
+  }
+  .phone {
+    width: 340px;
+    height: 700px;
+    background: var(--bg);
+    color: var(--text);
+    border-radius: 38px;
+    border: 6px solid #262630;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: background .25s ease, color .25s ease;
+  }
+  .status-bar {
+    height: 30px;
+    padding: 8px 22px 0;
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    z-index: 2;
+  }
+  .screen-body {
+    flex: 1;
+    padding: 10px 18px 145px;
+    overflow-y: auto;
+    position: relative;
+    z-index: 2;
+  }
+  .screen-body::-webkit-scrollbar { display: none; }
+
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+  .header h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
+  .header .sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+  .icon-btn {
+    width: 40px; height: 40px;
+    border-radius: 14px;
+    background: var(--surface-elevated);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px; color: var(--text);
+    border: 1px solid var(--floating-border);
+  }
+
+  .segmented {
+    display: flex;
+    background: var(--surface-elevated);
+    border-radius: 16px;
+    padding: 4px;
+    margin-bottom: 14px;
+  }
+  .seg-item {
+    flex: 1;
+    text-align: center;
+    padding: 9px 0;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 12px;
+    color: var(--text-secondary);
+  }
+  .seg-item.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  }
+
+  .search-card {
+    background: var(--surface);
+    border: 1.5px solid var(--primary);
+    border-radius: 18px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .search-text { font-size: 14px; font-weight: 500; }
+  .primary-btn {
+    background: var(--primary);
+    color: #fff;
+    border-radius: 16px;
+    padding: 14px;
+    text-align: center;
+    font-weight: 700;
+    font-size: 14px;
+    margin-bottom: 14px;
+  }
+  .progressive-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--primary);
+    background: var(--primary-container);
+    padding: 4px 10px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+  }
+
+  .track-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--floating-border);
+    margin-bottom: 8px;
+  }
+  .track-row.selected {
+    background: var(--primary-container);
+    border-color: var(--primary);
+  }
+  .art {
+    width: 44px; height: 44px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #FF6B2C, #7C2200);
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; font-size: 12px;
+  }
+  .art.alt { background: linear-gradient(135deg, #6E56CF, #251B4D); }
+  .art.mint { background: linear-gradient(135deg, #00C896, #004D39); }
+  .track-info { flex: 1; min-width: 0; }
+  .track-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track-meta { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+  .src-chip {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--surface-elevated);
+    color: var(--text-secondary);
+  }
+
+  /* Floating Mini Player & Nav */
+  .floating-stack {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 5;
+  }
+  .mini-player {
+    background: var(--floating);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--floating-border);
+    border-radius: 18px;
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 10px 24px rgba(0,0,0,0.22);
+    position: relative;
+    overflow: hidden;
+  }
+  .mini-progress {
+    position: absolute;
+    left: 0; bottom: 0; height: 2.5px; width: 42%;
+    background: var(--primary);
+  }
+  .floating-nav {
+    background: var(--floating);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--floating-border);
+    border-radius: 999px;
+    padding: 6px;
+    display: flex;
+    justify-content: space-around;
+    box-shadow: 0 12px 28px rgba(0,0,0,0.26);
+  }
+  .nav-pill {
+    flex: 1;
+    text-align: center;
+    padding: 8px 0;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+  .nav-pill.active {
+    background: var(--primary-container);
+    color: var(--primary);
+  }
+
+  /* Fullscreen Player */
+  .player-glow {
+    position: absolute;
+    top: -40px; left: -40px; right: -40px; height: 380px;
+    background: radial-gradient(circle at 50% 35%, var(--glow), transparent 72%);
+    z-index: 1;
+    pointer-events: none;
+  }
+  .drag-handle {
+    width: 38px; height: 4px;
+    border-radius: 999px;
+    background: var(--text-secondary);
+    opacity: 0.4;
+    margin: 6px auto 16px;
+  }
+  .full-art {
+    width: 248px; height: 248px;
+    margin: 0 auto 22px;
+    border-radius: 20px;
+    background: linear-gradient(145deg, #FF6B2C 0%, #3E1C47 55%, #15151B 100%);
+    box-shadow: 0 20px 44px rgba(0,0,0,0.4);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 46px;
+  }
+  .player-titles { text-align: center; margin-bottom: 22px; }
+  .player-titles h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+  .player-titles p { font-size: 14px; color: var(--text-secondary); margin-top: 4px; }
+
+  .waveform-box {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    height: 44px;
+    gap: 2.5px;
+    margin-bottom: 8px;
+  }
+  .wf-bar {
+    flex: 1;
+    border-radius: 999px;
+    background: var(--outline);
+  }
+  .wf-bar.played { background: var(--primary); }
+  .seekbar-fallback {
+    display: none;
+    height: 4px;
+    background: var(--outline);
+    border-radius: 999px;
+    margin: 20px 0 28px;
+    position: relative;
+  }
+  .seekbar-fallback .fill {
+    width: 44%; height: 100%; background: var(--primary); border-radius: 999px; position: relative;
+  }
+  .seekbar-fallback .thumb {
+    width: 14px; height: 14px; border-radius: 50%; background: var(--primary);
+    position: absolute; right: -7px; top: -5px;
+  }
+  .time-row {
+    display: flex; justify-content: space-between;
+    font-size: 11px; color: var(--text-secondary); margin-bottom: 22px;
+  }
+  .player-controls {
+    display: flex; align-items: center; justify-content: space-between; padding: 0 8px;
+  }
+  .play-fab {
+    width: 62px; height: 62px; border-radius: 50%;
+    background: var(--primary); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 700;
+    box-shadow: 0 10px 24px var(--glow);
+  }
+  .ctrl-icon { font-size: 18px; color: var(--text); opacity: 0.9; }
+
+  /* Playlist WOW UI & Settings */
+  .playlist-card {
+    background: var(--surface);
+    border: 1px solid var(--floating-border);
+    border-radius: 18px;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+  .bar-bg {
+    height: 6px; border-radius: 999px; background: var(--surface-elevated); overflow: hidden; margin: 8px 0;
+  }
+  .bar-fill { height: 100%; background: var(--primary); border-radius: 999px; }
+  .action-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip-btn {
+    font-size: 11px; font-weight: 600;
+    padding: 6px 10px; border-radius: 10px;
+    background: var(--surface-elevated); color: var(--text);
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <span class="toolbar-title">SounDo 1.2 Design Gate</span>
+    <button class="btn-pill active" onclick="setTheme('dark', this)">Dark (#FF6B2C)</button>
+    <button class="btn-pill" onclick="setTheme('light', this)">Light (#FF6B2C)</button>
+    <button class="btn-pill" onclick="setTheme('mint', this)">Mint (#00C896)</button>
+    <button class="btn-pill" id="wf-toggle" onclick="toggleSeekbar()">Waveform ↔ Fallback Seekbar</button>
+  </div>
+
+  <div class="phones-grid">
+    <!-- Screen 1: Search & Progressive Results -->
+    <div class="phone-wrap">
+      <div class="phone-label">1. Search / Progressive Results</div>
+      <div class="phone">
+        <div class="status-bar"><span>20:35</span><span>5G 94%</span></div>
+        <div class="screen-body">
+          <div class="header">
+            <div><h1>СаунДо</h1></div>
+            <div class="icon-btn">⚙</div>
+          </div>
+          <div class="segmented">
+            <div class="seg-item active">Поиск</div>
+            <div class="seg-item">Ссылка</div>
+          </div>
+          <div class="search-card">
+            <span class="search-text">madk1d ветер</span>
+            <span style="color:var(--text-secondary)">✕</span>
+          </div>
+          <div class="primary-btn">Найти трек</div>
+          <div class="progressive-badge">● Hitmo готов · ждём SoundCloud…</div>
+          <div class="track-row">
+            <div class="art">MK</div>
+            <div class="track-info">
+              <div class="track-title">Ветер</div>
+              <div class="track-meta">madk1d · 2:30</div>
+            </div>
+            <span class="src-chip">SC</span>
+          </div>
+          <div class="track-row">
+            <div class="art alt">MK</div>
+            <div class="track-info">
+              <div class="track-title">Ветер (Slowed + Reverb)</div>
+              <div class="track-meta">madk1d · 3:08</div>
+            </div>
+            <span class="src-chip">HM</span>
+          </div>
+          <div class="track-row">
+            <div class="art mint">RT</div>
+            <div class="track-info">
+              <div class="track-title">Ветер (Live Acoustic)</div>
+              <div class="track-meta">madk1d · 2:45</div>
+            </div>
+            <span class="src-chip">RT</span>
+          </div>
+        </div>
+        <div class="floating-stack">
+          <div class="mini-player">
+            <div class="art" style="width:40px;height:40px;border-radius:10px">MK</div>
+            <div class="track-info">
+              <div class="track-title">Ветер</div>
+              <div class="track-meta">madk1d</div>
+            </div>
+            <span style="font-size:16px;padding:0 6px">❚❚</span>
+            <div class="mini-progress"></div>
+          </div>
+          <div class="floating-nav">
+            <div class="nav-pill active">Скачать</div>
+            <div class="nav-pill">Файлы</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 2: Fullscreen Atmospheric Player + Waveform -->
+    <div class="phone-wrap">
+      <div class="phone-label">2. Atmospheric Player + Real Waveform</div>
+      <div class="phone">
+        <div class="player-glow"></div>
+        <div class="status-bar"><span>20:35</span><span>5G 94%</span></div>
+        <div class="screen-body" style="padding-bottom:24px;">
+          <div class="drag-handle"></div>
+          <div class="full-art">🎧</div>
+          <div class="player-titles">
+            <h2>Starlit Reverie</h2>
+            <p>Budiarti × Lil magrib</p>
+          </div>
+          <div class="waveform-box" id="waveform-box"></div>
+          <div class="seekbar-fallback" id="seekbar-fallback">
+            <div class="fill"><div class="thumb"></div></div>
+          </div>
+          <div class="time-row"><span>1:12</span><span>-1:44</span></div>
+          <div class="player-controls">
+            <span class="ctrl-icon">⇄</span>
+            <span class="ctrl-icon">⏮</span>
+            <div class="play-fab">❚❚</div>
+            <span class="ctrl-icon">⏭</span>
+            <span class="ctrl-icon">☰</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 3: Library & Multi-Selection -->
+    <div class="phone-wrap">
+      <div class="phone-label">3. Library & Multi-Selection</div>
+      <div class="phone">
+        <div class="status-bar"><span>20:35</span><span>5G 94%</span></div>
+        <div class="screen-body">
+          <div class="header">
+            <div>
+              <h1>Моя музыка</h1>
+              <div class="sub">Треков: 193</div>
+            </div>
+            <div class="icon-btn">⇅</div>
+          </div>
+          <div class="segmented">
+            <div class="seg-item active">Треки</div>
+            <div class="seg-item">Плейлисты</div>
+            <div class="seg-item">Исполнители</div>
+          </div>
+          <div class="track-row selected">
+            <div class="art">✓</div>
+            <div class="track-info">
+              <div class="track-title">Starlit Reverie</div>
+              <div class="track-meta">Budiarti · 2:56</div>
+            </div>
+          </div>
+          <div class="track-row">
+            <div class="art alt">MC</div>
+            <div class="track-info">
+              <div class="track-title">Midnight Confessions</div>
+              <div class="track-meta">Alexiao · 3:18</div>
+            </div>
+          </div>
+          <div class="playlist-card">
+            <div style="font-size:13px;font-weight:700;">Плейлист · 12 из 18 · осталось 6</div>
+            <div class="bar-bg"><div class="bar-fill" style="width:66%"></div></div>
+            <div style="font-size:12px;color:var(--text-secondary)">⚡ 2.4 MB/s · 3.1 / 4.8 MB · ETA 2s</div>
+            <div class="action-chips">
+              <span class="chip-btn">Пауза</span>
+              <span class="chip-btn">Пропустить</span>
+              <span class="chip-btn">Отменить</span>
+            </div>
+          </div>
+        </div>
+        <div class="floating-stack">
+          <div class="floating-nav">
+            <div class="nav-pill">Скачать</div>
+            <div class="nav-pill active">Файлы</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const peaks = [18,32,48,70,88,62,40,76,94,82,55,34,64,90,98,74,50,68,85,60,42,78,92,66,44,30,58,84,72,48,36,62,80,52,28,22];
+  const wf = document.getElementById('waveform-box');
+  peaks.forEach((p, idx) => {
+    const bar = document.createElement('div');
+    bar.className = 'wf-bar' + (idx < 16 ? ' played' : '');
+    bar.style.height = p + '%';
+    wf.appendChild(bar);
+  });
+
+  function setTheme(theme, btn) {
+    document.body.className = theme === 'dark' ? '' : 'theme-' + theme;
+    document.querySelectorAll('.toolbar .btn-pill').forEach(b => {
+      if (b.id !== 'wf-toggle') b.classList.remove('active');
+    });
+    btn.classList.add('active');
+  }
+
+  let fallback = false;
+  function toggleSeekbar() {
+    fallback = !fallback;
+    document.getElementById('waveform-box').style.display = fallback ? 'none' : 'flex';
+    document.getElementById('seekbar-fallback').style.display = fallback ? 'block' : 'none';
+  }
+</script>
+</body>
+</html>
