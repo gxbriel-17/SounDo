@@ -857,6 +857,9 @@ object PlayerRepository {
                     val success = runCatching { writePersistenceRequest(request) }
                         .onFailure { AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_FAILED: ${it.message}", it) }
                         .getOrDefault(false)
+                    if (!success && request.completion == null) {
+                        AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_FAILED: preferences write was not committed")
+                    }
                     request.completion?.complete(success)
                 }
             }
