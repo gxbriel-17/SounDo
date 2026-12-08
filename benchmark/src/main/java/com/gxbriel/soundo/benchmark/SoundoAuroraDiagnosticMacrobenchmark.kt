@@ -78,9 +78,17 @@ class SoundoAuroraDiagnosticMacrobenchmark {
         val resourceName = if (english == "Library") "library" else "home_tab"
         val resourceId = targetContext.resources.getIdentifier(resourceName, "string", TARGET_PACKAGE)
         val localizedLabel = if (resourceId != 0) targetContext.getString(resourceId) else russian
-        val item: UiObject2? = device.findObject(By.desc(russian))
-            ?: device.findObject(By.desc(localizedLabel))
-            ?: device.findObject(By.desc(english))
+        val selectors = listOf(
+            By.desc(russian),
+            By.text(russian),
+            By.desc(localizedLabel),
+            By.text(localizedLabel),
+            By.desc(english),
+            By.text(english),
+        )
+        val item: UiObject2? = selectors.firstNotNullOfOrNull { selector ->
+            device.wait(Until.findObject(selector), UI_TIMEOUT_MS)
+        }
         checkNotNull(item) { "Navigation item not found: $russian / $english" }.click()
         device.waitForIdle(UI_TIMEOUT_MS)
     }
