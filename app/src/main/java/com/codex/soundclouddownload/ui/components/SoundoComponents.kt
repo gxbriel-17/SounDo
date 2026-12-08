@@ -385,14 +385,14 @@ fun SoundoBottomNavigationBar(
         ) {
             val totalWidth = maxWidth
             val segmentWidth = totalWidth / items.size
-            val animatedOffset by animateDpAsState(
+            val animatedOffset = animateDpAsState(
                 targetValue = segmentWidth * selectedIndex,
                 animationSpec = SoundoMotion.FluidPillSpring,
                 label = "bottomNavOffset",
             )
             Box(
                 modifier = Modifier
-                    .offset(x = animatedOffset)
+                    .offset { IntOffset(animatedOffset.value.roundToPx(), 0) }
                     .width(segmentWidth)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(SoundoRadius.pill))
@@ -401,7 +401,7 @@ fun SoundoBottomNavigationBar(
             Row(modifier = Modifier.fillMaxWidth()) {
                 items.forEachIndexed { index, item ->
                     val selected = index == selectedIndex
-                    val iconScale by animateFloatAsState(
+                    val iconScale = animateFloatAsState(
                         targetValue = if (selected) 1.06f else 1.0f,
                         animationSpec = SoundoMotion.NormalFloatSpec,
                         label = "bottomNavIconScale$index",
@@ -433,7 +433,11 @@ fun SoundoBottomNavigationBar(
                                 tint = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
                                 modifier = Modifier
                                     .size(22.dp)
-                                    .scale(iconScale),
+                                    .graphicsLayer {
+                                        val s = iconScale.value
+                                        scaleX = s
+                                        scaleY = s
+                                    },
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
