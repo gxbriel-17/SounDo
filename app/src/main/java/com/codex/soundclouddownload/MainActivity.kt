@@ -646,7 +646,8 @@ private fun DownloadScreen(
     LaunchedEffect(calibrationState.isComplete) {
         if (calibrationState.isComplete) {
             currentNetworkProfileId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                NetworkFingerprint.cachedOrCompute(context).profileId
+                NetworkFingerprint.invalidateCache()
+                NetworkFingerprint.fromContext(context).profileId
             }
             SoundoHaptics.success(view)
             delay(3200L)
@@ -781,7 +782,7 @@ private fun DownloadScreen(
         // the IME is open, while still adapting to non-IME height changes.
         val imeBottomPx = WindowInsets.ime.getBottom(density)
         var stableViewportHeight by remember(maxWidth) { mutableStateOf(maxHeight) }
-        if (imeBottomPx == 0 && maxHeight != stableViewportHeight) {
+        if (imeBottomPx == 0 && maxHeight != stableViewportHeight && maxHeight >= stableViewportHeight * 0.85f) {
             stableViewportHeight = maxHeight
         }
         val viewportHeight = stableViewportHeight
