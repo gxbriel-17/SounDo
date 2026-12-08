@@ -7,14 +7,14 @@ import kotlinx.coroutines.flow.asSharedFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ConcurrentLinkedQueue
 
 object AppLogger {
     private const val TAG = "SounDo"
     private const val MAX_LOGS = 500
 
-    private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
-    private val logBuffer = ConcurrentLinkedQueue<String>()
+    private val timeFormat = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
+    private val logLock = Any()
+    private val logBuffer = ArrayDeque<String>(MAX_LOGS)
     private val _logFlow = MutableSharedFlow<String>(extraBufferCapacity = 100)
     val logFlow: SharedFlow<String> = _logFlow.asSharedFlow()
 
@@ -47,19 +47,23 @@ object AppLogger {
     }
 
     private fun appendLog(level: String, tag: String, message: String) {
-        val timestamp = timeFormat.format(Date())
+        val timestamp = timeFormat.get()?.format(Date()).orEmpty()
         val entry = "[$timestamp] [$level/$tag] $message"
-        logBuffer.add(entry)
-        while (logBuffer.size > MAX_LOGS) {
-            logBuffer.poll()
+        synchronized(logLock) {
+            if (logBuffer.size >= MAX_LOGS) {
+                logBuffer.removeFirst()
+            }
+            logBuffer.addLast(entry)
         }
         _logFlow.tryEmit(entry)
     }
 
-    fun getLogs(): List<String> = logBuffer.toList()
+    fun getLogs(): List<String> = synchronized(logLock) { logBuffer.toList() }
 
     fun clear() {
-        logBuffer.clear()
+        synchronized(logLock) {
+            logBuffer.clear()
+        }
     }
 }
 

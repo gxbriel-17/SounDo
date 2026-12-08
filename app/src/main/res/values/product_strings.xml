@@ -21,6 +21,7 @@
     <string name="queue_move_down">Переместить ниже</string>
     <string name="queue_remove">Убрать из очереди</string>
     <string name="clear_action">Очистить</string>
+    <string name="queue_clear_failed">Не удалось надёжно сохранить очистку очереди</string>
     <string name="player_sleep_description">Воспроизведение остановится по истечении выбранного времени</string>
     <string name="player_timer_minutes">%1$d мин</string>
     <string name="player_timer_cancel">Отключить таймер сна</string>

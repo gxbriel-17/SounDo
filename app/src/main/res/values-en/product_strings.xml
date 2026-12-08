@@ -21,6 +21,7 @@
     <string name="queue_move_down">Move down</string>
     <string name="queue_remove">Remove from queue</string>
     <string name="clear_action">Clear</string>
+    <string name="queue_clear_failed">Could not save the cleared queue</string>
     <string name="player_sleep_description">Playback will stop after the selected time</string>
     <string name="player_timer_minutes">%1$d min</string>
     <string name="player_timer_cancel">Turn off sleep timer</string>
