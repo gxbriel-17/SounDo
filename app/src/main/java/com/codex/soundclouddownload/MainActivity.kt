@@ -4101,7 +4101,11 @@ private fun ExpandedPlayerContent(
                     val queueArtSizePx = with(LocalDensity.current) { 44.dp.roundToPx() }
                     val queueImageLoader = rememberSoundoArtworkImageLoader(playerState.currentTrack?.artworkUri?.toString())
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s), modifier = Modifier.weight(1f, fill = false).heightIn(max = 420.dp)) {
-                        itemsIndexed(playerState.queue, key = { _, item -> item.id }) { index, item ->
+                        itemsIndexed(
+                            items = playerState.queue,
+                            key = { _, item -> item.id },
+                            contentType = { _, _ -> "queue_track" },
+                        ) { index, item ->
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(SoundoRadius.small),
