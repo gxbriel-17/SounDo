@@ -20,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +30,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,7 +46,19 @@ object PlayerRepository {
     private const val KEY_PLAY_NEXT = "play_next_id"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val persistenceRequests = Channel<QueuePersistenceRequest>(Channel.UNLIMITED)
+    private val persistenceRequests = QueuePersistenceMailbox<QueuePersistenceRequest> { request ->
+        request.writeCursor && !request.writeQueue && !request.writeModes &&
+            request.metadataPatch == null && request.artworkPatch == null && request.pruneUri == null &&
+            request.completion == null
+    }
+    private val persistenceProcessor = QueuePersistenceProcessor<QueuePersistenceRequest>(
+        isBarrier = { it.barrier },
+        write = { request ->
+            runCatching { writePersistenceRequest(request) }
+                .onFailure { AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_FAILED: ${it.message}", it) }
+                .getOrDefault(false)
+        },
+    )
     private val persistenceWorkerLock = Any()
     private var persistenceWorker: Job? = null
     private val _state = MutableStateFlow(PlayerUiState())
@@ -83,6 +93,7 @@ object PlayerRepository {
     private var requestedNextTrackId: String? = null
     private var lastProgressPersistElapsedMs = 0L
     private var lastPersistedIndex = -1
+    private val queueRestoreGuard = QueueRestoreGuard()
     private var sleepTimerJob: Job? = null
 
     private data class QueuePersistenceRequest(
@@ -99,6 +110,7 @@ object PlayerRepository {
         val metadataPatch: QueueMetadataPatch? = null,
         val artworkPatch: QueueArtworkPatch? = null,
         val pruneUri: String? = null,
+        val barrier: Boolean = false,
         val completion: CompletableDeferred<Boolean>? = null,
     )
 
@@ -159,6 +171,7 @@ object PlayerRepository {
 
     fun playTrack(context: Context, track: PlayableTrack, queueTracks: List<PlayableTrack> = listOf(track)) {
         if (queueTracks.isEmpty() || queueTracks.none { it.id == track.id }) return
+        invalidateQueueRestore()
         connect(context)
         val queueSnapshot = queueTracks.toList()
         val startIndex = queueSnapshot.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
@@ -184,6 +197,7 @@ object PlayerRepository {
 
     fun playQueue(context: Context, tracks: List<PlayableTrack>, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
+        invalidateQueueRestore()
         connect(context)
         // Media3 owns shuffle order; the timeline and the visible/saved queue share indices.
         val nextQueue = tracks.toList()
@@ -263,6 +277,7 @@ object PlayerRepository {
     }
 
     fun stop() {
+        invalidateQueueRestore()
         playRequestJob?.cancel()
         controller?.let { player ->
             // Persist the queue and position *before* clearing them so the next
@@ -303,6 +318,7 @@ object PlayerRepository {
     }
 
     private fun resetConnection() {
+        invalidateQueueRestore()
         controller = null
         connecting = false
         tickerJob?.cancel()
@@ -333,6 +349,7 @@ object PlayerRepository {
         val currentIndex = player.currentMediaItemIndex
         val currentTrack = queue.getOrNull(currentIndex)
         if (currentTrack?.id == trackId) return
+        invalidateQueueRestore()
         originalQueue = originalQueue.filterNot { it.id == trackId }
         queue = queue.filterNot { it.id == trackId }
         if (requestedNextTrackId == trackId) requestedNextTrackId = null
@@ -346,6 +363,7 @@ object PlayerRepository {
     fun moveInQueue(fromIndex: Int, toIndex: Int) {
         val player = controller ?: return
         if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) return
+        invalidateQueueRestore()
         val mutable = queue.toMutableList()
         val item = mutable.removeAt(fromIndex)
         mutable.add(toIndex, item)
@@ -367,6 +385,7 @@ object PlayerRepository {
     }
 
     fun updateTrackMetadata(trackId: String, title: String, artist: String) {
+        invalidateQueueRestore()
         if (queue.none { it.id == trackId }) {
             val context = appContextRef ?: return
             enqueuePersistence(
@@ -397,6 +416,7 @@ object PlayerRepository {
     }
 
     fun updateTrackArtwork(context: Context, trackId: String, artworkUri: Uri) {
+        invalidateQueueRestore()
         if (queue.none { it.id == trackId }) {
             enqueuePersistence(
                 QueuePersistenceRequest(
@@ -425,6 +445,7 @@ object PlayerRepository {
     }
 
     fun clearQueue() {
+        invalidateQueueRestore()
         playRequestJob?.cancel()
         cancelSleepTimer()
         val player = controller
@@ -525,6 +546,7 @@ object PlayerRepository {
     }
 
     fun playNext(track: PlayableTrack, context: Context) {
+        invalidateQueueRestore()
         val player = controller ?: run {
             playTrack(context, track)
             return
@@ -552,6 +574,7 @@ object PlayerRepository {
     }
 
     fun addToQueue(track: PlayableTrack, context: Context) {
+        invalidateQueueRestore()
         val player = controller ?: run {
             playTrack(context, track)
             return
@@ -566,6 +589,7 @@ object PlayerRepository {
     }
 
     fun forgetUnavailableTrack(uri: Uri) {
+        invalidateQueueRestore()
         val removedIndices = queue.indices.filter { queue[it].uri == uri || queue[it].id == uri.toString() }
         val player = controller
         if (player == null || removedIndices.isEmpty()) {
@@ -828,16 +852,13 @@ object PlayerRepository {
     private fun enqueuePersistence(request: QueuePersistenceRequest, synchronous: Boolean = false) {
         ensurePersistenceWorker()
         if (!synchronous) {
-            val result = persistenceRequests.trySend(request)
-            if (result.isFailure) {
-                AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_ENQUEUE_FAILED", result.exceptionOrNull())
-            }
+            persistenceRequests.send(request)
             return
         }
 
         val completion = CompletableDeferred<Boolean>()
-        runBlocking(Dispatchers.IO) {
-            persistenceRequests.send(request.copy(completion = completion))
+        persistenceRequests.send(request.copy(completion = completion))
+        scope.launch(Dispatchers.IO) {
             if (!completion.await()) AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_SYNC_FAILED")
         }
     }
@@ -845,7 +866,7 @@ object PlayerRepository {
     private suspend fun awaitPendingPersistence(context: Context) {
         ensurePersistenceWorker()
         val completion = CompletableDeferred<Boolean>()
-        persistenceRequests.send(QueuePersistenceRequest(context = context, completion = completion))
+        persistenceRequests.send(QueuePersistenceRequest(context = context, barrier = true, completion = completion))
         check(completion.await()) { "Queue persistence barrier failed" }
     }
 
@@ -853,11 +874,10 @@ object PlayerRepository {
         synchronized(persistenceWorkerLock) {
             if (persistenceWorker?.isActive == true) return
             persistenceWorker = scope.launch(Dispatchers.IO) {
-                for (request in persistenceRequests) {
-                    val success = runCatching { writePersistenceRequest(request) }
-                        .onFailure { AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_FAILED: ${it.message}", it) }
-                        .getOrDefault(false)
-                    if (!success && request.completion == null) {
+                while (true) {
+                    val request = persistenceRequests.receive()
+                    val success = persistenceProcessor.process(request)
+                    if (!success && request.completion == null && !request.barrier) {
                         AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_FAILED: preferences write was not committed")
                     }
                     request.completion?.complete(success)
@@ -1004,6 +1024,7 @@ object PlayerRepository {
     private suspend fun restoreQueue(context: Context, player: MediaController) {
         appContextRef = context.applicationContext
         if (player.mediaItemCount > 0) return
+        val restoreRevision = queueRestoreGuard.snapshot()
         // A queue clear, prune or metadata patch may have been queued just before reconnect.
         // Read only after those writes have reached the same ordered persistence worker.
         try {
@@ -1053,7 +1074,7 @@ object PlayerRepository {
             .getOrNull() ?: return
 
         // The player can receive a new queue while preferences are read on IO.
-        if (player.mediaItemCount > 0) return
+        if (player.mediaItemCount > 0 || !queueRestoreGuard.isCurrent(restoreRevision)) return
         originalQueue = payload.tracks
         shuffleEnabled = payload.shuffleEnabled
         repeatMode = payload.repeatMode
@@ -1075,6 +1096,10 @@ object PlayerRepository {
         val index: Int,
         val positionMs: Long,
     )
+
+    private fun invalidateQueueRestore() {
+        queueRestoreGuard.invalidate()
+    }
 
     private fun applyPlaybackModes(player: Player) {
         player.shuffleModeEnabled = shuffleEnabled && requestedNextTrackId == null

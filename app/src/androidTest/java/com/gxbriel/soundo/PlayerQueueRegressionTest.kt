@@ -64,6 +64,7 @@ class PlayerQueueRegressionTest {
             PlayerRepository.moveInQueue(1, 2)
             PlayerRepository.clearQueue()
         }
+        await { JSONArray(saved().getString("queue", "[]")).length() == 0 }
         assertEquals(0, JSONArray(saved().getString("queue", "[]")).length())
         main { PlayerRepository.connect(context) }
         assertQueue(emptyList())
@@ -134,6 +135,7 @@ class PlayerQueueRegressionTest {
 
     @Test fun clearQueueAlsoClearsSavedQueueWithoutController() = withSession {
         main { PlayerRepository.stop(); PlayerRepository.clearQueue() }
+        await { JSONArray(saved().getString("queue", "[]")).length() == 0 }
         assertEquals(0, JSONArray(saved().getString("queue", "[]")).length())
         main { PlayerRepository.connect(context) }
         assertQueue(emptyList())

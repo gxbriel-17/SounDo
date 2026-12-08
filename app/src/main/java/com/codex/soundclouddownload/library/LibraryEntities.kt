@@ -31,6 +31,8 @@ data class TrackEntity(
     val updatedAt: Long,
 )
 
+data class TrackUpdateStamp(val id: String, val updatedAt: Long)
+
 @Immutable
 data class TrackUiModel(
     val id: String,

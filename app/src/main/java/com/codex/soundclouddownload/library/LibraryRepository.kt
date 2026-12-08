@@ -22,6 +22,7 @@ import com.gxbriel.soundo.playback.PlayerRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,7 +40,6 @@ import java.net.URI
 import java.net.Proxy
 import java.security.MessageDigest
 import java.util.LinkedHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ConcurrentHashMap
 
 enum class LibrarySyncState {
@@ -55,11 +55,7 @@ object LibraryRepository {
     private const val KEY_MEDIASTORE_VERSION = "media_store_version"
     private const val KEY_MEDIASTORE_GENERATION = "media_store_generation"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val syncRunning = AtomicBoolean(false)
-    private val syncRequestLock = Any()
-    private var syncRequestScheduled = false
-    private var pendingSyncRequest = false
-    private var pendingForceSync = false
+    private val syncRequests = StorageSyncRequestGate()
     private val filesWithoutEmbeddedArtwork = ConcurrentHashMap.newKeySet<String>()
     private val artworkResolutionCache = object : LinkedHashMap<String, Int>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 256
@@ -67,6 +63,8 @@ object LibraryRepository {
     private val _syncState = MutableStateFlow(LibrarySyncState.NOT_STARTED)
     val syncState: StateFlow<LibrarySyncState> = _syncState.asStateFlow()
     @Volatile private var lastSyncAtMs: Long = 0L
+
+    private enum class StorageSyncPassResult { COMPLETE, SKIPPED, UNSTABLE }
 
     data class DeleteAllAudioResult(
         val foundFiles: Int,
@@ -518,74 +516,62 @@ object LibraryRepository {
 
     fun syncFromStorageAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
-        val shouldStart = synchronized(syncRequestLock) {
-            if (syncRequestScheduled) {
-                pendingSyncRequest = true
-                pendingForceSync = pendingForceSync || force
-                false
-            } else {
-                syncRequestScheduled = true
-                true
-            }
-        }
-        if (!shouldStart) {
+        val workerToken = syncRequests.request(force) ?: run {
             AppLogger.i(TAG, "MEDIASTORE_SYNC_COALESCED force=$force")
             return
         }
-
-        launchSyncWorker(appContext, force)
+        launchSyncWorker(appContext, workerToken)
     }
 
-    private fun launchSyncWorker(context: Context, initialForce: Boolean) {
+    private fun launchSyncWorker(context: Context, workerToken: StorageSyncRequestGate.WorkerToken) {
         scope.launch(Dispatchers.IO) {
-            var forceThisPass = initialForce
-            var bypassCooldown = false
+            var retryDelayMs = 250L
+            var unstableRetryCount = 0
             try {
+                var pass = syncRequests.nextPass(workerToken) ?: return@launch
                 while (true) {
+                    var retryUnstableScan = false
                     try {
                         val now = SystemClock.elapsedRealtime()
-                        if (syncRunning.get()) {
-                            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=true ageMs=${now - lastSyncAtMs}")
-                        } else if (!forceThisPass && !bypassCooldown && now - lastSyncAtMs < SYNC_COOLDOWN_MS) {
+                        if (!pass.force && !pass.bypassCooldown && now - lastSyncAtMs < SYNC_COOLDOWN_MS) {
                             AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false ageMs=${now - lastSyncAtMs}")
-                        } else if (!forceThisPass && !isMediaStoreChanged(context)) {
+                        } else if (!pass.force && !isMediaStoreChanged(context)) {
                             AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED running=false reason=unchanged")
                         } else {
-                            syncFromStorage(context)
+                            retryUnstableScan = performStorageSync(context) == StorageSyncPassResult.UNSTABLE
                         }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
                         AppLogger.e(TAG, "MEDIASTORE_SYNC_FAILED: ${error.message}", error)
+                        retryUnstableScan = true
                     }
 
-                    val nextForce = synchronized(syncRequestLock) {
-                        if (!pendingSyncRequest) {
-                            syncRequestScheduled = false
-                            null
+                    if (retryUnstableScan) {
+                        unstableRetryCount++
+                        if (unstableRetryCount <= 3) {
+                            delay(retryDelayMs)
+                            retryDelayMs = (retryDelayMs * 2).coerceAtMost(4_000L)
                         } else {
-                            pendingSyncRequest = false
-                            pendingForceSync.also { pendingForceSync = false }
+                            // Keep the old checkpoint so the next lifecycle/request detects it,
+                            // but stop a tight retry loop during continuous external mutations.
+                            lastSyncAtMs = SystemClock.elapsedRealtime() - SYNC_COOLDOWN_MS
+                            AppLogger.w(TAG, "MEDIASTORE_SYNC_RETRY_DEFERRED attempts=$unstableRetryCount")
                         }
-                    } ?: return@launch
-                    forceThisPass = nextForce
-                    // A request received during the scan must check the MediaStore generation
-                    // again even when the previous scan just updated the cooldown timestamp.
-                    bypassCooldown = true
-                }
-            } finally {
-                val restartForce = synchronized(syncRequestLock) {
-                    if (!syncRequestScheduled) {
-                        null
-                    } else if (!pendingSyncRequest) {
-                        syncRequestScheduled = false
-                        null
                     } else {
-                        pendingSyncRequest = false
-                        pendingForceSync.also { pendingForceSync = false }
+                        retryDelayMs = 250L
+                        unstableRetryCount = 0
                     }
+                    pass = syncRequests.nextPass(
+                        workerToken,
+                        retryUnstableScan = retryUnstableScan && unstableRetryCount <= 3,
+                    ) ?: return@launch
                 }
-                if (restartForce != null) launchSyncWorker(context, restartForce)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                syncRequests.recoverCancelledWorker(workerToken)?.let { replacement ->
+                    launchSyncWorker(context, replacement)
+                }
+                throw cancelled
             }
         }
     }
@@ -666,19 +652,29 @@ object LibraryRepository {
         }
     }
 
-    suspend fun syncFromStorage(context: Context) = withContext(Dispatchers.IO) {
-        if (!syncRunning.compareAndSet(false, true)) {
-            AppLogger.i(TAG, "MEDIASTORE_SYNC_SKIPPED already_running")
-            return@withContext
-        }
+    private suspend fun performStorageSync(context: Context): StorageSyncPassResult = withContext(Dispatchers.IO) {
         _syncState.value = LibrarySyncState.SYNCING
         val startMs = SystemClock.elapsedRealtime()
+        val scanStartedAtMs = System.currentTimeMillis()
         var syncCompleted = false
+        var result = StorageSyncPassResult.SKIPPED
         try {
+            val scanSnapshot = captureMediaStoreSnapshot(context)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && scanSnapshot == null) {
+                AppLogger.w(TAG, "MEDIASTORE_SYNC_RETRY reason=snapshot_unavailable_before_scan")
+                result = StorageSyncPassResult.UNSTABLE
+                return@withContext result
+            }
             val scan = StorageManager.scanSavedAudioFilesForLibrary(context)
             if (!scan.isComplete) {
                 AppLogger.w(TAG, "MEDIASTORE_SYNC_SKIPPED reason=${scan.failureReason ?: "incomplete_scan"}; library left unchanged")
-                return@withContext
+                result = StorageSyncPassResult.UNSTABLE
+                return@withContext result
+            }
+            if (!isScanSnapshotCurrent(context, scanSnapshot)) {
+                AppLogger.w(TAG, "MEDIASTORE_SYNC_RETRY reason=mediasource_changed_during_query")
+                result = StorageSyncPassResult.UNSTABLE
+                return@withContext result
             }
             val files = scan.files
             val playlists = StorageManager.listSavedPlaylists(context)
@@ -720,16 +716,25 @@ object LibraryRepository {
                     existing.sourceUrl != track.sourceUrl ||
                     existing.downloadState != track.downloadState
             }
-            if (tracksToUpsert.isNotEmpty()) {
-                libraryDao.upsertTracks(tracksToUpsert)
-            }
-            val existingIds = existingTracks.map { it.id }.toSet()
             val currentIds = tracks.map { it.id }.toSet()
-            val idsToDelete = tracksMissingFromStorageScan(existingIds, currentIds, scan.isComplete)
-            if (idsToDelete.isNotEmpty()) {
-                if (currentIds.isEmpty()) libraryDao.deleteAllTracks()
-                else libraryDao.deleteTracksNotIn(currentIds.toList())
+            val idsToDelete = tracksMissingFromStorageScan(
+                existingTrackUpdatedAt = existingTracks.associate { it.id to it.updatedAt },
+                scannedTrackIds = currentIds,
+                scanComplete = scan.isComplete,
+                scanStartedAtMs = scanStartedAtMs,
+            )
+            if (!isScanSnapshotCurrent(context, scanSnapshot)) {
+                AppLogger.w(TAG, "MEDIASTORE_SYNC_RETRY reason=mediasource_changed_before_reconcile")
+                result = StorageSyncPassResult.UNSTABLE
+                return@withContext result
             }
+            // Room serializes this transaction with download upserts. Rows written after the
+            // scan began are protected by updatedAt even if they were absent from the query.
+            val deletedTrackCount = libraryDao.reconcileStorageScan(
+                tracksToUpsert,
+                currentIds.toList(),
+                scanStartedAtMs,
+            )
 
             val existingPlaylists = libraryDao.getPlaylists().associateBy { it.id }
             val playlistEntities = mutableListOf<PlaylistEntity>()
@@ -748,16 +753,22 @@ object LibraryRepository {
             val artworkCount = tracks.count { t: TrackEntity -> !t.artworkUrl.isNullOrBlank() }
             AppLogger.i(
                 TAG,
-                "MEDIASTORE_SYNC_END totalMs=${SystemClock.elapsedRealtime() - startMs} files=${files.size} tracks=${tracks.size} upserted=${tracksToUpsert.size} deleted=${idsToDelete.size} durations=$durationCount artworkUrls=$artworkCount",
+                "MEDIASTORE_SYNC_END totalMs=${SystemClock.elapsedRealtime() - startMs} files=${files.size} tracks=${tracks.size} upserted=${tracksToUpsert.size} deleted=$deletedTrackCount candidates=${idsToDelete.size} durations=$durationCount artworkUrls=$artworkCount",
             )
             cacheArtworkForSyncedItems(context, tracks, playlists.map { it.toEntity(null) })
-            updateMediaStoreSnapshot(context)
+            if (!isScanSnapshotCurrent(context, scanSnapshot)) {
+                AppLogger.w(TAG, "MEDIASTORE_SYNC_RETRY reason=mediasource_changed_during_reconcile")
+                result = StorageSyncPassResult.UNSTABLE
+                return@withContext result
+            }
+            if (scanSnapshot != null) updateMediaStoreSnapshot(context, scanSnapshot)
             syncCompleted = true
+            result = StorageSyncPassResult.COMPLETE
         } finally {
             if (syncCompleted) lastSyncAtMs = SystemClock.elapsedRealtime()
-            syncRunning.set(false)
             _syncState.value = LibrarySyncState.READY
         }
+        result
     }
 
     fun extractDurationMs(context: Context, uri: Uri): Long {
@@ -1141,22 +1152,35 @@ object LibraryRepository {
     private fun isMediaStoreChanged(context: Context): Boolean {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return true
         return runCatching {
-            val version = MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val generation = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val current = captureMediaStoreSnapshot(context) ?: return@runCatching true
             val prefs = context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
             val storedVersion = prefs.getString(KEY_MEDIASTORE_VERSION, null)
             val storedGeneration = prefs.getLong(KEY_MEDIASTORE_GENERATION, -1L)
-            storedVersion != version || storedGeneration != generation
+            storedVersion != current.version || storedGeneration != current.generation
         }.getOrDefault(true)
     }
 
-    private fun updateMediaStoreSnapshot(context: Context) {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
+    private fun captureMediaStoreSnapshot(context: Context): MediaStoreGenerationSnapshot? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return null
+        return runCatching {
+            MediaStoreGenerationSnapshot(
+                version = MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                generation = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY),
+            )
+        }.getOrNull()
+    }
+
+    private fun isScanSnapshotCurrent(context: Context, scanSnapshot: MediaStoreGenerationSnapshot?): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return true
+        return mediaStoreSnapshotStillMatches(scanSnapshot, captureMediaStoreSnapshot(context))
+    }
+
+    private fun updateMediaStoreSnapshot(context: Context, snapshot: MediaStoreGenerationSnapshot) {
         runCatching {
             context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_MEDIASTORE_VERSION, MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL_PRIMARY))
-                .putLong(KEY_MEDIASTORE_GENERATION, MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY))
+                .putString(KEY_MEDIASTORE_VERSION, snapshot.version)
+                .putLong(KEY_MEDIASTORE_GENERATION, snapshot.generation)
                 .apply()
         }
     }
