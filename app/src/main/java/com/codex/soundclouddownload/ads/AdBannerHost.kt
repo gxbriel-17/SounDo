@@ -66,6 +66,9 @@ fun AdBannerHost(
             }
             },
             update = { },
+            onRelease = { adView ->
+                runCatching { adView.destroy() }
+            },
         )
     }
 }
