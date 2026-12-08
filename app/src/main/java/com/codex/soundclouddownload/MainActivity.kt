@@ -513,10 +513,23 @@ private fun SoundoApp() {
         }
         var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
         var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
+        val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+        val requestNotificationPermissionIfNeeded = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                val prefs = context.getSharedPreferences("soundo_permissions", android.content.Context.MODE_PRIVATE)
+                if (!prefs.getBoolean("asked_post_notifications", false)) {
+                    prefs.edit().putBoolean("asked_post_notifications", true).apply()
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
         val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
                 LibraryRepository.syncFromStorageAsync(context, force = true)
             }
+            requestNotificationPermissionIfNeeded()
         }
 
         DisposableEffect(view, context) {
@@ -542,10 +555,12 @@ private fun SoundoApp() {
 
         LaunchedEffect(Unit) {
             withFrameNanos { }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED
-            ) {
-                audioPermissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    audioPermissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
+                } else {
+                    requestNotificationPermissionIfNeeded()
+                }
             }
         }
 
