@@ -80,6 +80,22 @@ class GlobalSearchMergerTest {
     }
 
     @Test
+    fun durationDeduplicationRemainsAcceptedOnlyAndNonTransitive() {
+        val first = item("first", SearchSource.HITMO, "Song", "Artist", 180_000L)
+        val nearFirst = item("near-first", SearchSource.SOUNDCLOUD, "Song", "Artist", 185_000L)
+        val nearRejected = item("near-rejected", SearchSource.RUTUBE, "Song", "Artist", 190_000L)
+
+        val merged = GlobalSearchMerger.mergeAndRank(
+            query = "Artist Song",
+            providerResults = listOf(listOf(first, nearFirst, nearRejected)),
+        )
+
+        // The middle candidate is rejected against the first. It must not become a
+        // comparison anchor that also removes the third candidate.
+        assertEquals(listOf("first", "near-rejected"), merged.map { it.id })
+    }
+
+    @Test
     fun progressiveCallbacksRemainOnCallingThread() = runBlocking {
         val callingThread = Thread.currentThread()
         val states = mutableListOf<TrackSearchState>()
