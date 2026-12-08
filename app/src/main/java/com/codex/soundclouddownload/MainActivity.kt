@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -146,6 +147,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -168,7 +170,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
@@ -333,15 +337,21 @@ private data class ArtistUiModel(
 class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
-        PlayerRepository.connect(this)
+        trace("SounDo:MainOnStartConnect") {
+            PlayerRepository.connect(this)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        consumeSharedText(intent)
-        lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
-        setContent {
-            SoundoApp()
+        trace("SounDo:MainOnCreate") {
+            super.onCreate(savedInstanceState)
+            consumeSharedText(intent)
+            lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
+            trace("SounDo:MainSetContent") {
+                setContent {
+                    SoundoApp()
+                }
+            }
         }
     }
 
@@ -368,8 +378,12 @@ class MainActivity : AppCompatActivity() {
 private fun SoundoApp() {
     val context = LocalContext.current
     val view = LocalView.current
-    val language by SettingsRepository.language(context).collectAsState(initial = SettingsRepository.LANGUAGE_RU)
-    val persistedTheme by SettingsRepository.theme(context).collectAsState(initial = SettingsRepository.THEME_DARK)
+    val languageState = SettingsRepository.language(context).collectAsState(initial = null)
+    val persistedThemeState = SettingsRepository.theme(context).collectAsState(initial = null)
+    val settingsLoaded = languageState.value != null && persistedThemeState.value != null
+    val language = languageState.value ?: SettingsRepository.LANGUAGE_RU
+    val persistedTheme = persistedThemeState.value ?: SettingsRepository.THEME_DARK
+    ReportDrawnWhen { settingsLoaded }
     val themeMode = when (persistedTheme) {
         SettingsRepository.THEME_LIGHT -> AppThemeMode.Light
         SettingsRepository.THEME_MINT -> AppThemeMode.Mint
@@ -3620,17 +3634,27 @@ private fun UnifiedPlayerHost(
             .coerceAtLeast(0f)
         val expandedTopPx = 0f
         val offsetY = remember { Animatable(collapsedTopPx) }
+        val horizontalPaddingMaxPx = with(density) { SoundoSpacing.l.toPx() }
+        val dragDeltas = remember { kotlinx.coroutines.channels.Channel<Float>(kotlinx.coroutines.channels.Channel.UNLIMITED) }
+
+        LaunchedEffect(expandedTopPx, collapsedTopPx) {
+            for (firstDelta in dragDeltas) {
+                var current = offsetY.value
+                var pending = firstDelta
+                while (true) {
+                    current = if (current + pending < expandedTopPx) {
+                        expandedTopPx + (current + pending - expandedTopPx) * 0.25f
+                    } else {
+                        (current + pending).coerceAtMost(collapsedTopPx)
+                    }
+                    pending = dragDeltas.tryReceive().getOrNull() ?: break
+                }
+                offsetY.snapTo(current)
+            }
+        }
 
         val draggableState = rememberDraggableState { delta ->
-            scope.launch {
-                val current = offsetY.value
-                val newOffset = if (current + delta < expandedTopPx) {
-                    expandedTopPx + (current + delta - expandedTopPx) * 0.25f
-                } else {
-                    (current + delta).coerceAtMost(collapsedTopPx)
-                }
-                offsetY.snapTo(newOffset)
-            }
+            dragDeltas.trySend(delta)
         }
 
         LaunchedEffect(presentationState) {
@@ -3649,7 +3673,11 @@ private fun UnifiedPlayerHost(
             }
         }
 
-        val isExpandedOrMoving = presentationState == PlayerPresentationState.EXPANDED || offsetY.value < collapsedTopPx - 2f
+        val isExpandedOrMoving by remember(presentationState, collapsedTopPx) {
+            derivedStateOf {
+                presentationState == PlayerPresentationState.EXPANDED || offsetY.value < collapsedTopPx - 2f
+            }
+        }
 
         // Dark scrim background - only active when expanding or expanded
         if (isExpandedOrMoving) {
@@ -3676,14 +3704,27 @@ private fun UnifiedPlayerHost(
                 .fillMaxWidth()
                 .then(
                     if (isExpandedOrMoving) {
-                        val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                            ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                        }
                         Modifier
                             .fillMaxHeight()
-                            .padding(horizontal = SoundoSpacing.l * collapsedFrac)
-                            .offset { IntOffset(0, offsetY.value.roundToInt()) }
+                            .layout { measurable, constraints ->
+                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                                }
+                                val horizontalPadPx = (horizontalPaddingMaxPx * collapsedFrac)
+                                    .roundToInt()
+                                    .coerceAtLeast(0)
+                                val targetWidth = (constraints.maxWidth - horizontalPadPx * 2).coerceAtLeast(0)
+                                val placeable = measurable.measure(
+                                    constraints.copy(minWidth = targetWidth, maxWidth = targetWidth)
+                                )
+                                layout(constraints.maxWidth, placeable.height) {
+                                    placeable.placeRelative(horizontalPadPx, offsetY.value.roundToInt())
+                                }
+                            }
                             .graphicsLayer {
+                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                                }
                                 val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
                                 val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
                                 val radiusPx = SoundoRadius.large.toPx()
@@ -3832,6 +3873,11 @@ private fun UnifiedPlayerHost(
                     (SoundoPlayerHeaderHeight + SoundoPlayerArtworkSpacing).toPx()
                 }
 
+                val artworkPlaceholderStart = SoundoColors.primaryContainer
+                val artworkPlaceholderEnd = SoundoColors.surfaceStrong
+                val artworkPlaceholderBrush = remember(artworkPlaceholderStart, artworkPlaceholderEnd) {
+                    Brush.linearGradient(listOf(artworkPlaceholderStart, artworkPlaceholderEnd))
+                }
                 Box(
                     modifier = Modifier
                         .offset {
@@ -3845,13 +3891,19 @@ private fun UnifiedPlayerHost(
 
                             IntOffset(curX.roundToInt(), curY.roundToInt())
                         }
-                        .size(with(density) {
+                        .layout { measurable, _ ->
                             val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                 ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                             }
                             val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-                            (smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac).toDp()
-                        })
+                            val curSizePx = (smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac)
+                                .roundToInt()
+                                .coerceAtLeast(1)
+                            val placeable = measurable.measure(Constraints.fixed(curSizePx, curSizePx))
+                            layout(curSizePx, curSizePx) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
                         .graphicsLayer {
                             val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                 ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
@@ -3863,7 +3915,7 @@ private fun UnifiedPlayerHost(
                             clip = true
                             shadowElevation = 8.dp.toPx() * expandedFrac
                         }
-                        .background(Brush.linearGradient(listOf(SoundoColors.primaryContainer, SoundoColors.surfaceStrong))),
+                        .background(artworkPlaceholderBrush),
                     contentAlignment = Alignment.Center,
                 ) {
                     // Keep a themed placeholder visible for missing or failed artwork, including offline.
@@ -3912,16 +3964,17 @@ private fun MiniPlayerProgressBar(
     fallbackDurationMs: Long,
     modifier: Modifier = Modifier,
 ) {
-    val progressState by PlayerRepository.playerProgressState.collectAsState()
-    val duration = if (progressState.durationMs > 0L) progressState.durationMs else fallbackDurationMs
-    val miniProgress = if (duration > 0L) {
-        (progressState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-    } else 0f
+    val progressState = PlayerRepository.playerProgressState.collectAsState()
     val trackColor = SoundoColors.surfaceElevated
     val activeColor = SoundoColors.primary
 
     Box(
         modifier = modifier.drawBehind {
+            val state = progressState.value
+            val duration = if (state.durationMs > 0L) state.durationMs else fallbackDurationMs
+            val miniProgress = if (duration > 0L) {
+                (state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+            } else 0f
             drawRect(color = trackColor)
             if (miniProgress > 0f) {
                 drawRect(
