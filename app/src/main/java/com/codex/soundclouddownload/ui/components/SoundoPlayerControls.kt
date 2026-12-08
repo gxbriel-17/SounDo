@@ -242,22 +242,18 @@ fun SoundoPlayerControls(
                 Column(Modifier.padding(top = 8.dp)) {
                     key(track.id) {
                         val context = LocalContext.current
-                        var waveformPeaks by remember(track.id, track.uri, track.waveformUrl) {
-                            val remoteCached = WaveformRepository.getCachedSync(track.id, track.waveformUrl)
-                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri)
-                            mutableStateOf((remoteCached ?: localCached)?.let(WaveformPeaks::copyOf))
+                        var waveformPeaks by remember(track.id, track.uri) {
+                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri, peakCount = 256)
+                            mutableStateOf(localCached?.let(WaveformPeaks::copyOf))
                         }
-                        LaunchedEffect(track.id, track.uri, track.waveformUrl) {
+                        LaunchedEffect(track.id, track.uri) {
                             if (waveformPeaks == null) {
-                                // Prefer cheap precomputed CDN peaks when available; fall back to local decode.
-                                val remotePeaks = if (WaveformRepository.isAllowedUrl(track.waveformUrl)) {
-                                    WaveformRepository.load(track.id, track.waveformUrl)
-                                } else null
-                                val peaks = remotePeaks ?: WaveformRepository.loadOrGenerateLocalWaveform(
+                                val peaks = WaveformRepository.loadOrGenerateLocalWaveform(
                                     context = context,
                                     trackId = track.id,
                                     audioUri = track.uri,
                                     durationMs = track.durationMs,
+                                    peakCount = 256,
                                 )
                                 waveformPeaks = peaks?.let(WaveformPeaks::copyOf)
                             }

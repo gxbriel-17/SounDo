@@ -44,9 +44,15 @@ internal object LocalWaveformGenerator {
         context: Context,
         audioUri: Uri,
         fallbackDurationMs: Long,
-        targetBars: Int,
-    ): FloatArray? = withContext(decoderDispatcher) {
-        val bars = targetBars.coerceIn(24, 256)
+        targetBars: Int = WaveformPcmAccumulator.DISPLAY_BARS,
+    ): FloatArray? = generateProfile(context, audioUri, fallbackDurationMs)
+        ?.toDisplayPeaks(targetBars.coerceIn(24, 256))
+
+    suspend fun generateProfile(
+        context: Context,
+        audioUri: Uri,
+        fallbackDurationMs: Long,
+    ): WaveformRawProfile? = withContext(decoderDispatcher) {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         try {
@@ -71,7 +77,7 @@ internal object LocalWaveformGenerator {
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
-            val result = FloatArray(bars)
+            val accumulator = WaveformPcmAccumulator(durationUs, WaveformPcmAccumulator.CANONICAL_BUCKETS)
             val info = MediaCodec.BufferInfo()
             val decodeStartedAtMs = SystemClock.elapsedRealtime()
             var inputEnded = false
@@ -118,16 +124,15 @@ internal object LocalWaveformGenerator {
                         try {
                             if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
                                 decoder.getOutputBuffer(outputIndex)?.let { outputBuffer ->
-                                    accumulatePeaks(
-                                        outputBuffer = outputBuffer,
-                                        offset = info.offset,
-                                        size = info.size,
-                                        presentationTimeUs = info.presentationTimeUs.coerceAtLeast(0L),
-                                        durationUs = durationUs,
+                                    outputBuffer.position(info.offset)
+                                    outputBuffer.limit(info.offset + info.size)
+                                    accumulator.processBuffer(
+                                        buffer = outputBuffer,
+                                        byteCount = info.size,
+                                        ptsUs = info.presentationTimeUs.coerceAtLeast(0L),
                                         sampleRate = sampleRate,
-                                        channels = channelCount,
+                                        channelCount = channelCount,
                                         pcmEncoding = pcmEncoding,
-                                        peaks = result,
                                     )
                                 }
                             }
@@ -139,11 +144,8 @@ internal object LocalWaveformGenerator {
                 }
             }
 
-            val peakMax = result.maxOrNull() ?: return@withContext null
-            if (peakMax > 0f) {
-                for (i in result.indices) result[i] = (result[i] / peakMax).coerceIn(0f, 1f)
-            }
-            result
+            if (!outputEnded) return@withContext null
+            accumulator.toProfile((durationUs / 1_000L).coerceAtLeast(1L))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
