@@ -19,6 +19,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -41,6 +42,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -157,10 +159,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -181,6 +186,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -189,6 +195,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -196,6 +203,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -389,6 +397,57 @@ class MainActivity : AppCompatActivity() {
 @OptIn(
     androidx.compose.material3.ExperimentalMaterial3Api::class,
 )
+private val LocalIsTabActiveState = compositionLocalOf<State<Boolean>?> { null }
+
+@Composable
+private fun TabScopedBackHandler(
+    enabled: Boolean,
+    onBack: () -> Unit,
+) {
+    val activeState = LocalIsTabActiveState.current
+    val isActive = activeState?.value ?: true
+    BackHandler(enabled = isActive && enabled, onBack = onBack)
+}
+
+@Composable
+private fun TabSlot(
+    activeState: State<Boolean>,
+    content: @Composable () -> Unit,
+) {
+    val transition = updateTransition(activeState.value, label = "tabSlotTransition")
+    val progress by transition.animateFloat(
+        transitionSpec = { tween(if (targetState) 220 else 180) },
+        label = "tabSlotProgress",
+    ) { active -> if (active) 1f else 0f }
+    val targetActive = transition.targetState
+    val shouldRemainLaidOut = transition.currentState || targetActive || transition.isRunning
+    val offsetFraction = if (targetActive) 1f - progress else -progress
+    val slotModifier = if (shouldRemainLaidOut) {
+        Modifier
+            .graphicsLayer {
+                alpha = progress
+                translationX = size.width * offsetFraction / 14f
+            }
+            .zIndex(if (targetActive) 1f else 0f)
+    } else {
+        HiddenTabModifier
+    }
+    CompositionLocalProvider(LocalIsTabActiveState provides activeState) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(slotModifier)
+                .then(if (targetActive) Modifier else Modifier.clearAndSetSemantics {}),
+        ) {
+            content()
+        }
+    }
+}
+
+private val HiddenTabModifier: Modifier = Modifier
+    .layout { _, _ -> layout(0, 0) {} }
+    .clearAndSetSemantics {}
+
 @Composable
 private fun SoundoApp() {
     val context = LocalContext.current
@@ -587,6 +646,9 @@ private fun SoundoApp() {
                 modifier = Modifier.fillMaxSize(),
             )
             Scaffold(
+                modifier = Modifier.graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
                 containerColor = Color.Transparent,
                 bottomBar = {
                         Column(
@@ -622,35 +684,40 @@ private fun SoundoApp() {
                         }
                 },
             ) { padding ->
+                var hasVisitedLibrary by rememberSaveable { mutableStateOf(false) }
+                if (selectedTab == AppTab.Library) {
+                    hasVisitedLibrary = true
+                }
+                LaunchedEffect(Unit) {
+                    if (!hasVisitedLibrary) {
+                        delay(350)
+                        hasVisitedLibrary = true
+                    }
+                }
+                val isDownloadActive = remember { derivedStateOf { selectedTab == AppTab.Download } }
+                val isLibraryActive = remember { derivedStateOf { selectedTab == AppTab.Library } }
+                val openSettings = remember { { showSettings = true } }
+                val openPro = remember { { showProDialog = true } }
+                val openPlayer = remember { { playerPresentation = PlayerPresentationState.EXPANDED } }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding),
                 ) {
-                    AnimatedContent(
-                        targetState = selectedTab,
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.TopStart,
-                        transitionSpec = {
-                            val movingToHome = targetState == AppTab.Download
-                            val enterOffset: (Int) -> Int = { width -> if (movingToHome) -width / 14 else width / 14 }
-                            val exitOffset: (Int) -> Int = { width -> if (movingToHome) width / 14 else -width / 14 }
-                            (fadeIn(tween(180)) + slideInHorizontally(tween(220), initialOffsetX = enterOffset)) togetherWith
-                                (fadeOut(tween(140)) + slideOutHorizontally(tween(220), targetOffsetX = exitOffset))
-                        },
-                        label = "primaryTabTransition",
-                    ) { tab ->
-                        when (tab) {
-                            AppTab.Download -> DownloadScreen(
-                                onSettingsClick = { showSettings = true },
+                    TabSlot(activeState = isDownloadActive) {
+                        DownloadScreen(
+                            onSettingsClick = openSettings,
+                            isProActive = isProActive,
+                            onProClick = openPro,
+                        )
+                    }
+                    if (hasVisitedLibrary) {
+                        TabSlot(activeState = isLibraryActive) {
+                            LibraryScreen(
+                                onSettingsClick = openSettings,
                                 isProActive = isProActive,
-                                onProClick = { showProDialog = true },
-                            )
-                            AppTab.Library -> LibraryScreen(
-                                onSettingsClick = { showSettings = true },
-                                isProActive = isProActive,
-                                onProClick = { showProDialog = true },
-                                onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
+                                onProClick = openPro,
+                                onOpenPlayer = openPlayer,
                             )
                         }
                     }
@@ -978,7 +1045,7 @@ private fun DownloadScreen(
         searchResults = emptyList()
     }
 
-    BackHandler(enabled = isSearchActive && !isDownloading) {
+    TabScopedBackHandler(enabled = isSearchActive && !isDownloading) {
         input = ""
         resetSearchToIdle()
     }
@@ -1005,12 +1072,28 @@ private fun DownloadScreen(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val configuration = LocalConfiguration.current
+    var measuredWidth by remember { mutableStateOf(configuration.screenWidthDp.dp) }
+    var measuredHeight by remember {
+        mutableStateOf((configuration.screenHeightDp - 140).coerceAtLeast(360).dp)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                val newW = with(density) { size.width.toDp() }
+                val newH = with(density) { size.height.toDp() }
+                if (newW != measuredWidth) measuredWidth = newW
+                if (newH != measuredHeight) measuredHeight = newH
+            },
+    ) {
+        val maxWidth = measuredWidth
+        val maxHeight = measuredHeight
         val capsuleHeight = 54.dp
         val dockedTop = SoundoSpacing.headerTopGap + 60.dp
-        // Scaffold's imePadding() moves the bottom bar above the keyboard and
-        // shrinks this BoxWithConstraints. Keep the hero anchor locked while
-        // the IME is open, while still adapting to non-IME height changes.
+        // Keep the hero anchor locked while the IME is open, while still
+        // adapting to non-IME height changes.
         val imeBottomPx = WindowInsets.ime.getBottom(density)
         var stableViewportHeight by remember(maxWidth) { mutableStateOf(maxHeight) }
         if (imeBottomPx == 0 && maxHeight != stableViewportHeight && maxHeight >= stableViewportHeight * 0.85f) {
@@ -2602,7 +2685,7 @@ private fun LibraryScreen(
         return
     }
 
-    BackHandler(enabled = selectedTrackIds.isNotEmpty()) {
+    TabScopedBackHandler(enabled = selectedTrackIds.isNotEmpty()) {
         selectedTrackIds = emptySet()
     }
 
@@ -2635,41 +2718,55 @@ private fun LibraryScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
-            item {
-                SoundoHeroHeader(
-                    onSettingsClick = onSettingsClick,
-                    title = stringResource(R.string.library),
-                    isProActive = isProActive,
-                    onProClick = onProClick,
-                    horizontalPadding = 0.dp,
-                )
-            }
-            item {
-                SoundoTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholderText = stringResource(R.string.library_search_placeholder),
-                    leadingIcon = Icons.Rounded.Search,
-                    onClear = if (query.isNotEmpty()) { { query = "" } } else null,
-                )
-            }
-            item {
-                val libraryTabs = listOf(
-                    LibraryTab.Tracks to stringResource(R.string.tracks),
-                    LibraryTab.Playlists to stringResource(R.string.playlists),
-                    LibraryTab.Artists to stringResource(R.string.artists),
-                )
-                LazyRow(
+            item(key = "library_top_header") {
+                val tracksLabel = stringResource(R.string.tracks)
+                val playlistsLabel = stringResource(R.string.playlists)
+                val artistsLabel = stringResource(R.string.artists)
+                val libraryTabs = remember(tracksLabel, playlistsLabel, artistsLabel) {
+                    listOf(
+                        LibraryTab.Tracks to tracksLabel,
+                        LibraryTab.Playlists to playlistsLabel,
+                        LibraryTab.Artists to artistsLabel,
+                    )
+                }
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
                 ) {
-                    itemsIndexed(libraryTabs) { index, (tabItem, label) ->
-                        SoundoPillChip(
-                            label = label,
-                            selected = tab == tabItem,
-                            onClick = { tab = tabItem },
-                            modifier = Modifier.testTag("segment_$index"),
-                        )
+                    SoundoHeroHeader(
+                        onSettingsClick = onSettingsClick,
+                        title = stringResource(R.string.library),
+                        isProActive = isProActive,
+                        onProClick = onProClick,
+                        horizontalPadding = 0.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.library_tracks_count, trackModels.size),
+                        style = SoundoTypography.bodySmall,
+                        color = SoundoColors.textSecondary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    SoundoTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholderText = stringResource(R.string.library_search_placeholder),
+                        leadingIcon = Icons.Rounded.Search,
+                        onClear = if (query.isNotEmpty()) { { query = "" } } else null,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                    ) {
+                        libraryTabs.forEachIndexed { index, (tabItem, label) ->
+                            SoundoPillChip(
+                                label = label,
+                                selected = tab == tabItem,
+                                onClick = { tab = tabItem },
+                                modifier = Modifier.testTag("segment_$index"),
+                            )
+                        }
                     }
                 }
             }
@@ -3614,7 +3711,7 @@ private fun ArtistDetailScreen(
         )
     }
 
-    BackHandler(enabled = true) {
+    TabScopedBackHandler(enabled = true) {
         onBack()
     }
 
