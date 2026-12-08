@@ -397,13 +397,17 @@
     <string name="pro_benefit_support_title">Поддержка разработки</string>
     <string name="pro_benefit_support_description">Помогите развивать СаунДо</string>
     <string name="pro_legal_placeholder">Условия покупки и политика конфиденциальности появятся здесь до запуска оплаты.</string>
-    <string name="pro_buy_cta">Купить PRO за 100 ₽</string>
+    <string name="pro_buy_cta">Купить PRO за 99 ₽</string>
     <string name="pro_one_time_caption">Разовая покупка</string>
-    <string name="pro_yookassa_info">Оплата будет проходить через ЮKassa после подключения платёжного шлюза. Покупка пока недоступна.</string>
+    <string name="pro_yookassa_info">Безопасная оплата через ЮKassa. Лицензия привязывается к покупке и отключает всю рекламу навсегда.</string>
     <string name="pro_restore_purchase">Восстановить покупку</string>
-    <string name="pro_gateway_unavailable_notice">Оплата через ЮKassa пока не подключена. Мы завершаем интеграцию платёжного шлюза.</string>
-    <string name="pro_restore_unavailable_notice">Восстановление покупок станет доступно после подключения платёжного шлюза ЮKassa.</string>
+    <string name="pro_gateway_unavailable_notice">Оплата временно недоступна: не настроен платёжный шлюз или ключи ЮKassa.</string>
+    <string name="pro_restore_unavailable_notice">Восстановление покупок временно недоступно: не настроен сервер проверки.</string>
+    <string name="pro_payment_canceled_notice">Оплата отменена.</string>
+    <string name="pro_payment_failed_notice">Не удалось подтвердить платёж. Если деньги списались, нажмите «Восстановить покупку».</string>
+    <string name="pro_payment_pending_notice">Ожидаем подтверждение оплаты от ЮKassa…</string>
+    <string name="pro_restore_not_found_notice">Активная покупка PRO не найдена для этого устройства.</string>
     <string name="pro_active_license_message">У вас активна бессрочная лицензия СаунДо PRO. Повторная покупка не требуется.</string>
-    <string name="pro_settings_subtitle_free">Отключить рекламу навсегда · 100 ₽</string>
+    <string name="pro_settings_subtitle_free">Отключить рекламу навсегда · 99 ₽</string>
     <string name="pro_settings_subtitle_active">Бессрочная лицензия активна</string>
 </resources>

@@ -33,8 +33,9 @@ class SoundCloudDownloadApp : Application(), SingletonImageLoader.Factory {
         trace("SounDo:AnalyticsInitialize") {
             AnalyticsManager.initialize(this)
         }
-        AdManager.enabled = BuildConfig.ENABLE_ADS
-        if (BuildConfig.ENABLE_ADS) {
+        com.gxbriel.soundo.pro.ProEntitlementRepository.init(this)
+        AdManager.enabled = BuildConfig.ENABLE_ADS && !com.gxbriel.soundo.pro.ProEntitlementRepository.isProActive
+        if (AdManager.enabled) {
             trace("SounDo:AdManagerInitialize") {
                 AdManager.initialize(this)
             }

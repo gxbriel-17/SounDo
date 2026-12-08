@@ -524,9 +524,81 @@ private fun SoundoApp() {
         }
 
         if (showProDialog) {
+            var pendingPaymentMethodType by remember {
+                mutableStateOf(ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.BANK_CARD)
+            }
+            val yookassaConfirmLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult(),
+            ) { result ->
+                if (result.resultCode == Activity.RESULT_CANCELED) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationCanceled()
+                } else {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.confirmPendingPayment(context)
+                }
+            }
+            val yookassaTokenizeLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult(),
+            ) { result ->
+                when (result.resultCode) {
+                    Activity.RESULT_OK -> {
+                        val data = result.data
+                        if (data == null) {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationFailed()
+                            return@rememberLauncherForActivityResult
+                        }
+                        val tokenResult = ru.yoomoney.sdk.kassa.payments.Checkout.createTokenizationResult(data)
+                        pendingPaymentMethodType = tokenResult.paymentMethodType
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.submitPaymentToken(
+                            context = context,
+                            paymentToken = tokenResult.paymentToken,
+                            paymentMethodType = tokenResult.paymentMethodType.name,
+                            onConfirmationRequired = { confirmationUrl, _ ->
+                                val confirmIntent = ru.yoomoney.sdk.kassa.payments.Checkout.createConfirmationIntent(
+                                    context = context,
+                                    confirmationUrl = confirmationUrl,
+                                    paymentMethodType = pendingPaymentMethodType,
+                                    clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
+                                    shopId = BuildConfig.YOOKASSA_SHOP_ID,
+                                )
+                                yookassaConfirmLauncher.launch(confirmIntent)
+                            },
+                        )
+                    }
+                    Activity.RESULT_CANCELED -> {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationCanceled()
+                    }
+                    else -> {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationFailed()
+                    }
+                }
+            }
             com.gxbriel.soundo.ui.components.SoundoProDialog(
                 status = proStatus,
-                onBuyClick = { com.gxbriel.soundo.pro.ProEntitlementRepository.requestPurchase() },
+                onBuyClick = {
+                    if (com.gxbriel.soundo.pro.ProEntitlementRepository.requestPurchase()) {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationStarted()
+                        val params = ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentParameters(
+                            amount = ru.yoomoney.sdk.kassa.payments.checkoutParameters.Amount(
+                                java.math.BigDecimal("99.00"),
+                                java.util.Currency.getInstance("RUB"),
+                            ),
+                            title = "${context.getString(R.string.app_name)} PRO",
+                            subtitle = context.getString(R.string.pro_settings_subtitle_free),
+                            clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
+                            shopId = BuildConfig.YOOKASSA_SHOP_ID,
+                            savePaymentMethod = ru.yoomoney.sdk.kassa.payments.checkoutParameters.SavePaymentMethod.OFF,
+                            paymentMethodTypes = setOf(
+                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.BANK_CARD,
+                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.SBP,
+                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.SBERBANK,
+                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.YOO_MONEY,
+                            ),
+                        )
+                        yookassaTokenizeLauncher.launch(
+                            ru.yoomoney.sdk.kassa.payments.Checkout.createTokenizeIntent(context, params),
+                        )
+                    }
+                },
                 onRestoreClick = { com.gxbriel.soundo.pro.ProEntitlementRepository.requestRestore() },
                 onDismiss = {
                     com.gxbriel.soundo.pro.ProEntitlementRepository.clearNotice()
