@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.gxbriel.soundo.StartupTrace
 
 @Composable
 internal fun SoundoPlayerArtwork(
@@ -29,6 +31,9 @@ internal fun SoundoPlayerArtwork(
     modifier: Modifier = Modifier,
 ) {
     val candidate = candidateRequest?.takeUnless { it.data == localRequest?.data }
+    SideEffect {
+        if (localRequest != null || candidate != null) StartupTrace.beginFirstArtwork()
+    }
     var localSize by remember(localRequest) { mutableIntStateOf(0) }
     var localResolved by remember(localRequest) { mutableStateOf(localRequest == null) }
     var candidateSize by remember(candidate) { mutableIntStateOf(0) }
@@ -49,8 +54,13 @@ internal fun SoundoPlayerArtwork(
                 onSuccess = {
                     localSize = minOf(it.result.image.width, it.result.image.height)
                     localResolved = true
+                    StartupTrace.endFirstArtwork()
                 },
-                onError = { localSize = 0; localResolved = true },
+                onError = {
+                    localSize = 0
+                    localResolved = true
+                    if (candidate == null) StartupTrace.endFirstArtwork()
+                },
             )
         }
         if (candidate != null) {
@@ -62,8 +72,14 @@ internal fun SoundoPlayerArtwork(
                 modifier = Modifier.fillMaxSize()
                     .testTag(if (candidateSize > 0) "player_artwork_candidate_loaded" else "player_artwork_candidate_loading")
                     .graphicsLayer { alpha = candidateAlpha },
-                onSuccess = { candidateSize = minOf(it.result.image.width, it.result.image.height) },
-                onError = { candidateSize = 0 },
+                onSuccess = {
+                    candidateSize = minOf(it.result.image.width, it.result.image.height)
+                    StartupTrace.endFirstArtwork()
+                },
+                onError = {
+                    candidateSize = 0
+                    StartupTrace.endFirstArtwork()
+                },
             )
         }
     }
