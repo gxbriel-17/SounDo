@@ -4,6 +4,8 @@ import com.gxbriel.soundo.backend.SearchStatus
 import com.gxbriel.soundo.backend.TrackSearchResult
 import com.gxbriel.soundo.backend.TrackSearchState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -69,11 +71,12 @@ object GlobalSearchMerger {
 
             repeat(providers.size) { index ->
                 completed.add(channel.receive())
-                latestMerged = mergeAndRank(
-                    query = query,
-                    providerResults = completed.map { it.results.take(perProviderLimit) },
-                    limit = totalLimit,
-                )
+                // Ranking is CPU work; the caller can be the Compose Main dispatcher.
+                // Keep state callbacks in the caller's context and preserve cancellation.
+                val providerResults = completed.map { it.results.take(perProviderLimit) }
+                latestMerged = withContext(Dispatchers.Default) {
+                    mergeAndRank(query, providerResults, totalLimit)
+                }
                 val isLast = index == providers.size - 1
                 if (!isLast && latestMerged.isNotEmpty()) {
                     onState(
@@ -137,6 +140,7 @@ object GlobalSearchMerger {
 
         val accepted = ArrayList<TrackSearchResult>(ranked.size)
         val seenUrls = HashSet<String>(ranked.size)
+        val acceptedDurations = HashMap<DedupKey, MutableList<Long>>()
 
         for (scored in ranked) {
             val item = keyToItem[scored.track.id] ?: continue
@@ -144,8 +148,17 @@ object GlobalSearchMerger {
             if (urlKey.isNotEmpty() && !seenUrls.add(urlKey)) {
                 continue
             }
-            if (isConfidentDuplicate(item, accepted)) {
-                continue
+            val duration = item.durationMs
+            if (duration != null && duration > 0L) {
+                val key = dedupKey(item)
+                if (key != null) {
+                    val durations = acceptedDurations.getOrPut(key) { ArrayList() }
+                    if (durations.any { abs(it - duration) <= DURATION_TOLERANCE_MS }) {
+                        continue
+                    }
+                    // Only accepted candidates participate; dedup is not transitive.
+                    durations.add(duration)
+                }
             }
             accepted.add(item)
         }
@@ -153,31 +166,16 @@ object GlobalSearchMerger {
         return if (limit < accepted.size) accepted.take(limit) else accepted
     }
 
-    private fun isConfidentDuplicate(
-        candidate: TrackSearchResult,
-        accepted: List<TrackSearchResult>,
-    ): Boolean {
-        val candTitle = TextNormalizer.normalizeForComparison(candidate.title)
-        val candArtist = TextNormalizer.normalizeForComparison(candidate.artist)
-        if (candTitle.isBlank() || candArtist.isBlank()) return false
+    private data class DedupKey(
+        val title: String,
+        val artist: String,
+        val variants: Set<VariantCategory>,
+    )
 
-        val candVariants = VariantClassifier.detectVariants(candidate.title).map { it.category }.toSet()
-
-        for (existing in accepted) {
-            if (TextNormalizer.normalizeForComparison(existing.title) != candTitle) continue
-            if (TextNormalizer.normalizeForComparison(existing.artist) != candArtist) continue
-            if (VariantClassifier.detectVariants(existing.title).map { it.category }.toSet() != candVariants) continue
-
-            val d1 = candidate.durationMs
-            val d2 = existing.durationMs
-            if (d1 == null || d2 == null || d1 <= 0L || d2 <= 0L) {
-                continue
-            }
-            if (abs(d1 - d2) > DURATION_TOLERANCE_MS) {
-                continue
-            }
-            return true
-        }
-        return false
+    private fun dedupKey(candidate: TrackSearchResult): DedupKey? {
+        val title = TextNormalizer.normalizeForComparison(candidate.title)
+        val artist = TextNormalizer.normalizeForComparison(candidate.artist)
+        if (title.isBlank() || artist.isBlank()) return null
+        return DedupKey(title, artist, VariantClassifier.detectVariants(candidate.title).map { it.category }.toSet())
     }
 }
