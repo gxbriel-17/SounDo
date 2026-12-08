@@ -625,6 +625,7 @@ private fun SoundoApp() {
 
         LaunchedEffect(selectedTab) {
             if (selectedTab == AppTab.Library) {
+                delay(260)
                 LibraryRepository.syncFromStorageAsync(context)
             }
         }
@@ -645,6 +646,10 @@ private fun SoundoApp() {
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
                 modifier = Modifier.fillMaxSize(),
             )
+            var hasVisitedLibraryBanner by rememberSaveable { mutableStateOf(false) }
+            if (selectedTab == AppTab.Library) {
+                hasVisitedLibraryBanner = true
+            }
             Scaffold(
                 modifier = Modifier.graphicsLayer {
                     compositingStrategy = CompositingStrategy.Offscreen
@@ -667,17 +672,17 @@ private fun SoundoApp() {
                                 onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
-                            if (proInitialized && !isProActive) when (selectedTab) {
-                                AppTab.Download -> {
-                                    AdBannerHost(
-                                        placement = AdPlacement.MainBanner,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                AppTab.Library -> {
+                            if (proInitialized && !isProActive) {
+                                AdBannerHost(
+                                    placement = AdPlacement.MainBanner,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    active = selectedTab == AppTab.Download,
+                                )
+                                if (hasVisitedLibraryBanner) {
                                     AdBannerHost(
                                         placement = AdPlacement.LibraryBanner,
                                         modifier = Modifier.fillMaxWidth(),
+                                        active = selectedTab == AppTab.Library,
                                     )
                                 }
                             }
