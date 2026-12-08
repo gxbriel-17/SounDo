@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import androidx.tracing.trace
+import com.gxbriel.soundo.StartupTrace
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.backend.ByeDpiEngine
 import com.gxbriel.soundo.backend.DownloadResult
@@ -665,7 +667,9 @@ object LibraryRepository {
                 result = StorageSyncPassResult.UNSTABLE
                 return@withContext result
             }
-            val scan = StorageManager.scanSavedAudioFilesForLibrary(context)
+            val scan = trace("SounDo:Library.MediaStoreScan") {
+                StorageManager.scanSavedAudioFilesForLibrary(context)
+            }
             if (!scan.isComplete) {
                 AppLogger.w(TAG, "MEDIASTORE_SYNC_SKIPPED reason=${scan.failureReason ?: "incomplete_scan"}; library left unchanged")
                 result = StorageSyncPassResult.UNSTABLE
@@ -679,7 +683,9 @@ object LibraryRepository {
             val files = scan.files
             val playlists = StorageManager.listSavedPlaylists(context)
             val libraryDao = dao(context)
-            val existingTracks = libraryDao.getTracks()
+            val existingTracks = StartupTrace.traceSuspend("SounDo:Library.RoomFirstQuery") {
+                libraryDao.getTracks()
+            }
             val existingById = existingTracks.associateBy { it.id }
             val existingByIdentity = existingTracks
                 .filter { !it.artworkUrl.isNullOrBlank() || !it.localArtworkUri.isNullOrBlank() || !it.sourceUrl.isNullOrBlank() }

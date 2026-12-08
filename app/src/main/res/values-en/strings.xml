@@ -395,13 +395,17 @@
     <string name="pro_benefit_support_title">Support development</string>
     <string name="pro_benefit_support_description">Help us improve SounDo</string>
     <string name="pro_legal_placeholder">Purchase terms and privacy policy will be available here before payments launch.</string>
-    <string name="pro_buy_cta">Buy PRO for 100 ₽</string>
+    <string name="pro_buy_cta">Buy PRO for 99 ₽</string>
     <string name="pro_one_time_caption">One-time purchase</string>
-    <string name="pro_yookassa_info">Payment will be processed via YooKassa after the gateway is connected. Purchases are not available yet.</string>
+    <string name="pro_yookassa_info">Secure payment via YooKassa. Your lifetime license removes all ads forever.</string>
     <string name="pro_restore_purchase">Restore purchase</string>
-    <string name="pro_gateway_unavailable_notice">YooKassa payment is not connected yet. Gateway integration is in progress.</string>
-    <string name="pro_restore_unavailable_notice">Purchase restoration will be available once YooKassa gateway is connected.</string>
+    <string name="pro_gateway_unavailable_notice">Payments are unavailable: YooKassa gateway or keys are not configured.</string>
+    <string name="pro_restore_unavailable_notice">Purchase restoration is unavailable: verification backend is not configured.</string>
+    <string name="pro_payment_canceled_notice">Payment was canceled.</string>
+    <string name="pro_payment_failed_notice">Could not confirm payment. If you were charged, tap "Restore purchase".</string>
+    <string name="pro_payment_pending_notice">Waiting for payment confirmation from YooKassa…</string>
+    <string name="pro_restore_not_found_notice">No active PRO purchase found for this device.</string>
     <string name="pro_active_license_message">Your lifetime SounDo PRO license is active. No additional purchase is required.</string>
-    <string name="pro_settings_subtitle_free">Remove ads forever · 100 ₽</string>
+    <string name="pro_settings_subtitle_free">Remove ads forever · 99 ₽</string>
     <string name="pro_settings_subtitle_active">Lifetime license active</string>
 </resources>
