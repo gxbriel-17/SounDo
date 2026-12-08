@@ -8,8 +8,7 @@ export interface Env {
   PRO_LICENSE_PRIVATE_KEY_PKCS8: string;
   PRO_LICENSE_KEY_ID: string;
   YOOKASSA_EXPECT_TEST?: string;
-  YOOKASSA_RECEIPT_JSON?: string;
-  RECEIPTS_CONFIRMED?: string;
+  MANUAL_RECEIPTS_CONFIRMED?: string;
   YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED?: string;
   PAYMENTS_ENABLED?: string;
 }
@@ -117,7 +116,7 @@ async function createOrder(request: Request, env: Env): Promise<Response> {
 async function createPayment(request: Request, env: Env, order: OrderRow): Promise<Response> {
   if (
     env.PAYMENTS_ENABLED !== "true" ||
-    (env.YOOKASSA_EXPECT_TEST !== "true" && env.RECEIPTS_CONFIRMED !== "true") ||
+    (env.YOOKASSA_EXPECT_TEST !== "true" && env.MANUAL_RECEIPTS_CONFIRMED !== "true") ||
     env.YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED !== "true" ||
     !env.YOOKASSA_SHOP_ID ||
     !env.YOOKASSA_SECRET_KEY ||
@@ -164,8 +163,6 @@ async function createPayment(request: Request, env: Env, order: OrderRow): Promi
     description: "СаунДо PRO — бессрочное отключение рекламы",
     metadata: { product_id: SKU, order_id: order.id },
   };
-  const receipt = parseOptionalReceipt(env.YOOKASSA_RECEIPT_JSON);
-  if (receipt) payload.receipt = receipt;
   const response = await ykFetch(env, "/v3/payments", {
     method: "POST",
     headers: { "Idempotence-Key": attempt.idempotence_key },
@@ -326,20 +323,6 @@ async function issueLicense(env: Env, order: OrderRow, payment: YooPayment): Pro
     issuedAt: Math.floor(Date.now() / 1000),
     test: payment.test,
   }, env.PRO_LICENSE_PRIVATE_KEY_PKCS8, env.PRO_LICENSE_KEY_ID);
-}
-
-function parseOptionalReceipt(value?: string): unknown | null {
-  if (!value) return null;
-  const receipt = JSON.parse(value) as { items?: unknown[]; customer?: unknown };
-  if (!Array.isArray(receipt.items) || receipt.items.length !== 1) throw new Error("invalid_receipt_configuration");
-  const item = receipt.items[0] as Record<string, unknown>;
-  // The backend owns the product and price; receipt fields cannot override them.
-  item.description = "СаунДо PRO — бессрочное отключение рекламы";
-  item.quantity = "1.00";
-  item.amount = { value: PRICE, currency: CURRENCY };
-  item.payment_mode = item.payment_mode ?? "full_payment";
-  item.payment_subject = item.payment_subject ?? "service";
-  return receipt;
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown>> {
