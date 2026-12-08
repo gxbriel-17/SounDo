@@ -71,6 +71,34 @@ class GlobalSearchMergerTest {
     }
 
     @Test
+    fun dedupDurationBoundaryIsInclusive() {
+        val first = item("a", SearchSource.HITMO, "Song", "Artist", 180_000L)
+        val boundary = item("b", SearchSource.SOUNDCLOUD, "Song", "Artist", 185_000L)
+        val outside = item("c", SearchSource.RUTUBE, "Song", "Artist", 185_001L)
+        assertEquals(1, GlobalSearchMerger.mergeAndRank("Artist Song", listOf(listOf(first, boundary))).size)
+        assertEquals(2, GlobalSearchMerger.mergeAndRank("Artist Song", listOf(listOf(first, outside))).size)
+    }
+
+    @Test
+    fun progressiveCallbacksRemainOnCallingThread() = runBlocking {
+        val callingThread = Thread.currentThread()
+        val states = mutableListOf<TrackSearchState>()
+        val finalState = GlobalSearchMerger.executeProgressiveSearch(
+            query = "Artist Song",
+            providers = listOf(
+                { listOf(item("a", SearchSource.HITMO, "Song", "Artist")) },
+                { delay(25); listOf(item("b", SearchSource.RUTUBE, "Other", "Artist")) },
+            ),
+            onState = {
+                assertTrue(Thread.currentThread() === callingThread)
+                states.add(it)
+            },
+        )
+        assertEquals(SearchStatus.SEARCHING, states.first().status)
+        assertEquals(finalState, states.last())
+    }
+
+    @Test
     fun distinctVersionsAreNotCollapsed() {
         val orig = item("1", SearchSource.SOUNDCLOUD, "Numb", "Linkin Park", durationMs = 187_000L)
         val remix = item("2", SearchSource.HITMO, "Numb (Club Remix)", "Linkin Park", durationMs = 210_000L)
