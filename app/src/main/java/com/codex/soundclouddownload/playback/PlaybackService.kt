@@ -67,10 +67,12 @@ class PlaybackService : MediaSessionService() {
         }
         val extractorsFactory = androidx.media3.extractor.DefaultExtractorsFactory()
             .setMp3ExtractorFlags(androidx.media3.extractor.mp3.Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+            .setConstantBitrateSeekingEnabled(true)
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(
                 androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             )
+            .setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
