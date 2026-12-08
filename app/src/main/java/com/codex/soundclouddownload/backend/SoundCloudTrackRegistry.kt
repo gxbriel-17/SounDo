@@ -2,44 +2,83 @@ package com.gxbriel.soundo.backend
 
 import com.gxbriel.soundo.search.SoundCloudSearchTrack
 import com.gxbriel.soundo.search.SoundCloudTranscoding
-import java.util.concurrent.ConcurrentHashMap
 
 /**
- * High-performance in-memory registry holding native [SoundCloudSearchTrack] objects
+ * Bounded, thread-safe in-memory registry holding native [SoundCloudSearchTrack] objects
  * fetched by Search V2 or URL resolve.
  * Prevents redundant metadata fetching and duplicate network calls when a user
  * taps a search result for download or inspection.
  */
 object SoundCloudTrackRegistry {
     private const val TAG = "SCTrackRegistry"
+    internal const val MAX_ENTRIES = 512
 
-    private val trackById = ConcurrentHashMap<String, SoundCloudSearchTrack>()
-    private val trackByCanonicalUrl = ConcurrentHashMap<String, SoundCloudSearchTrack>()
+    private val lock = Any()
+    private val urlToId = HashMap<String, String>()
+    private val idToUrl = HashMap<String, String>()
+    private val trackById = object : LinkedHashMap<String, SoundCloudSearchTrack>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SoundCloudSearchTrack>): Boolean {
+            if (size <= MAX_ENTRIES) return false
+            val evictedId = eldest.key
+            val oldUrl = idToUrl.remove(evictedId)
+            if (oldUrl != null && urlToId[oldUrl] == evictedId) {
+                urlToId.remove(oldUrl)
+            }
+            return true
+        }
+    }
 
     fun register(track: SoundCloudSearchTrack) {
-        trackById[track.id] = track
-        if (track.canonicalUrl.isNotBlank()) {
-            trackByCanonicalUrl[normalizeKey(track.canonicalUrl)] = track
+        synchronized(lock) {
+            registerLocked(track)
         }
     }
 
     fun registerAll(tracks: Collection<SoundCloudSearchTrack>) {
-        tracks.forEach { register(it) }
+        if (tracks.isEmpty()) return
+        synchronized(lock) {
+            for (track in tracks) {
+                registerLocked(track)
+            }
+        }
+    }
+
+    private fun registerLocked(track: SoundCloudSearchTrack) {
+        val id = track.id.trim()
+        if (id.isEmpty()) return
+        val newUrl = normalizeKey(track.canonicalUrl)
+        val previousUrl = idToUrl[id]
+        if (previousUrl != null && previousUrl != newUrl && urlToId[previousUrl] == id) {
+            urlToId.remove(previousUrl)
+        }
+        if (newUrl.isNotEmpty()) {
+            urlToId[newUrl] = id
+            idToUrl[id] = newUrl
+        } else {
+            idToUrl.remove(id)
+        }
+        trackById[id] = track
     }
 
     fun get(idOrUrl: String): SoundCloudSearchTrack? {
         val trimmed = idOrUrl.trim()
-        if (trimmed.isBlank()) return null
-
-        trackById[trimmed]?.let { return it }
+        if (trimmed.isEmpty()) return null
         val normKey = normalizeKey(trimmed)
-        trackByCanonicalUrl[normKey]?.let { return it }
+        synchronized(lock) {
+            trackById[trimmed]?.let { return it }
+            if (normKey.isEmpty()) return null
+            val mappedId = urlToId[normKey] ?: return null
+            return trackById[mappedId]
+        }
+    }
 
-        // Also check if idOrUrl ends with a permalink slug matching any track
-        return trackByCanonicalUrl.values.firstOrNull {
-            it.canonicalUrl.equals(trimmed, ignoreCase = true) ||
-                    it.canonicalUrl.endsWith("/$trimmed", ignoreCase = true) ||
-                    trimmed.endsWith(it.id, ignoreCase = true)
+    internal fun size(): Int = synchronized(lock) { trackById.size }
+
+    internal fun clear() {
+        synchronized(lock) {
+            trackById.clear()
+            urlToId.clear()
+            idToUrl.clear()
         }
     }
 
