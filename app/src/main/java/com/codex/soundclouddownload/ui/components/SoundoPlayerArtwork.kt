@@ -37,6 +37,7 @@ internal fun SoundoPlayerArtwork(
     var localSize by remember(localRequest) { mutableIntStateOf(0) }
     var localResolved by remember(localRequest) { mutableStateOf(localRequest == null) }
     var candidateSize by remember(candidate) { mutableIntStateOf(0) }
+    var candidateResolved by remember(candidate) { mutableStateOf(candidate == null) }
     // A remote URL does not imply better quality: Hitmo search covers can be only 250px.
     val candidateAlpha by animateFloatAsState(
         targetValue = if (localResolved && candidateSize > localSize) 1f else 0f,
@@ -59,7 +60,7 @@ internal fun SoundoPlayerArtwork(
                 onError = {
                     localSize = 0
                     localResolved = true
-                    if (candidate == null) StartupTrace.endFirstArtwork()
+                    if (candidateResolved && candidateSize == 0) StartupTrace.endFirstArtwork()
                 },
             )
         }
@@ -78,7 +79,8 @@ internal fun SoundoPlayerArtwork(
                 },
                 onError = {
                     candidateSize = 0
-                    StartupTrace.endFirstArtwork()
+                    candidateResolved = true
+                    if (localResolved && localSize == 0) StartupTrace.endFirstArtwork()
                 },
             )
         }
