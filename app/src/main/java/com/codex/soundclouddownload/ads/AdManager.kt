@@ -46,17 +46,26 @@ object AdManager {
     private const val TAG = "AdManager"
 
     @Volatile
-    var enabled: Boolean = true
+    var enabled: Boolean = false
+        set(value) {
+            field = value
+            if (!value) interstitial.disable()
+        }
 
     private val initialized = AtomicBoolean(false)
     val interstitial = InterstitialManager()
 
     fun initialize(context: Context) {
-        if (!enabled || initialized.getAndSet(true)) return
-        YandexAds.initialize(context.applicationContext) {
-            AppLogger.i(TAG, "AD_SDK_INITIALIZED")
-            AnalyticsManager.ad("ad_sdk_initialized")
-            interstitial.load(context.applicationContext)
+        if (!enabled) return
+        val appContext = context.applicationContext
+        if (initialized.compareAndSet(false, true)) {
+            YandexAds.initialize(appContext) {
+                AppLogger.i(TAG, "AD_SDK_INITIALIZED")
+                AnalyticsManager.ad("ad_sdk_initialized")
+                interstitial.load(appContext)
+            }
+        } else {
+            interstitial.load(appContext)
         }
     }
 
@@ -80,6 +89,14 @@ class InterstitialManager {
     private var loading = false
     private var showing = false
 
+    fun disable() {
+        synchronized(this) {
+            loadedAd?.setAdEventListener(null)
+            loadedAd = null
+            loading = false
+        }
+    }
+
     fun load(context: Context) {
         if (!AdManager.enabled || loading || loadedAd != null) return
         AppLogger.i(TAG, "AD_INTERSTITIAL_REQUEST")
@@ -92,6 +109,10 @@ class InterstitialManager {
             object : InterstitialAdLoadListener {
                 override fun onAdLoaded(ad: InterstitialAd) {
                     loading = false
+                    if (!AdManager.enabled) {
+                        ad.setAdEventListener(null)
+                        return
+                    }
                     loadedAd = ad
                     AppLogger.i(TAG, "AD_INTERSTITIAL_LOADED")
                     AnalyticsManager.ad("AD_INTERSTITIAL_LOADED", placement = "sc_interstitial_download")
