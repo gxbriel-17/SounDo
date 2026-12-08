@@ -59,6 +59,16 @@ class PlayerQueueRegressionTest {
         assertQueue(listOf(tracks[0], tracks[2], tracks[3], tracks[1]).map { it.id })
     }
 
+    @Test fun queuedReorderThenClearCannotRestoreStaleSnapshot() = withSession {
+        main {
+            PlayerRepository.moveInQueue(1, 2)
+            PlayerRepository.clearQueue()
+        }
+        assertEquals(0, JSONArray(saved().getString("queue", "[]")).length())
+        main { PlayerRepository.connect(context) }
+        assertQueue(emptyList())
+    }
+
     @Test fun renameUpdatesSessionAndSurvivesReconnectIncludingWhilePlayerIsClosed() = withSession { tracks ->
         main {
             PlayerRepository.seekTo(23000L)

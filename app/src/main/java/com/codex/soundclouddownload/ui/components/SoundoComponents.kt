@@ -385,18 +385,16 @@ fun SoundoBottomNavigationBar(
         ) {
             val totalWidth = maxWidth
             val segmentWidth = totalWidth / items.size
-            val animatedFraction by animateFloatAsState(
-                targetValue = selectedIndex.toFloat(),
-                animationSpec = SoundoMotion.FluidPillFloatSpring,
+            val animatedOffset by animateDpAsState(
+                targetValue = segmentWidth * selectedIndex,
+                animationSpec = SoundoMotion.FluidPillSpring,
                 label = "bottomNavOffset",
             )
             Box(
                 modifier = Modifier
+                    .offset(x = animatedOffset)
                     .width(segmentWidth)
                     .fillMaxHeight()
-                    .graphicsLayer {
-                        translationX = size.width * animatedFraction
-                    }
                     .clip(RoundedCornerShape(SoundoRadius.pill))
                     .background(SoundoColors.bottomNavSelectedPill),
             )

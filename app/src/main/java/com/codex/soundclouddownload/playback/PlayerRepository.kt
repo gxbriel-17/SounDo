@@ -98,6 +98,7 @@ object PlayerRepository {
         val writeModes: Boolean = false,
         val metadataPatch: QueueMetadataPatch? = null,
         val artworkPatch: QueueArtworkPatch? = null,
+        val pruneUri: String? = null,
         val completion: CompletableDeferred<Boolean>? = null,
     )
 
@@ -438,7 +439,8 @@ object PlayerRepository {
         )
         _currentTrackState.value = CurrentTrackState()
         _playerProgressState.value = PlayerProgressState()
-        persistQueue(null, 0, 0L, force = true, queueContentsChanged = true)
+        // Clearing is user-visible and must not leave a stale queue for process restart.
+        persistQueue(null, 0, 0L, force = true, queueContentsChanged = true, synchronous = true)
         AppLogger.i(TAG, "PLAYER_QUEUE_CLEAR")
     }
 
@@ -582,23 +584,8 @@ object PlayerRepository {
     }
 
     private fun pruneSavedQueue(uri: Uri) {
-        val prefs = appContextRef?.getSharedPreferences(PREFS, Context.MODE_PRIVATE) ?: return
-        val saved = runCatching { JSONArray(prefs.getString(KEY_QUEUE, "[]")) }.getOrNull() ?: return
-        val oldIndex = prefs.getInt(KEY_INDEX, 0)
-        val retained = (0 until saved.length()).filter { index ->
-            val item = saved.optJSONObject(index)
-            item != null && item.optString("uri") != uri.toString() && item.optString("id") != uri.toString()
-        }
-        if (retained.size == saved.length()) return
-        val currentRemoved = oldIndex !in retained
-        val nextIndex = retained.count { it < oldIndex }.coerceAtMost((retained.size - 1).coerceAtLeast(0))
-        val editor = prefs.edit().putString(KEY_QUEUE, JSONArray().apply { retained.forEach { put(saved.get(it)) } }.toString())
-            .putInt(KEY_INDEX, nextIndex)
-            .putLong(KEY_POSITION, if (currentRemoved) 0L else prefs.getLong(KEY_POSITION, 0L))
-        if (retained.none { saved.getJSONObject(it).optString("id") == prefs.getString(KEY_PLAY_NEXT, null) }) {
-            editor.remove(KEY_PLAY_NEXT)
-        }
-        editor.apply()
+        val context = appContextRef ?: return
+        enqueuePersistence(QueuePersistenceRequest(context = context, pruneUri = uri.toString()))
     }
 
     fun toggleShuffle() {
@@ -855,6 +842,13 @@ object PlayerRepository {
         }
     }
 
+    private suspend fun awaitPendingPersistence(context: Context) {
+        ensurePersistenceWorker()
+        val completion = CompletableDeferred<Boolean>()
+        persistenceRequests.send(QueuePersistenceRequest(context = context, completion = completion))
+        check(completion.await()) { "Queue persistence barrier failed" }
+    }
+
     private fun ensurePersistenceWorker() {
         synchronized(persistenceWorkerLock) {
             if (persistenceWorker?.isActive == true) return
@@ -902,13 +896,37 @@ object PlayerRepository {
             editor.putString(KEY_PLAY_NEXT, request.requestedNextTrackId)
             changed = true
         }
-        if (request.metadataPatch != null || request.artworkPatch != null) {
+        if (request.metadataPatch != null || request.artworkPatch != null || request.pruneUri != null) {
             val saved = runCatching { JSONArray(prefs.getString(KEY_QUEUE, "[]") ?: "[]") }
                 .getOrElse {
                     AppLogger.e(TAG, "PLAYER_QUEUE_PATCH_READ_FAILED: ${it.message}", it)
                     return false
                 }
             var patched = false
+            var queueReplacement: JSONArray? = null
+            var nextCursor: Int? = null
+            var nextPosition: Long? = null
+            var clearPlayNext = false
+            var retainedPlayNext: String? = null
+            request.pruneUri?.let { pruneUri ->
+                val oldIndex = prefs.getInt(KEY_INDEX, 0)
+                val retainedIndices = (0 until saved.length()).filter { index ->
+                    val item = saved.optJSONObject(index)
+                    item != null && item.optString("uri") != pruneUri && item.optString("id") != pruneUri
+                }
+                if (retainedIndices.size != saved.length()) {
+                    val currentRemoved = oldIndex !in retainedIndices
+                    nextCursor = retainedIndices.count { it < oldIndex }
+                        .coerceAtMost((retainedIndices.size - 1).coerceAtLeast(0))
+                    nextPosition = if (currentRemoved) 0L else prefs.getLong(KEY_POSITION, 0L)
+                    retainedPlayNext = prefs.getString(KEY_PLAY_NEXT, null)
+                    clearPlayNext = retainedIndices.none { index ->
+                        saved.optJSONObject(index)?.optString("id") == retainedPlayNext
+                    }
+                    queueReplacement = JSONArray().apply { retainedIndices.forEach { put(saved.get(it)) } }
+                    patched = true
+                }
+            }
             for (index in 0 until saved.length()) {
                 val item = saved.optJSONObject(index) ?: continue
                 request.metadataPatch?.takeIf { item.optString("id") == it.trackId }?.let { patch ->
@@ -924,7 +942,11 @@ object PlayerRepository {
                 }
             }
             if (patched) {
-                editor.putString(KEY_QUEUE, saved.toString())
+                editor.putString(KEY_QUEUE, (queueReplacement ?: saved).toString())
+                nextCursor?.let { editor.putInt(KEY_INDEX, it) }
+                nextPosition?.let { editor.putLong(KEY_POSITION, it) }
+                if (clearPlayNext) editor.remove(KEY_PLAY_NEXT)
+                else if (retainedPlayNext != null && request.pruneUri != null) editor.putString(KEY_PLAY_NEXT, retainedPlayNext)
                 changed = true
             }
         }
@@ -979,6 +1001,14 @@ object PlayerRepository {
     private suspend fun restoreQueue(context: Context, player: MediaController) {
         appContextRef = context.applicationContext
         if (player.mediaItemCount > 0) return
+        // A queue clear, prune or metadata patch may have been queued just before reconnect.
+        // Read only after those writes have reached the same ordered persistence worker.
+        try {
+            awaitPendingPersistence(context.applicationContext)
+        } catch (error: Exception) {
+            AppLogger.e(TAG, "PLAYER_QUEUE_RESTORE_BARRIER_FAILED: ${error.message}", error)
+            return
+        }
         val payload = runCatching {
             withContext(Dispatchers.IO) {
                 val values = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
