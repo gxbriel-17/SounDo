@@ -497,7 +497,7 @@ fun SoundoTextField(
             .border(
                 width = 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(SoundoRadius.medium),
+                shape = RoundedCornerShape(SoundoRadius.pill),
             )
             .semantics { contentDescription = placeholderText }
             .clickable(
@@ -506,7 +506,7 @@ fun SoundoTextField(
                 enabled = enabled,
                 onClick = { focusRequester.requestFocus() }
             ),
-        shape = RoundedCornerShape(SoundoRadius.medium),
+        shape = RoundedCornerShape(SoundoRadius.pill),
         color = SoundoColors.inputBackground,
     ) {
         Row(
