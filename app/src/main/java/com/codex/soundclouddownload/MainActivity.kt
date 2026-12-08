@@ -2369,14 +2369,6 @@ private fun LibraryScreen(
                 )
             }
             item {
-                Text(
-                    text = stringResource(R.string.library_tracks_count, trackModels.size),
-                    style = SoundoTypography.bodySmall,
-                    color = SoundoColors.textSecondary,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            item {
                 SoundoTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -4028,19 +4020,24 @@ private fun CollapsedPlayerBar(
         Spacer(modifier = Modifier.size(42.dp))
         Spacer(modifier = Modifier.width(4.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+        ) {
             SoundoPlayerText(
                 text = track.title,
                 style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold),
                 color = SoundoColors.textPrimary,
                 modifier = Modifier.testTag("mini_player_title"),
             )
-            SoundoPlayerText(
-                text = track.artist,
-                style = SoundoTypography.meta.copy(lineHeight = 14.sp),
-                color = SoundoColors.textSecondary,
-                modifier = Modifier.testTag("mini_player_artist"),
-            )
+            if (track.artist.isNotBlank()) {
+                SoundoPlayerText(
+                    text = track.artist,
+                    style = SoundoTypography.meta.copy(lineHeight = 14.sp),
+                    color = SoundoColors.textSecondary,
+                    modifier = Modifier.testTag("mini_player_artist"),
+                )
+            }
         }
         IconButton(
             onClick = {

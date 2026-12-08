@@ -179,7 +179,7 @@ fun SoundoHeroHeader(
             Icon(
                 imageVector = Icons.Rounded.Settings,
                 contentDescription = stringResource(R.string.settings),
-                tint = SoundoColors.textSecondary,
+                tint = SoundoColors.textPrimary,
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -242,7 +242,7 @@ fun SoundoHeroIntro(modifier: Modifier = Modifier) {
         Text(
             text = stringResource(R.string.hero_subtitle),
             style = SoundoTypography.bodySmall.copy(fontSize = 15.sp),
-            color = SoundoColors.textSecondary,
+            color = SoundoColors.textPrimary,
             textAlign = TextAlign.Center,
         )
     }
@@ -356,7 +356,7 @@ fun SoundoHeroSearchCapsule(
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.clear),
-                            tint = SoundoColors.textSecondary,
+                            tint = SoundoColors.textPrimary,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -420,13 +420,13 @@ fun SoundoPasteLinkChip(
         Icon(
             imageVector = Icons.Rounded.Link,
             contentDescription = null,
-            tint = SoundoColors.textSecondary,
+            tint = SoundoColors.textPrimary,
             modifier = Modifier.size(18.dp),
         )
         Text(
             text = stringResource(R.string.hero_paste_link),
             style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            color = SoundoColors.textSecondary,
+            color = SoundoColors.textPrimary,
         )
     }
 }
