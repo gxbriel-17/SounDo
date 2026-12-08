@@ -163,30 +163,26 @@ fun SoundoPlayerControls(
     }
 
     Column(modifier.fillMaxSize().statusBarsPadding().testTag("expanded_player"), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(
+        Box(
             Modifier.fillMaxWidth().height(SoundoPlayerHeaderHeight).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = {
-                SoundoHaptics.gestureEnd(view)
-                onCollapse()
-            }, modifier = Modifier.testTag("player_collapse")) {
+            IconButton(
+                onClick = {
+                    SoundoHaptics.gestureEnd(view)
+                    onCollapse()
+                },
+                modifier = Modifier.align(Alignment.Center).testTag("player_collapse"),
+            ) {
                 Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_collapse), tint = SoundoColors.textPrimary)
             }
-            Text(
-                stringResource(R.string.player_now_playing),
-                modifier = Modifier.weight(1f),
-                style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
-                color = SoundoColors.textSecondary,
-            )
             if (state.queueSize > 0 && state.currentIndex >= 0) {
                 Text(
                     stringResource(R.string.player_queue_position, state.currentIndex + 1, state.queueSize),
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
                     style = SoundoTypography.caption,
                     color = SoundoColors.textMuted,
                 )
             }
-
         }
 
         // The one persistent artwork is drawn above this slot by UnifiedPlayerHost.
@@ -204,7 +200,10 @@ fun SoundoPlayerControls(
             ) {
                 Column {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).height(metadataHeight)) {
+                        Column(
+                            Modifier.weight(1f).heightIn(min = metadataHeight),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Text(
                                 text = track.title,
                                 modifier = Modifier.testTag("player_title"),
@@ -390,7 +389,7 @@ private fun SoundoPlayerTimeline(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(72.dp)
                 .semantics {
                     contentDescription = seekLabel
                     progressBarRangeInfo = ProgressBarRangeInfo(displayedRatio, 0f..1f)
