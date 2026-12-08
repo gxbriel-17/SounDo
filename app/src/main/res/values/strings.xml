@@ -221,6 +221,12 @@
     <string name="download_notification_ready">Служба готова</string>
     <string name="download_notification_channel_name">СаунДо</string>
     <string name="download_notification_channel_description">Уведомления о загрузке музыки</string>
+    <string name="download_notifications_title">Уведомления о загрузке</string>
+    <string name="download_notifications_rationale">Разрешите уведомления, чтобы видеть ход загрузки. Загрузка продолжится, даже если уведомления выключены.</string>
+    <string name="download_notifications_settings_message">Уведомления отключены в настройках. Загрузка продолжится, но ход загрузки не будет виден в шторке.</string>
+    <string name="download_notifications_denied">Загрузка продолжится без уведомления о ходе загрузки</string>
+    <string name="not_now">Не сейчас</string>
+    <string name="open_settings">Открыть настройки</string>
     <string name="rate_app">Оценить приложение</string>
     <string name="support">Поддержка</string>
     <string name="version">Версия</string>

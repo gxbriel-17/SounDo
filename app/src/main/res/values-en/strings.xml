@@ -221,6 +221,12 @@
     <string name="download_notification_ready">Service ready</string>
     <string name="download_notification_channel_name">SounDo Downloader</string>
     <string name="download_notification_channel_description">Track download notifications</string>
+    <string name="download_notifications_title">Download notifications</string>
+    <string name="download_notifications_rationale">Allow notifications to see download progress. Downloads will continue even if notifications are off.</string>
+    <string name="download_notifications_settings_message">Notifications are disabled in Settings. Downloads will continue, but progress will not appear in the notification shade.</string>
+    <string name="download_notifications_denied">Download will continue without progress notifications</string>
+    <string name="not_now">Not now</string>
+    <string name="open_settings">Open Settings</string>
     <string name="rate_app">Rate app</string>
     <string name="support">Support</string>
     <string name="version">Version</string>

@@ -791,6 +791,41 @@ private fun DownloadScreen(
             ).show()
         }
     }
+    var showNotificationPermissionRationale by rememberSaveable { mutableStateOf(false) }
+    var showNotificationSettingsPrompt by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            android.widget.Toast.makeText(
+                context,
+                context.getString(R.string.download_notifications_denied),
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    fun launchNotificationPermissionRequest() {
+        context.getSharedPreferences("runtime_permission_history", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("post_notifications_requested", true)
+            .apply()
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    fun requestDownloadNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || activity == null) return
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) return
+
+        val requestedBefore = context.getSharedPreferences(
+            "runtime_permission_history",
+            android.content.Context.MODE_PRIVATE,
+        ).getBoolean("post_notifications_requested", false)
+        when {
+            activity.shouldShowRequestPermissionRationale(permission) -> showNotificationPermissionRationale = true
+            requestedBefore -> showNotificationSettingsPrompt = true
+            else -> launchNotificationPermissionRequest()
+        }
+    }
 
     fun ensureAudioLibraryReady(): Boolean {
         if (hasAudioLibraryPermission(context)) return true
@@ -1264,6 +1299,7 @@ private fun DownloadScreen(
                     onDownloadClick = {
                         if (quickQueueIds.contains(result.id) || quickDownloadedIds.contains(result.id)) return@SearchResultItem
                         if (!ensureAudioLibraryReady()) return@SearchResultItem
+                        requestDownloadNotificationPermission()
                         quickQueueIds = quickQueueIds + result.id
                         scope.launch {
                             try {
@@ -1318,6 +1354,7 @@ private fun DownloadScreen(
                     progress = progress,
                     onDownload = {
                         if (!ensureAudioLibraryReady()) return@PlaylistPreviewCard
+                        requestDownloadNotificationPermission()
                         scope.launch {
                             isDownloading = true
                             isPaused = false
@@ -1357,6 +1394,7 @@ private fun DownloadScreen(
                     },
                     onRetryFailed = {
                         if (!ensureAudioLibraryReady()) return@PlaylistPreviewCard
+                        requestDownloadNotificationPermission()
                         scope.launch {
                             isDownloading = true
                             isPaused = false
@@ -1390,6 +1428,7 @@ private fun DownloadScreen(
                     onDismiss = { metadata = null },
                     onDownload = {
                         if (!ensureAudioLibraryReady()) return@SoundoTrackResultCard
+                        requestDownloadNotificationPermission()
                         scope.launch {
                             isDownloading = true
                             error = null
@@ -1466,6 +1505,47 @@ private fun DownloadScreen(
                 onDismiss = { showNetworkLab = false },
             )
         }
+    }
+
+    if (showNotificationPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = { showNotificationPermissionRationale = false },
+            title = { Text(stringResource(R.string.download_notifications_title)) },
+            text = { Text(stringResource(R.string.download_notifications_rationale)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showNotificationPermissionRationale = false
+                    launchNotificationPermissionRequest()
+                }) { Text(stringResource(R.string.continue_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNotificationPermissionRationale = false }) {
+                    Text(stringResource(R.string.not_now))
+                }
+            },
+        )
+    }
+
+    if (showNotificationSettingsPrompt) {
+        AlertDialog(
+            onDismissRequest = { showNotificationSettingsPrompt = false },
+            title = { Text(stringResource(R.string.download_notifications_title)) },
+            text = { Text(stringResource(R.string.download_notifications_settings_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showNotificationSettingsPrompt = false
+                    val settingsIntent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", context.packageName, null)
+                    }
+                    runCatching { context.startActivity(settingsIntent) }
+                }) { Text(stringResource(R.string.open_settings)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNotificationSettingsPrompt = false }) {
+                    Text(stringResource(R.string.not_now))
+                }
+            },
+        )
     }
 }
 
