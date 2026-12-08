@@ -597,7 +597,7 @@ private fun DownloadScreen(
     val networkTestProfileId by SettingsRepository.networkTestProfileId(context).collectAsState(initial = null)
     val searchHistory by SettingsRepository.searchHistory(context).collectAsState(initial = emptyList())
     var showNetworkLab by rememberSaveable { mutableStateOf(false) }
-    var currentNetworkProfileId by remember { mutableStateOf(NetworkFingerprint.fromContext(context).profileId) }
+    var currentNetworkProfileId by remember { mutableStateOf<String?>(null) }
     val calibrationState by SoundCloudCalibrationManager.state.collectAsState()
     val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -621,7 +621,9 @@ private fun DownloadScreen(
     var dismissedClipboardUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        currentNetworkProfileId = NetworkFingerprint.fromContext(context).profileId
+        currentNetworkProfileId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            NetworkFingerprint.cachedOrCompute(context).profileId
+        }
         if (DownloadScreenState.playlistQueue == null) {
             runCatching { PlaylistDownloadOrchestrator.restoreActiveSessions(context).firstOrNull() }
                 .onFailure { AppLogger.e("UI", "Failed to restore playlist session: ${it.message}", it) }
@@ -643,7 +645,9 @@ private fun DownloadScreen(
 
     LaunchedEffect(calibrationState.isComplete) {
         if (calibrationState.isComplete) {
-            currentNetworkProfileId = NetworkFingerprint.fromContext(context).profileId
+            currentNetworkProfileId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                NetworkFingerprint.cachedOrCompute(context).profileId
+            }
             SoundoHaptics.success(view)
             delay(3200L)
             SettingsRepository.setDismissedNetworkTipForProfile(context, currentNetworkProfileId)
@@ -753,9 +757,9 @@ private fun DownloadScreen(
     val resultsSlidePx = remember(density) { with(density) { 18.dp.roundToPx() } }
     val bottomPadding = if (currentTrackState.currentTrack != null) 104.dp else SoundoSpacing.xxl
 
-    val networkNeedsSetup = networkTestAtMs == null ||
+    val networkNeedsSetup = currentNetworkProfileId != null && (networkTestAtMs == null ||
         networkTestProfileId.isNullOrBlank() ||
-        networkTestProfileId != currentNetworkProfileId
+        networkTestProfileId != currentNetworkProfileId)
     val tipDismissedForCurrentNetwork = dismissedNetworkTip &&
         dismissedNetworkTipProfileId == currentNetworkProfileId
     val hasCalibrationStatus = calibrationState.isRunning || calibrationState.isComplete || calibrationState.error != null
@@ -4147,8 +4151,14 @@ private fun ExpandedPlayerContent(
                 if (playerState.queue.isEmpty()) {
                     Text(stringResource(R.string.queue_sheet_empty), style = SoundoTypography.body, color = SoundoColors.textSecondary)
                 } else {
+                    val queueArtSizePx = with(LocalDensity.current) { 44.dp.roundToPx() }
+                    val queueImageLoader = rememberSoundoArtworkImageLoader(playerState.currentTrack?.artworkUri?.toString())
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s), modifier = Modifier.weight(1f, fill = false).heightIn(max = 420.dp)) {
-                        itemsIndexed(playerState.queue, key = { _, item -> item.id }) { index, item ->
+                        itemsIndexed(
+                            items = playerState.queue,
+                            key = { _, item -> item.id },
+                            contentType = { _, _ -> "queue_track" },
+                        ) { index, item ->
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(SoundoRadius.small),
@@ -4172,7 +4182,22 @@ private fun ExpandedPlayerContent(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (item.artworkUri != null) {
-                                            AsyncImage(model = item.artworkUri, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                            val artRequest = remember(item.artworkUri, queueArtSizePx, context) {
+                                                stableSoundoArtworkRequest(
+                                                    context = context,
+                                                    url = item.artworkUri.toString(),
+                                                    contextName = "queue_row",
+                                                    targetSizePx = queueArtSizePx,
+                                                    crossfadeDurationMs = 0,
+                                                )
+                                            }
+                                            AsyncImage(
+                                                model = artRequest,
+                                                imageLoader = queueImageLoader,
+                                                contentDescription = null,
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = ContentScale.Crop,
+                                            )
                                         } else {
                                             Icon(Icons.Rounded.MusicNote, null, tint = SoundoColors.primary)
                                         }
@@ -4246,7 +4271,11 @@ private fun ExpandedPlayerContent(
                 Row(horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s)) {
                     TextButton(onClick = {
                         SoundoHaptics.heavy(view)
-                        PlayerRepository.clearQueue()
+                        scope.launch {
+                            if (!PlayerRepository.clearQueue(context).await()) {
+                                android.widget.Toast.makeText(context, R.string.queue_clear_failed, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
                     }) { Text(stringResource(R.string.clear_action)) }
                     TextButton(onClick = { showQueueSheet = false }) { Text(stringResource(R.string.close)) }
                 }
@@ -4604,7 +4633,12 @@ private fun SettingsSheet(
                         deleteInProgress = true
                         deleteResultText = null
                         scope.launch {
-                            PlayerRepository.clearQueue()
+                            if (!PlayerRepository.clearQueue(context).await()) {
+                                AppLogger.e("UI", "Could not durably clear the playback queue before deleting audio")
+                                deleteResultText = context.getString(R.string.queue_clear_failed)
+                                deleteInProgress = false
+                                return@launch
+                            }
                             val result = LibraryRepository.deleteAllDownloadedAudio(context)
                             deleteResultText = context.getString(R.string.settings_storage_result, result.deletedFiles, result.foundFiles)
                             deleteInProgress = false

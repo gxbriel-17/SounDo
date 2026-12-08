@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -2072,7 +2074,7 @@ fun SoundoAnimatedAuroraBackground(
     }
 
     val transition = rememberInfiniteTransition(label = "auroraBackground")
-    val drift1 by transition.animateFloat(
+    val drift1 = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -2081,7 +2083,7 @@ fun SoundoAnimatedAuroraBackground(
         ),
         label = "auroraDrift1",
     )
-    val drift2 by transition.animateFloat(
+    val drift2 = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -2090,7 +2092,7 @@ fun SoundoAnimatedAuroraBackground(
         ),
         label = "auroraDrift2",
     )
-    val drift3 by transition.animateFloat(
+    val drift3 = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -2100,69 +2102,58 @@ fun SoundoAnimatedAuroraBackground(
         label = "auroraDrift3",
     )
 
-    Canvas(modifier = modifier.background(baseBg)) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
+    Box(
+        modifier = modifier
+            .background(baseBg)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind { }
 
-        // Blob 1: rich accent wave
-        val c1 = Offset(
-            x = w * (0.86f - 0.52f * drift1),
-            y = h * (0.10f + 0.28f * drift2),
-        )
-        val r1 = w * 0.95f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to blobPrimary,
-                    0.42f to blobPrimary.copy(alpha = blobPrimary.alpha * 0.55f),
-                    1.0f to Color.Transparent,
-                ),
-                center = c1,
-                radius = r1,
-            ),
-            radius = r1,
-            center = c1,
-        )
-
-        // Blob 2: warm/luminous mid glow
-        val c2 = Offset(
-            x = w * (0.10f + 0.56f * drift2),
-            y = h * (0.40f + 0.24f * drift3),
-        )
-        val r2 = w * 1.0f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to blobWarm,
-                    0.45f to blobWarm.copy(alpha = blobWarm.alpha * 0.50f),
-                    1.0f to Color.Transparent,
-                ),
-                center = c2,
-                radius = r2,
-            ),
-            radius = r2,
-            center = c2,
-        )
-
-        // Blob 3: deep lower gradient wave
-        val c3 = Offset(
-            x = w * (0.78f - 0.48f * drift3),
-            y = h * (0.86f - 0.24f * drift1),
-        )
-        val r3 = w * 1.05f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to blobDeep,
-                    0.48f to blobDeep.copy(alpha = blobDeep.alpha * 0.50f),
-                    1.0f to Color.Transparent,
-                ),
-                center = c3,
-                radius = r3,
-            ),
-            radius = r3,
-            center = c3,
-        )
-    }
+                val r1 = w * 0.95f
+                val r2 = w
+                val r3 = w * 1.05f
+                val brush1 = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to blobPrimary,
+                        0.42f to blobPrimary.copy(alpha = blobPrimary.alpha * 0.55f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = Offset.Zero,
+                    radius = r1,
+                )
+                val brush2 = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to blobWarm,
+                        0.45f to blobWarm.copy(alpha = blobWarm.alpha * 0.50f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = Offset.Zero,
+                    radius = r2,
+                )
+                val brush3 = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to blobDeep,
+                        0.48f to blobDeep.copy(alpha = blobDeep.alpha * 0.50f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = Offset.Zero,
+                    radius = r3,
+                )
+                onDrawBehind {
+                    val d1 = drift1.value
+                    val d2 = drift2.value
+                    val d3 = drift3.value
+                    withTransform({ translate(left = w * (0.86f - 0.52f * d1), top = h * (0.10f + 0.28f * d2)) }) {
+                        drawCircle(brush = brush1, radius = r1, center = Offset.Zero)
+                    }
+                    withTransform({ translate(left = w * (0.10f + 0.56f * d2), top = h * (0.40f + 0.24f * d3)) }) {
+                        drawCircle(brush = brush2, radius = r2, center = Offset.Zero)
+                    }
+                    withTransform({ translate(left = w * (0.78f - 0.48f * d3), top = h * (0.86f - 0.24f * d1)) }) {
+                        drawCircle(brush = brush3, radius = r3, center = Offset.Zero)
+                    }
+                }
+            },
+    )
 }
