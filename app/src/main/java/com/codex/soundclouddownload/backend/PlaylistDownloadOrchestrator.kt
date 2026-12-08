@@ -240,6 +240,7 @@ object PlaylistDownloadOrchestrator {
                 continue
             }
 
+            val progressDispatcher = ConflatedProgressDispatcher(scope, onProgress)
             try {
                 val existing = LibraryRepository.findDownloadedResultBySource(
                     context = context,
@@ -264,7 +265,7 @@ object PlaylistDownloadOrchestrator {
 
                 updateItem(mutableItems, index, item.copy(downloadState = TrackQueueState.DOWNLOADING), onQueueUpdate)
                 dao.updatePlaylistTaskState(sessionId, position, "DOWNLOADING", null, null, null, System.currentTimeMillis())
-                scope.launch { onProgress(DownloadProgress(trackId = item.url, phase = DownloadPhase.PREPARING, statusText = "$position/${mutableItems.size}")) }
+                progressDispatcher.emit(DownloadProgress(trackId = item.url, phase = DownloadPhase.PREPARING, statusText = "$position/${mutableItems.size}"))
 
                 route = sessionRouteOrFallback(context, route ?: NetworkRouteManager.activateRouteForDownload(context))
                 AppLogger.i(
@@ -323,7 +324,7 @@ object PlaylistDownloadOrchestrator {
                             prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, route, onQueueUpdate)
                         }
                         AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS title=\"${metadata.title}\" percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
-                        scope.launch { onProgress(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}")) }
+                        progressDispatcher.emit(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}"))
                     }
                 }
                 saved += result
@@ -361,6 +362,8 @@ object PlaylistDownloadOrchestrator {
                 persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
                 AppLogger.w(TAG, "SC_DOWNLOAD_FAILED title=\"${item.title ?: item.url}\" reason=${downloadError.code} exception=${t.message}")
                 AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED reason=${downloadError.code}")
+            } finally {
+                progressDispatcher.closeAndJoin()
             }
         }
 
