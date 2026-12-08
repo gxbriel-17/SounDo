@@ -39,10 +39,12 @@ class SoundoAuroraDiagnosticMacrobenchmark {
         packageName = TARGET_PACKAGE,
         metrics = listOf(FrameTimingMetric()),
         compilationMode = CompilationMode.Partial(BaselineProfileMode.Require),
-        startupMode = StartupMode.WARM,
+        startupMode = StartupMode.COLD,
         iterations = ITERATIONS,
         setupBlock = {
             pressHome()
+            // A fresh Activity makes the launch intent's benchmark-only Aurora flag deterministic.
+            device.executeShellCommand("am force-stop $TARGET_PACKAGE")
             device.denyPersonalAudioAccess()
             val launchIntent = checkNotNull(
                 InstrumentationRegistry.getInstrumentation().targetContext.packageManager
