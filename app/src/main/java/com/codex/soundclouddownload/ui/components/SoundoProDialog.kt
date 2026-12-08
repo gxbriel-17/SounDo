@@ -160,12 +160,17 @@ fun SoundoProDialog(
                         }
                         Text(stringResource(R.string.pro_one_time_caption), style = SoundoTypography.meta,
                             color = SoundoColors.textSecondary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                        val notice = if (status is ProLicenseStatus.Error) {
-                            when (status.reason) {
+                        val notice = when (status) {
+                            is ProLicenseStatus.Pending -> R.string.pro_payment_pending_notice
+                            is ProLicenseStatus.Error -> when (status.reason) {
                                 ProPaymentNotice.GATEWAY_NOT_CONNECTED -> R.string.pro_gateway_unavailable_notice
                                 ProPaymentNotice.RESTORE_NOT_CONNECTED -> R.string.pro_restore_unavailable_notice
+                                ProPaymentNotice.PAYMENT_CANCELED -> R.string.pro_payment_canceled_notice
+                                ProPaymentNotice.PAYMENT_FAILED -> R.string.pro_payment_failed_notice
+                                ProPaymentNotice.RESTORE_NOT_FOUND -> R.string.pro_restore_not_found_notice
                             }
-                        } else R.string.pro_yookassa_info
+                            else -> R.string.pro_yookassa_info
+                        }
                         Text(stringResource(notice), style = SoundoTypography.meta.copy(lineHeight = 14.sp),
                             color = SoundoColors.textMuted, textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth().testTag("pro_payment_notice"))

@@ -1,0 +1,5 @@
+# Copy this file to local.properties (which is git-ignored) and fill in your values.
+# NEVER put YOOKASSA_SECRET_KEY in local.properties or anywhere in the Android app!
+YOOKASSA_SHOP_ID=
+YOOKASSA_CLIENT_KEY=
+PRO_BACKEND_URL=
