@@ -26,7 +26,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -487,18 +489,32 @@ private fun SoundoApp() {
                         .fillMaxSize()
                         .padding(padding),
                 ) {
-                    when (selectedTab) {
-                        AppTab.Download -> DownloadScreen(
-                            onSettingsClick = { showSettings = true },
-                            isProActive = isProActive,
-                            onProClick = { showProDialog = true },
-                        )
-                        AppTab.Library -> LibraryScreen(
-                            onSettingsClick = { showSettings = true },
-                            isProActive = isProActive,
-                            onProClick = { showProDialog = true },
-                            onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
-                        )
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.TopStart,
+                        transitionSpec = {
+                            val movingToHome = targetState == AppTab.Download
+                            val enterOffset: (Int) -> Int = { width -> if (movingToHome) -width / 14 else width / 14 }
+                            val exitOffset: (Int) -> Int = { width -> if (movingToHome) width / 14 else -width / 14 }
+                            (fadeIn(tween(180)) + slideInHorizontally(tween(220), initialOffsetX = enterOffset)) togetherWith
+                                (fadeOut(tween(140)) + slideOutHorizontally(tween(220), targetOffsetX = exitOffset))
+                        },
+                        label = "primaryTabTransition",
+                    ) { tab ->
+                        when (tab) {
+                            AppTab.Download -> DownloadScreen(
+                                onSettingsClick = { showSettings = true },
+                                isProActive = isProActive,
+                                onProClick = { showProDialog = true },
+                            )
+                            AppTab.Library -> LibraryScreen(
+                                onSettingsClick = { showSettings = true },
+                                isProActive = isProActive,
+                                onProClick = { showProDialog = true },
+                                onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
+                            )
+                        }
                     }
                 }
             }
