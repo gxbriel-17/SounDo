@@ -13,6 +13,8 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import androidx.test.platform.app.InstrumentationRegistry
+import android.os.SystemClock
+import android.util.Log
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,6 +60,31 @@ class SoundoMacrobenchmark {
         },
     ) {
         startActivityAndWait()
+    }
+
+    @Test
+    fun coldStartupToSearchAction() = benchmarkRule.measureRepeated(
+        packageName = TARGET_PACKAGE,
+        metrics = listOf(StartupTimingMetric(), FrameTimingMetric()),
+        compilationMode = CompilationMode.None(),
+        startupMode = StartupMode.COLD,
+        iterations = ITERATIONS,
+        setupBlock = {
+            device.denyPersonalAudioAccess()
+            pressHome()
+        },
+    ) {
+        val launchStartedAt = SystemClock.elapsedRealtimeNanos()
+        startActivityAndWait()
+        device.denyAudioPermissionDialogIfShown()
+        val searchCapsule = checkNotNull(findSearchCapsule()) { "Search capsule not found after cold startup" }
+        searchCapsule.click()
+        device.waitForIdle(UI_TIMEOUT_MS)
+        check(device.hasAnyText("Найди", "Find your sound")) {
+            "Search did not become interactive after cold startup"
+        }
+        val launchToActionMs = (SystemClock.elapsedRealtimeNanos() - launchStartedAt) / 1_000_000L
+        Log.i("SounDoStartupBenchmark", "scenario=cold_to_search_action launch_to_action_ms=$launchToActionMs")
     }
 
     @Test

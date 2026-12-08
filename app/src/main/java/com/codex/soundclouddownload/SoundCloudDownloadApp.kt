@@ -2,7 +2,6 @@ package com.gxbriel.soundo
 
 import android.app.Application
 import android.util.Log
-import androidx.tracing.Trace
 import androidx.tracing.trace
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -22,11 +21,8 @@ class SoundCloudDownloadApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() = trace("SounDo:ApplicationOnCreate") {
         super.onCreate()
         applicationScope.launch {
-            Trace.beginAsyncSection("SounDo:WaveformLegacyCacheCleanup", 0)
-            try {
+            StartupTrace.traceSuspend("SounDo:WaveformLegacyCacheCleanup") {
                 WaveformRepository.clearLegacyPersistentCache(this@SoundCloudDownloadApp)
-            } finally {
-                Trace.endAsyncSection("SounDo:WaveformLegacyCacheCleanup", 0)
             }
         }
         Log.i("SounDoApp", "Application started")

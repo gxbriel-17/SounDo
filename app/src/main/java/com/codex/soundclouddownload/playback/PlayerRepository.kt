@@ -14,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.SettingsRepository
+import com.gxbriel.soundo.StartupTrace
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -135,6 +136,7 @@ object PlayerRepository {
                 }
             })
             .buildAsync()
+        val connectTraceCookie = StartupTrace.beginAsync("SounDo:Media3.ConnectAndRestore")
         future.addListener(
             {
                 scope.launch {
@@ -163,6 +165,7 @@ object PlayerRepository {
                         AppLogger.e(TAG, "PLAYER_CONTROLLER_CONNECT_FAILED", e)
                     } finally {
                         connecting = false
+                        StartupTrace.endAsync("SounDo:Media3.ConnectAndRestore", connectTraceCookie)
                     }
                 }
             },

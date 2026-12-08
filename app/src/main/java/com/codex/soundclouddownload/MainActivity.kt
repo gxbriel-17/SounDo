@@ -7,10 +7,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -144,6 +146,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -338,12 +341,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         trace("SounDo:MainOnStartConnect") {
-            PlayerRepository.connect(this)
+            StartupCoordinator.connectForWarmStart(this)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         trace("SounDo:MainOnCreate") {
+            installSplashScreen()
             super.onCreate(savedInstanceState)
             consumeSharedText(intent)
             lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
@@ -411,12 +415,29 @@ private fun SoundoApp() {
             }
         }
 
+        DisposableEffect(view, context) {
+            var reported = false
+            lateinit var listener: ViewTreeObserver.OnPreDrawListener
+            listener = ViewTreeObserver.OnPreDrawListener {
+                if (!reported) {
+                    reported = true
+                    view.post { StartupCoordinator.onFirstInteractiveFrame(context) }
+                    if (view.viewTreeObserver.isAlive) {
+                        view.viewTreeObserver.removeOnPreDrawListener(listener)
+                    }
+                }
+                true
+            }
+            view.viewTreeObserver.addOnPreDrawListener(listener)
+            onDispose {
+                if (view.viewTreeObserver.isAlive) {
+                    view.viewTreeObserver.removeOnPreDrawListener(listener)
+                }
+            }
+        }
+
         LaunchedEffect(Unit) {
             withFrameNanos { }
-            trace("SounDo:StartupConnect") {
-                PlayerRepository.connect(context)
-                LibraryRepository.syncFromStorageAsync(context, force = true)
-            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED
             ) {
