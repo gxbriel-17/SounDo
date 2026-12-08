@@ -385,6 +385,9 @@ private fun SoundoPlayerTimeline(
     val displayedPosition = if (dragging) (dragRatio * duration).toLong() else position
     val seekLabel = stringResource(R.string.player_seek)
 
+    val currentDuration by rememberUpdatedState(duration)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+
     if (waveformPeaks != null && !waveformPeaks.isEmpty) {
         Box(
             modifier = Modifier
@@ -393,27 +396,28 @@ private fun SoundoPlayerTimeline(
                 .semantics {
                     contentDescription = seekLabel
                     progressBarRangeInfo = ProgressBarRangeInfo(displayedRatio, 0f..1f)
-                    if (duration > 0L) {
+                    if (currentDuration > 0L) {
                         setProgress { target ->
                             val clamped = target.coerceIn(0f, 1f)
-                            onSeek((clamped * duration).toLong().coerceIn(0L, duration))
+                            currentOnSeek((clamped * currentDuration).toLong().coerceIn(0L, currentDuration))
                             true
                         }
                     }
                 }
                 .testTag("player_seek")
-                .pointerInput(duration) {
-                    if (duration <= 0L) return@pointerInput
+                .pointerInput(Unit) {
                     detectTapGestures { offset ->
+                        val dur = currentDuration
+                        if (dur <= 0L) return@detectTapGestures
                         val tapRatio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         SoundoHaptics.gestureEnd(view)
-                        onSeek((tapRatio * duration).toLong().coerceIn(0L, duration))
+                        currentOnSeek((tapRatio * dur).toLong().coerceIn(0L, dur))
                     }
                 }
-                .pointerInput(duration) {
-                    if (duration <= 0L) return@pointerInput
+                .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
+                            if (currentDuration <= 0L) return@detectHorizontalDragGestures
                             dragging = true
                             val r = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                             dragRatio = r
@@ -422,6 +426,7 @@ private fun SoundoPlayerTimeline(
                             SoundoHaptics.tick(view)
                         },
                         onHorizontalDrag = { change, _ ->
+                            if (!dragging) return@detectHorizontalDragGestures
                             change.consume()
                             val now = SystemClock.uptimeMillis()
                             val r = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -433,9 +438,10 @@ private fun SoundoPlayerTimeline(
                             }
                         },
                         onDragEnd = {
-                            if (dragging) {
+                            val dur = currentDuration
+                            if (dragging && dur > 0L) {
                                 SoundoHaptics.gestureEnd(view)
-                                onSeek((dragRatio * duration).toLong().coerceIn(0L, duration))
+                                currentOnSeek((dragRatio * dur).toLong().coerceIn(0L, dur))
                             }
                             dragging = false
                         },
