@@ -10,12 +10,10 @@ import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.NetworkRetryPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
@@ -36,14 +34,11 @@ object PlaylistDownloadOrchestrator {
     private const val INITIAL_PREFETCH_WINDOW = 1
     private const val PREFETCH_TIMEOUT_MS = 30_000L
     private const val METADATA_TIMEOUT_MS = 30_000L
-    private const val CURRENT_PREFETCH_WAIT_MS = 1_000L
     private const val MIN_FREE_SPACE_BYTES = 50 * 1024 * 1024L // 50 MB
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val metadataMutex = Mutex()
     private val prefetchSemaphore = Semaphore(2)
-    private val metadataCache = mutableMapOf<String, SoundCloudMetadata>()
-    private val prefetchJobs = mutableMapOf<String, Job>()
+    private val metadataPrefetch = PlaylistMetadataPrefetchRegistry<String, PrefetchMetadataRoute>(maxEntries = 256)
     private val sessionFailedRoutes = Collections.synchronizedSet(mutableSetOf<String>())
 
     @Volatile private var prefetchSessionRoute: ActiveRoute? = null
@@ -245,6 +240,7 @@ object PlaylistDownloadOrchestrator {
                 continue
             }
 
+            val progressDispatcher = ConflatedProgressDispatcher(scope, onProgress)
             try {
                 val existing = LibraryRepository.findDownloadedResultBySource(
                     context = context,
@@ -269,7 +265,7 @@ object PlaylistDownloadOrchestrator {
 
                 updateItem(mutableItems, index, item.copy(downloadState = TrackQueueState.DOWNLOADING), onQueueUpdate)
                 dao.updatePlaylistTaskState(sessionId, position, "DOWNLOADING", null, null, null, System.currentTimeMillis())
-                scope.launch { onProgress(DownloadProgress(trackId = item.url, phase = DownloadPhase.PREPARING, statusText = "$position/${mutableItems.size}")) }
+                progressDispatcher.emit(DownloadProgress(trackId = item.url, phase = DownloadPhase.PREPARING, statusText = "$position/${mutableItems.size}"))
 
                 route = sessionRouteOrFallback(context, route ?: NetworkRouteManager.activateRouteForDownload(context))
                 AppLogger.i(
@@ -328,7 +324,7 @@ object PlaylistDownloadOrchestrator {
                             prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, route, onQueueUpdate)
                         }
                         AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS title=\"${metadata.title}\" percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
-                        scope.launch { onProgress(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}")) }
+                        progressDispatcher.emit(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}"))
                     }
                 }
                 saved += result
@@ -366,6 +362,8 @@ object PlaylistDownloadOrchestrator {
                 persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
                 AppLogger.w(TAG, "SC_DOWNLOAD_FAILED title=\"${item.title ?: item.url}\" reason=${downloadError.code} exception=${t.message}")
                 AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED reason=${downloadError.code}")
+            } finally {
+                progressDispatcher.closeAndJoin()
             }
         }
 
@@ -615,20 +613,25 @@ object PlaylistDownloadOrchestrator {
     ) {
         if (sessionRoutesExhausted) return
         items.drop(startIndex).take(count).forEach { item ->
-            if (item.url.isBlank() || metadataCache.containsKey(item.url) || prefetchJobs.containsKey(item.url)) return@forEach
-            prefetchJobs[item.url] = scope.launch {
-                runCatching {
+            if (item.url.isBlank() || metadataPrefetch.cached(item.url) != null) return@forEach
+            metadataPrefetch.startOrJoin(
+                scope = scope,
+                key = item.url,
+                work = {
                     prefetchSemaphore.withPermit {
                         val activeRoute = ensurePlaylistByedpiReady(context, prefetchSessionRoute ?: route ?: NetworkRouteManager.activateRouteForDownload(context))
                         AppLogger.i(TAG, "SC_PLAYLIST_METADATA_PREFETCH_START track=${item.position} strategy=${activeRoute.strategyId} url=${item.url}")
                         fetchPrefetchMetadata(context, item, activeRoute)
                     }
-                }.onSuccess { result ->
+                },
+                onSuccess = { result ->
                     prefetchSessionRoute = result.route
-                    metadataMutex.withLock { metadataCache[item.url] = result.metadata }
                     emitQueue(onQueueUpdate, items.map { if (it.url == item.url) it.copy(metadataState = TrackQueueState.READY_METADATA, metadata = result.metadata) else it })
-                }
-            }
+                },
+                onFailure = { failure ->
+                    AppLogger.w(TAG, "SC_PLAYLIST_METADATA_PREFETCH_FAILED track=${item.position} reason=${failure.message.orEmpty()}")
+                },
+            )
         }
     }
 
@@ -654,9 +657,9 @@ object PlaylistDownloadOrchestrator {
     ): MetadataRoute {
         val currentRoute = ActiveRoute(strategyId, proxyUrl)
         AppLogger.i(TAG, "SC_TRACK_METADATA_REQUEST id=${item.url} url=${item.url} title=\"${item.metadata?.title ?: item.title.orEmpty()}\"")
-        metadataMutex.withLock { metadataCache[item.url] }?.let { return MetadataRoute(it, currentRoute) }
-        prefetchJobs[item.url]?.let { if (it.isActive) withTimeoutOrNull(CURRENT_PREFETCH_WAIT_MS) { it.join() } }
-        metadataMutex.withLock { metadataCache[item.url] }?.let { return MetadataRoute(it, currentRoute) }
+        metadataPrefetch.cached(item.url)?.let { return MetadataRoute(it.metadata, it.route) }
+        metadataPrefetch.inFlight(item.url)?.join()
+        metadataPrefetch.cached(item.url)?.let { return MetadataRoute(it.metadata, it.route) }
 
         val metadata = try {
             withTimeoutOrNull(METADATA_TIMEOUT_MS) {
@@ -667,7 +670,7 @@ object PlaylistDownloadOrchestrator {
             throw t
         }
         AppLogger.i(TAG, "SC_TRACK_METADATA_SUCCESS id=${item.url} title=\"${metadata.title}\" artwork_present=${!metadata.thumbnailUrl.isNullOrBlank()} duration=${metadata.durationSeconds}")
-        metadataMutex.withLock { metadataCache[item.url] = metadata }
+        metadataPrefetch.cache(item.url, PrefetchMetadataRoute(metadata, currentRoute))
         return MetadataRoute(metadata, currentRoute)
     }
 

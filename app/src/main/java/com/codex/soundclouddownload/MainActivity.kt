@@ -7,16 +7,19 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -26,7 +29,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -146,6 +151,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -345,12 +351,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         trace("SounDo:MainOnStartConnect") {
-            PlayerRepository.connect(this)
+            StartupCoordinator.connectForWarmStart(this)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         trace("SounDo:MainOnCreate") {
+            installSplashScreen()
             super.onCreate(savedInstanceState)
             consumeSharedText(intent)
             lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
@@ -398,14 +405,31 @@ private fun TabSlot(
     activeState: State<Boolean>,
     content: @Composable () -> Unit,
 ) {
-    val active = activeState.value
-    val inactiveModifier = if (active) {
+    val transition = updateTransition(activeState.value, label = "tabSlotTransition")
+    val progress by transition.animateFloat(
+        transitionSpec = { tween(if (targetState) 220 else 180) },
+        label = "tabSlotProgress",
+    ) { active -> if (active) 1f else 0f }
+    val targetActive = transition.targetState
+    val shouldRemainLaidOut = transition.currentState || targetActive || transition.isRunning
+    val offsetFraction = if (targetActive) 1f - progress else -progress
+    val slotModifier = if (shouldRemainLaidOut) {
         Modifier
+            .graphicsLayer {
+                alpha = progress
+                translationX = size.width * offsetFraction / 14f
+            }
+            .zIndex(if (targetActive) 1f else 0f)
     } else {
         HiddenTabModifier
     }
     CompositionLocalProvider(LocalIsTabActiveState provides activeState) {
-        Box(modifier = Modifier.fillMaxSize().then(inactiveModifier)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(slotModifier)
+                .then(if (targetActive) Modifier else Modifier.clearAndSetSemantics {}),
+        ) {
             content()
         }
     }
@@ -452,12 +476,29 @@ private fun SoundoApp() {
             }
         }
 
+        DisposableEffect(view, context) {
+            var reported = false
+            lateinit var listener: ViewTreeObserver.OnPreDrawListener
+            listener = ViewTreeObserver.OnPreDrawListener {
+                if (!reported) {
+                    reported = true
+                    view.post { StartupCoordinator.onFirstInteractiveFrame(context) }
+                    if (view.viewTreeObserver.isAlive) {
+                        view.viewTreeObserver.removeOnPreDrawListener(listener)
+                    }
+                }
+                true
+            }
+            view.viewTreeObserver.addOnPreDrawListener(listener)
+            onDispose {
+                if (view.viewTreeObserver.isAlive) {
+                    view.viewTreeObserver.removeOnPreDrawListener(listener)
+                }
+            }
+        }
+
         LaunchedEffect(Unit) {
             withFrameNanos { }
-            trace("SounDo:StartupConnect") {
-                PlayerRepository.connect(context)
-                LibraryRepository.syncFromStorageAsync(context, force = true)
-            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -587,9 +628,81 @@ private fun SoundoApp() {
         }
 
         if (showProDialog) {
+            var pendingPaymentMethodType by remember {
+                mutableStateOf(ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.BANK_CARD)
+            }
+            val yookassaConfirmLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult(),
+            ) { result ->
+                if (result.resultCode == Activity.RESULT_CANCELED) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationCanceled()
+                } else {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.confirmPendingPayment(context)
+                }
+            }
+            val yookassaTokenizeLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult(),
+            ) { result ->
+                when (result.resultCode) {
+                    Activity.RESULT_OK -> {
+                        val data = result.data
+                        if (data == null) {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationFailed()
+                            return@rememberLauncherForActivityResult
+                        }
+                        val tokenResult = ru.yoomoney.sdk.kassa.payments.Checkout.createTokenizationResult(data)
+                        pendingPaymentMethodType = tokenResult.paymentMethodType
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.submitPaymentToken(
+                            context = context,
+                            paymentToken = tokenResult.paymentToken,
+                            paymentMethodType = tokenResult.paymentMethodType.name,
+                            onConfirmationRequired = { confirmationUrl, _ ->
+                                val confirmIntent = ru.yoomoney.sdk.kassa.payments.Checkout.createConfirmationIntent(
+                                    context = context,
+                                    confirmationUrl = confirmationUrl,
+                                    paymentMethodType = pendingPaymentMethodType,
+                                    clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
+                                    shopId = BuildConfig.YOOKASSA_SHOP_ID,
+                                )
+                                yookassaConfirmLauncher.launch(confirmIntent)
+                            },
+                        )
+                    }
+                    Activity.RESULT_CANCELED -> {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationCanceled()
+                    }
+                    else -> {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationFailed()
+                    }
+                }
+            }
             com.gxbriel.soundo.ui.components.SoundoProDialog(
                 status = proStatus,
-                onBuyClick = { com.gxbriel.soundo.pro.ProEntitlementRepository.requestPurchase() },
+                onBuyClick = {
+                    if (com.gxbriel.soundo.pro.ProEntitlementRepository.requestPurchase()) {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationStarted()
+                        val params = ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentParameters(
+                            amount = ru.yoomoney.sdk.kassa.payments.checkoutParameters.Amount(
+                                java.math.BigDecimal("99.00"),
+                                java.util.Currency.getInstance("RUB"),
+                            ),
+                            title = "${context.getString(R.string.app_name)} PRO",
+                            subtitle = context.getString(R.string.pro_settings_subtitle_free),
+                            clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
+                            shopId = BuildConfig.YOOKASSA_SHOP_ID,
+                            savePaymentMethod = ru.yoomoney.sdk.kassa.payments.checkoutParameters.SavePaymentMethod.OFF,
+                            paymentMethodTypes = setOf(
+                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.BANK_CARD,
+                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.SBP,
+                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.SBERBANK,
+                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.YOO_MONEY,
+                            ),
+                        )
+                        yookassaTokenizeLauncher.launch(
+                            ru.yoomoney.sdk.kassa.payments.Checkout.createTokenizeIntent(context, params),
+                        )
+                    }
+                },
                 onRestoreClick = { com.gxbriel.soundo.pro.ProEntitlementRepository.requestRestore() },
                 onDismiss = {
                     com.gxbriel.soundo.pro.ProEntitlementRepository.clearNotice()
@@ -4113,19 +4226,24 @@ private fun CollapsedPlayerBar(
         Spacer(modifier = Modifier.size(42.dp))
         Spacer(modifier = Modifier.width(4.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+        ) {
             SoundoPlayerText(
                 text = track.title,
                 style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold),
                 color = SoundoColors.textPrimary,
                 modifier = Modifier.testTag("mini_player_title"),
             )
-            SoundoPlayerText(
-                text = track.artist,
-                style = SoundoTypography.meta.copy(lineHeight = 14.sp),
-                color = SoundoColors.textSecondary,
-                modifier = Modifier.testTag("mini_player_artist"),
-            )
+            if (track.artist.isNotBlank()) {
+                SoundoPlayerText(
+                    text = track.artist,
+                    style = SoundoTypography.meta.copy(lineHeight = 14.sp),
+                    color = SoundoColors.textSecondary,
+                    modifier = Modifier.testTag("mini_player_artist"),
+                )
+            }
         }
         IconButton(
             onClick = {

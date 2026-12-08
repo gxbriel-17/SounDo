@@ -1,9 +1,12 @@
 ﻿package com.gxbriel.soundo.ui.components
 
-import android.graphics.RuntimeShader
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
+import android.graphics.RuntimeShader
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -511,7 +514,7 @@ fun SoundoTextField(
             .border(
                 width = 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(SoundoRadius.medium),
+                shape = RoundedCornerShape(SoundoRadius.pill),
             )
             .semantics { contentDescription = placeholderText }
             .clickable(
@@ -520,7 +523,7 @@ fun SoundoTextField(
                 enabled = enabled,
                 onClick = { focusRequester.requestFocus() }
             ),
-        shape = RoundedCornerShape(SoundoRadius.medium),
+        shape = RoundedCornerShape(SoundoRadius.pill),
         color = SoundoColors.inputBackground,
     ) {
         Row(
@@ -2060,6 +2063,7 @@ fun SoundoAnimatedAuroraBackground(
     modifier: Modifier = Modifier,
     glowIntensity: Float = 1f,
 ) {
+    val context = LocalContext.current
     val bg = SoundoColors.appBackground
     val accent = SoundoColors.primary
     val isDark = isDarkTheme()
@@ -2070,6 +2074,14 @@ fun SoundoAnimatedAuroraBackground(
         isDark -> bg
         isMint -> Color(0xFFD9F2EA)
         else -> Color(0xFFFFF6F2)
+    }
+
+    // Benchmark-only control for attributing GPU cost; never changes production variants.
+    val disableAuroraForBenchmark = BuildConfig.BUILD_TYPE == "benchmark" &&
+        context.findActivity()?.intent?.getBooleanExtra(BENCHMARK_DISABLE_AURORA_EXTRA, false) == true
+    if (disableAuroraForBenchmark) {
+        Box(modifier = modifier.background(baseBg))
+        return
     }
     val blobPrimary = when {
         isDark -> accent.copy(alpha = 0.62f * intensity)
@@ -2297,4 +2309,13 @@ private fun SoundoAnimatedAuroraLegacy(
                 }
             },
     )
+}
+
+private const val BENCHMARK_DISABLE_AURORA_EXTRA =
+    "com.gxbriel.soundo.benchmark.extra.DISABLE_AURORA"
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

@@ -3,7 +3,6 @@ package com.gxbriel.soundo
 import android.content.Context
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
-import androidx.tracing.Trace
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -71,8 +70,7 @@ object SettingsRepository {
 
     /** Migrate the existing picker once, then respect changes made in Android app settings. */
     suspend fun initializeLanguage(context: Context) {
-        Trace.beginAsyncSection("SounDo:SettingsInitializeLanguage", 0)
-        try {
+        StartupTrace.traceSuspend("SounDo:SettingsInitializeLanguage") {
             val preferences = context.applicationContext.soundoSettingsDataStore.data.first()
             val appLanguage = AppCompatDelegate.getApplicationLocales().get(0)?.language
             if (preferences[KEY_LANGUAGE_MIGRATED] != true && appLanguage == null) {
@@ -87,8 +85,6 @@ object SettingsRepository {
                     }
                 }
             }
-        } finally {
-            Trace.endAsyncSection("SounDo:SettingsInitializeLanguage", 0)
         }
     }
 
