@@ -53,6 +53,12 @@ export default {
       if (request.method === "GET" && url.pathname === "/health") {
         return json({ ok: true, checkoutEnabled: env.PAYMENTS_ENABLED === "true" });
       }
+      if (request.method === "POST" && url.pathname === "/v1/yookassa/webhook") {
+        if (!await allowRequest(request, env, "yookassa-webhook", 120, 5 * 60_000)) {
+          return json({ error: "rate_limited" }, 429);
+        }
+        return await yookassaWebhook(request, env);
+      }
       if (request.method === "POST" && url.pathname === "/v1/orders") {
         if (!await allowRequest(request, env, "create-order", 5, 5 * 60_000)) {
           return json({ error: "rate_limited" }, 429);
@@ -235,6 +241,51 @@ async function restore(request: Request, env: Env): Promise<Response> {
   if (!row) return json({ error: "purchase_not_found" }, 404);
   // Always re-fetch YooKassa state and refunds before issuing/restoring a license.
   return await orderStatus(env, row);
+}
+
+/** Treat YooKassa notifications only as hints. Always re-fetch the payment before updating D1. */
+async function yookassaWebhook(request: Request, env: Env): Promise<Response> {
+  const body = await readBody(request);
+  if (body.type !== "notification" || typeof body.event !== "string" ||
+      !body.object || typeof body.object !== "object" || Array.isArray(body.object)) {
+    return json({ error: "invalid_notification" }, 400);
+  }
+  const event = body.event;
+  const object = body.object as Record<string, unknown>;
+  if (!new Set(["payment.waiting_for_capture", "payment.succeeded", "payment.canceled", "refund.succeeded"]).has(event)) {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
+  const paymentId = event === "refund.succeeded" ? object.payment_id : object.id;
+  if (typeof paymentId !== "string" || !/^[0-9a-f-]{36}$/i.test(paymentId)) {
+    return json({ error: "invalid_notification" }, 400);
+  }
+  const payment = await getYooPayment(env, paymentId);
+  const orderId = payment.metadata?.order_id;
+  if (payment.id !== paymentId || !orderId || payment.metadata?.product_id !== SKU) {
+    return json({ error: "notification_mismatch" }, 400);
+  }
+  const order = await getOrder(env, orderId);
+  if (!order) return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+
+  let attempt = await env.DB.prepare("SELECT * FROM pro_payment_attempts WHERE payment_id = ?")
+    .bind(paymentId).first<AttemptRow>();
+  if (!attempt) {
+    // A very fast payment can notify us before the create-payment request stores its ID.
+    // Recover only the in-flight attempt for the order from the verified YooKassa object.
+    const latest = await latestAttempt(env, order.id);
+    if (!latest || latest.payment_id || !latest.payment_token_sha256 || !["creating", "pending"].includes(latest.status)) {
+      return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+    }
+    await env.DB.prepare("UPDATE pro_payment_attempts SET payment_id = ?, updated_at = ? WHERE id = ? AND payment_id IS NULL")
+      .bind(paymentId, Date.now(), latest.id).run();
+    attempt = await env.DB.prepare("SELECT * FROM pro_payment_attempts WHERE payment_id = ?")
+      .bind(paymentId).first<AttemptRow>();
+  }
+  if (!attempt || attempt.order_id !== order.id) {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
+  await orderStatusData(env, order);
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }
 
 async function authorizedOrder(request: Request, env: Env, id: string): Promise<OrderRow | null> {
