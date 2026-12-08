@@ -115,12 +115,10 @@ fun SoundoAtmosphericBackdrop(
 }
 
 @Composable
-fun SoundoHeroHeader(
+fun SoundoStaticHeaderActions(
+    isProActive: Boolean,
+    onProClick: (() -> Unit)?,
     onSettingsClick: () -> Unit,
-    title: String? = null,
-    isProActive: Boolean = false,
-    onProClick: (() -> Unit)? = null,
-    horizontalPadding: Dp = SoundoSpacing.outerHorizontal,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -132,6 +130,48 @@ fun SoundoHeroHeader(
         label = "heroSettingsScale",
     )
 
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onProClick != null) {
+            HeaderProBadgeButton(
+                isProActive = isProActive,
+                onClick = onProClick,
+            )
+        }
+
+        IconButton(
+            onClick = {
+                SoundoHaptics.tap(view)
+                onSettingsClick()
+            },
+            interactionSource = interactionSource,
+            modifier = Modifier
+                .size(44.dp)
+                .scale(scale)
+                .testTag("settings_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = stringResource(R.string.settings),
+                tint = SoundoColors.textPrimary,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun SoundoHeroHeader(
+    onSettingsClick: (() -> Unit)? = null,
+    title: String? = null,
+    isProActive: Boolean = false,
+    onProClick: (() -> Unit)? = null,
+    horizontalPadding: Dp = SoundoSpacing.outerHorizontal,
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -158,30 +198,14 @@ fun SoundoHeroHeader(
             )
         }
 
-        if (onProClick != null) {
-            HeaderProBadgeButton(
+        if (onSettingsClick != null) {
+            SoundoStaticHeaderActions(
                 isProActive = isProActive,
-                onClick = onProClick,
+                onProClick = onProClick,
+                onSettingsClick = onSettingsClick,
             )
-        }
-
-        IconButton(
-            onClick = {
-                SoundoHaptics.tap(view)
-                onSettingsClick()
-            },
-            interactionSource = interactionSource,
-            modifier = Modifier
-                .size(44.dp)
-                .scale(scale)
-                .testTag("settings_button"),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = stringResource(R.string.settings),
-                tint = SoundoColors.textPrimary,
-                modifier = Modifier.size(24.dp),
-            )
+        } else {
+            Spacer(modifier = Modifier.width(108.dp).height(44.dp))
         }
     }
 }

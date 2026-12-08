@@ -651,6 +651,9 @@ private fun SoundoApp() {
                 hasVisitedLibraryBanner = true
             }
             Scaffold(
+                modifier = Modifier.graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
                 containerColor = Color.Transparent,
                 bottomBar = {
                         Column(
@@ -723,6 +726,18 @@ private fun SoundoApp() {
                             )
                         }
                     }
+                    com.gxbriel.soundo.ui.components.SoundoStaticHeaderActions(
+                        isProActive = isProActive,
+                        onProClick = openPro,
+                        onSettingsClick = openSettings,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(
+                                top = SoundoSpacing.headerTopGap + SoundoSpacing.s,
+                                end = SoundoSpacing.outerHorizontal,
+                            )
+                            .zIndex(4f),
+                    )
                 }
             }
 
@@ -1113,11 +1128,8 @@ private fun DownloadScreen(
             if (active) dockedTop else idleTop
         }
 
-        // Top minimal brand header
+        // Top minimal brand header (actions are hosted statically in MainActivity)
         SoundoHeroHeader(
-            onSettingsClick = onSettingsClick,
-            isProActive = isProActive,
-            onProClick = onProClick,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = SoundoSpacing.headerTopGap)
@@ -2736,10 +2748,7 @@ private fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
                 ) {
                     SoundoHeroHeader(
-                        onSettingsClick = onSettingsClick,
                         title = stringResource(R.string.library),
-                        isProActive = isProActive,
-                        onProClick = onProClick,
                         horizontalPadding = 0.dp,
                     )
                     Text(
