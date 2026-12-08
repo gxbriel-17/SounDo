@@ -60,10 +60,12 @@ class PlayerQueueRegressionTest {
     }
 
     @Test fun queuedReorderThenClearCannotRestoreStaleSnapshot() = withSession {
+        lateinit var clearCommit: kotlinx.coroutines.Deferred<Boolean>
         main {
             PlayerRepository.moveInQueue(1, 2)
-            PlayerRepository.clearQueue()
+            clearCommit = PlayerRepository.clearQueue(context)
         }
+        assertTrue(runBlocking { clearCommit.await() })
         await { JSONArray(saved().getString("queue", "[]")).length() == 0 }
         assertEquals(0, JSONArray(saved().getString("queue", "[]")).length())
         main { PlayerRepository.connect(context) }
@@ -134,7 +136,9 @@ class PlayerQueueRegressionTest {
     }
 
     @Test fun clearQueueAlsoClearsSavedQueueWithoutController() = withSession {
-        main { PlayerRepository.stop(); PlayerRepository.clearQueue() }
+        lateinit var clearCommit: kotlinx.coroutines.Deferred<Boolean>
+        main { PlayerRepository.stop(); clearCommit = PlayerRepository.clearQueue(context) }
+        assertTrue(runBlocking { clearCommit.await() })
         await { JSONArray(saved().getString("queue", "[]")).length() == 0 }
         assertEquals(0, JSONArray(saved().getString("queue", "[]")).length())
         main { PlayerRepository.connect(context) }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -297,24 +298,41 @@ object PlayerRepository {
     }
 
     /** Checkpoint before Media3 clears its timeline and resets its cursor to zero. */
-    internal fun onServiceStopping(player: Player) {
-        // Persist both the queue and the cursor synchronously before the service
-        // destroys the ExoPlayer.  Without this the queue was wiped by resetConnection()
-        // before the next launch could read it back from SharedPreferences.
-        checkpointBeforeShutdown(player)
+    internal fun onServiceStopping(player: Player): Deferred<Boolean>? {
+        // Snapshot both before resetConnection(); onTaskRemoved awaits this IO commit
+        // before it releases the service player.
+        val checkpoint = checkpointBeforeShutdown(player)
         val previousController = controller
         previousController?.removeListener(listener)
         resetConnection()
         previousController?.release()
+        return checkpoint
     }
 
-    private fun checkpointBeforeShutdown(player: Player) {
+    private fun checkpointBeforeShutdown(player: Player): Deferred<Boolean>? {
         // onDestroy can follow stop()/onTaskRemoved after their in-memory queue was cleared.
         // Only an explicit clearQueue operation should overwrite the saved session with [].
-        if (queue.isEmpty() || player.mediaItemCount == 0) return
+        if (queue.isEmpty() || player.mediaItemCount == 0) return null
+        val context = appContextRef ?: return null
         val index = player.currentMediaItemIndex.coerceAtLeast(0)
-        persistQueue(null, index, player.currentPosition.coerceAtLeast(0L), force = true, synchronous = true)
-        persistPlaybackPosition(player, force = true, synchronous = true)
+        val currentTrack = queue.getOrNull(index)
+        val originalIndex = currentTrack?.let { track ->
+            originalQueue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 }
+        } ?: index
+        return enqueueDurablePersistence(
+            QueuePersistenceRequest(
+                context = context,
+                tracks = originalQueue.ifEmpty { queue },
+                writeQueue = true,
+                index = originalIndex,
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                writeCursor = true,
+                shuffleEnabled = shuffleEnabled,
+                repeatMode = repeatMode.name,
+                requestedNextTrackId = requestedNextTrackId,
+                writeModes = true,
+            ),
+        )
     }
 
     private fun resetConnection() {
@@ -444,7 +462,7 @@ object PlayerRepository {
         )
     }
 
-    fun clearQueue() {
+    fun clearQueue(context: Context? = appContextRef): Deferred<Boolean> {
         invalidateQueueRestore()
         playRequestJob?.cancel()
         cancelSleepTimer()
@@ -460,9 +478,26 @@ object PlayerRepository {
         )
         _currentTrackState.value = CurrentTrackState()
         _playerProgressState.value = PlayerProgressState()
-        // Clearing is user-visible and must not leave a stale queue for process restart.
-        persistQueue(null, 0, 0L, force = true, queueContentsChanged = true, synchronous = true)
+        // Callers can suspend awaiting this IO commit; UI callbacks must never block on it.
+        val appContext = context?.applicationContext ?: appContextRef
+        if (appContext == null) return CompletableDeferred<Boolean>().also { it.complete(false) }
+        lastPersistedIndex = 0
+        val completion = enqueueDurablePersistence(
+            QueuePersistenceRequest(
+                context = appContext,
+                tracks = emptyList(),
+                writeQueue = true,
+                index = 0,
+                positionMs = 0L,
+                writeCursor = true,
+                shuffleEnabled = shuffleEnabled,
+                repeatMode = repeatMode.name,
+                requestedNextTrackId = null,
+                writeModes = true,
+            ),
+        )
         AppLogger.i(TAG, "PLAYER_QUEUE_CLEAR")
+        return completion
     }
 
     private var sleepTimerEndOfTrack: Boolean = false
@@ -825,10 +860,9 @@ object PlayerRepository {
         positionMs: Long,
         force: Boolean = false,
         queueContentsChanged: Boolean = false,
-        synchronous: Boolean = false,
     ) {
         val appContext = context?.applicationContext ?: appContextRef ?: return
-        val shouldWriteQueue = queueContentsChanged || synchronous
+        val shouldWriteQueue = queueContentsChanged
         val cursorChanged = index != lastPersistedIndex
         if (!shouldWriteQueue && !cursorChanged && !force) return
         lastPersistedIndex = index
@@ -845,22 +879,19 @@ object PlayerRepository {
                 requestedNextTrackId = requestedNextTrackId,
                 writeModes = true,
             ),
-            synchronous = synchronous,
         )
     }
 
-    private fun enqueuePersistence(request: QueuePersistenceRequest, synchronous: Boolean = false) {
+    private fun enqueuePersistence(request: QueuePersistenceRequest) {
         ensurePersistenceWorker()
-        if (!synchronous) {
-            persistenceRequests.send(request)
-            return
-        }
+        persistenceRequests.send(request)
+    }
 
+    private fun enqueueDurablePersistence(request: QueuePersistenceRequest): Deferred<Boolean> {
+        ensurePersistenceWorker()
         val completion = CompletableDeferred<Boolean>()
         persistenceRequests.send(request.copy(completion = completion))
-        scope.launch(Dispatchers.IO) {
-            if (!completion.await()) AppLogger.e(TAG, "PLAYER_QUEUE_PERSIST_SYNC_FAILED")
-        }
+        return completion
     }
 
     private suspend fun awaitPendingPersistence(context: Context) {
@@ -983,7 +1014,6 @@ object PlayerRepository {
         player: Player,
         force: Boolean = false,
         positionMs: Long = player.currentPosition,
-        synchronous: Boolean = false,
     ) {
         val context = appContextRef ?: return
         if (player.mediaItemCount == 0) return
@@ -1000,7 +1030,6 @@ object PlayerRepository {
                 positionMs = positionMs.coerceAtLeast(0L),
                 writeCursor = true,
             ),
-            synchronous = synchronous,
         )
         lastProgressPersistElapsedMs = now
     }

@@ -4218,7 +4218,11 @@ private fun ExpandedPlayerContent(
                 Row(horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s)) {
                     TextButton(onClick = {
                         SoundoHaptics.heavy(view)
-                        PlayerRepository.clearQueue()
+                        scope.launch {
+                            if (!PlayerRepository.clearQueue(context).await()) {
+                                android.widget.Toast.makeText(context, R.string.queue_clear_failed, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
                     }) { Text(stringResource(R.string.clear_action)) }
                     TextButton(onClick = { showQueueSheet = false }) { Text(stringResource(R.string.close)) }
                 }
@@ -4576,7 +4580,12 @@ private fun SettingsSheet(
                         deleteInProgress = true
                         deleteResultText = null
                         scope.launch {
-                            PlayerRepository.clearQueue()
+                            if (!PlayerRepository.clearQueue(context).await()) {
+                                AppLogger.e("UI", "Could not durably clear the playback queue before deleting audio")
+                                deleteResultText = context.getString(R.string.queue_clear_failed)
+                                deleteInProgress = false
+                                return@launch
+                            }
                             val result = LibraryRepository.deleteAllDownloadedAudio(context)
                             deleteResultText = context.getString(R.string.settings_storage_result, result.deletedFiles, result.foundFiles)
                             deleteInProgress = false

@@ -32,6 +32,11 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -40,6 +45,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private var mediaSession: MediaSession? = null
+    private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: android.content.Intent?) {
             if (intent?.action != android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
@@ -97,15 +103,21 @@ class PlaybackService : MediaSessionService() {
         val player = mediaSession?.player
         if (player != null) {
             AppLogger.i(TAG, "APP_TASK_REMOVED stopping playback")
-            PlayerRepository.onServiceStopping(player)
-            runCatching { player.stop() }
-            runCatching { player.clearMediaItems() }
-            runCatching { player.release() }
+            val checkpoint = PlayerRepository.onServiceStopping(player)
+            val stoppingSession = mediaSession
+            shutdownScope.launch {
+                val checkpointSaved = checkpoint?.let { withTimeoutOrNull(5_000L) { it.await() } } ?: true
+                if (!checkpointSaved) AppLogger.e(TAG, "PLAYER_SHUTDOWN_CHECKPOINT_FAILED or timed out")
+                runCatching { player.stop() }
+                runCatching { player.clearMediaItems() }
+                runCatching { player.release() }
+                stoppingSession?.runCatching { release() }
+                if (mediaSession === stoppingSession) mediaSession = null
+                stopSelf()
+            }
+            super.onTaskRemoved(rootIntent)
+            return
         }
-        mediaSession?.runCatching {
-            release()
-        }
-        mediaSession = null
         stopSelf()
         super.onTaskRemoved(rootIntent)
     }
@@ -113,7 +125,13 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         runCatching { unregisterReceiver(noisyReceiver) }
         mediaSession?.run {
-            PlayerRepository.onServiceStopping(player)
+            val checkpoint = PlayerRepository.onServiceStopping(player)
+            if (checkpoint != null) {
+                shutdownScope.launch {
+                    val saved = withTimeoutOrNull(5_000L) { checkpoint.await() } ?: false
+                    if (!saved) AppLogger.e(TAG, "PLAYER_DESTROY_CHECKPOINT_FAILED or timed out")
+                }
+            }
             player.release()
             release()
         }
