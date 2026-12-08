@@ -1,7 +1,9 @@
-name = "soundo-pro-worker"
+name = "soundo-pro-yookassa"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
-[[kv_namespaces]]
-binding = "PRO_KV"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+[[d1_databases]]
+binding = "DB"
+database_name = "soundo-pro"
+database_id = "REPLACE_AFTER_OWNER_APPROVES_HOSTING"
+migrations_dir = "migrations"

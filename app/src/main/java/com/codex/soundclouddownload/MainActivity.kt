@@ -83,6 +83,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import ru.yoomoney.sdk.kassa.payments.Checkout
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.Amount
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentParameters
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.SavePaymentMethod
+import java.math.BigDecimal
+import java.util.Currency
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -408,7 +417,100 @@ private fun SoundoApp() {
         var showSettings by rememberSaveable { mutableStateOf(false) }
         var showProDialog by rememberSaveable { mutableStateOf(false) }
         val proStatus by com.gxbriel.soundo.pro.ProEntitlementRepository.status.collectAsState()
+        val proInitialized by com.gxbriel.soundo.pro.ProEntitlementRepository.initialized.collectAsState()
         val isProActive = proStatus is com.gxbriel.soundo.pro.ProLicenseStatus.Pro
+        val proScope = rememberCoroutineScope()
+        var proOrder by remember { mutableStateOf<com.gxbriel.soundo.pro.YooKassaOrder?>(null) }
+        var recoveryCode by rememberSaveable { mutableStateOf<String?>(null) }
+        var confirmationRequest by remember { mutableStateOf<com.gxbriel.soundo.pro.YooKassaResult?>(null) }
+        var lastConfirmationUrl by rememberSaveable { mutableStateOf<String?>(null) }
+
+        val confirmationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            proScope.launch {
+                var waitMs = 700L
+                repeat(8) {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
+                    }.getOrNull()
+                    if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
+                        confirmationRequest = result
+                        return@launch
+                    }
+                    if (com.gxbriel.soundo.pro.ProEntitlementRepository.isProActive || result?.status == "canceled") return@launch
+                    delay(waitMs)
+                    waitMs = (waitMs * 2).coerceAtMost(8_000L)
+                }
+            }
+        }
+        val tokenizationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val tokenization = if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                runCatching { Checkout.createTokenizationResult(result.data!!) }.getOrNull()
+            } else null
+            val order = proOrder
+            if (tokenization == null || order == null) {
+                com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+            } else {
+                proScope.launch {
+                    val payment = runCatching {
+                        withContext(Dispatchers.IO) {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.submitPayment(context, order, tokenization.paymentToken)
+                        }
+                    }.getOrNull()
+                    if (payment?.confirmationUrl != null) confirmationRequest = payment
+                    else if (payment?.status == "pending") {
+                        var waitMs = 900L
+                        repeat(8) {
+                            delay(waitMs)
+                            val status = runCatching {
+                                withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
+                            }.getOrNull()
+                            if (status?.confirmationUrl != null && status.confirmationUrl != lastConfirmationUrl) {
+                                confirmationRequest = status
+                                return@launch
+                            }
+                            if (com.gxbriel.soundo.pro.ProEntitlementRepository.isProActive || status?.status == "canceled") return@launch
+                            waitMs = (waitMs * 2).coerceAtMost(8_000L)
+                        }
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(proInitialized) {
+            if (proInitialized) {
+                recoveryCode = withContext(Dispatchers.IO) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.recoveryCode(context)
+                }
+                val resumed = runCatching {
+                    withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
+                }.getOrNull()
+                if (resumed?.confirmationUrl != null) confirmationRequest = resumed
+            }
+        }
+
+        LaunchedEffect(confirmationRequest) {
+            val request = confirmationRequest ?: return@LaunchedEffect
+            val type = when (request.paymentMethodType?.lowercase()) {
+                "sberbank" -> PaymentMethodType.SBERBANK
+                "sbp" -> PaymentMethodType.SBP
+                "yoo_money" -> PaymentMethodType.YOO_MONEY
+                else -> PaymentMethodType.BANK_CARD
+            }
+            val activity = context as? Activity ?: return@LaunchedEffect
+            confirmationRequest = null
+            lastConfirmationUrl = request.confirmationUrl
+            val confirmationUrl = request.confirmationUrl ?: return@LaunchedEffect
+            val confirmationIntent = runCatching {
+                Checkout.createConfirmationIntent(
+                    activity,
+                    confirmationUrl,
+                    type,
+                    BuildConfig.YOOKASSA_CLIENT_KEY,
+                    BuildConfig.YOOKASSA_SHOP_ID,
+                )
+            }.getOrNull() ?: return@LaunchedEffect
+            confirmationLauncher.launch(confirmationIntent)
+        }
         var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
         var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
         val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -488,7 +590,7 @@ private fun SoundoApp() {
                                 onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
-                            when (selectedTab) {
+                            if (proInitialized && !isProActive) when (selectedTab) {
                                 AppTab.Download -> {
                                     AdBannerHost(
                                         placement = AdPlacement.MainBanner,
@@ -561,82 +663,52 @@ private fun SoundoApp() {
         }
 
         if (showProDialog) {
-            var pendingPaymentMethodType by remember {
-                mutableStateOf(ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.BANK_CARD)
-            }
-            val yookassaConfirmLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.StartActivityForResult(),
-            ) { result ->
-                if (result.resultCode == Activity.RESULT_CANCELED) {
-                    com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationCanceled()
-                } else {
-                    com.gxbriel.soundo.pro.ProEntitlementRepository.confirmPendingPayment(context)
-                }
-            }
-            val yookassaTokenizeLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.StartActivityForResult(),
-            ) { result ->
-                when (result.resultCode) {
-                    Activity.RESULT_OK -> {
-                        val data = result.data
-                        if (data == null) {
-                            com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationFailed()
-                            return@rememberLauncherForActivityResult
-                        }
-                        val tokenResult = ru.yoomoney.sdk.kassa.payments.Checkout.createTokenizationResult(data)
-                        pendingPaymentMethodType = tokenResult.paymentMethodType
-                        com.gxbriel.soundo.pro.ProEntitlementRepository.submitPaymentToken(
-                            context = context,
-                            paymentToken = tokenResult.paymentToken,
-                            paymentMethodType = tokenResult.paymentMethodType.name,
-                            onConfirmationRequired = { confirmationUrl, _ ->
-                                val confirmIntent = ru.yoomoney.sdk.kassa.payments.Checkout.createConfirmationIntent(
-                                    context = context,
-                                    confirmationUrl = confirmationUrl,
-                                    paymentMethodType = pendingPaymentMethodType,
-                                    clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
-                                    shopId = BuildConfig.YOOKASSA_SHOP_ID,
-                                )
-                                yookassaConfirmLauncher.launch(confirmIntent)
-                            },
-                        )
-                    }
-                    Activity.RESULT_CANCELED -> {
-                        com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationCanceled()
-                    }
-                    else -> {
-                        com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationFailed()
-                    }
-                }
-            }
             com.gxbriel.soundo.ui.components.SoundoProDialog(
                 status = proStatus,
-                onBuyClick = {
-                    if (com.gxbriel.soundo.pro.ProEntitlementRepository.requestPurchase()) {
-                        com.gxbriel.soundo.pro.ProEntitlementRepository.onTokenizationStarted()
-                        val params = ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentParameters(
-                            amount = ru.yoomoney.sdk.kassa.payments.checkoutParameters.Amount(
-                                java.math.BigDecimal("99.00"),
-                                java.util.Currency.getInstance("RUB"),
-                            ),
-                            title = "${context.getString(R.string.app_name)} PRO",
-                            subtitle = context.getString(R.string.pro_settings_subtitle_free),
-                            clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
-                            shopId = BuildConfig.YOOKASSA_SHOP_ID,
-                            savePaymentMethod = ru.yoomoney.sdk.kassa.payments.checkoutParameters.SavePaymentMethod.OFF,
-                            paymentMethodTypes = setOf(
-                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.BANK_CARD,
-                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.SBP,
-                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.SBERBANK,
-                                ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType.YOO_MONEY,
-                            ),
-                        )
-                        yookassaTokenizeLauncher.launch(
-                            ru.yoomoney.sdk.kassa.payments.Checkout.createTokenizeIntent(context, params),
-                        )
+                recoveryCode = recoveryCode,
+                onCheckPaymentClick = {
+                    proScope.launch {
+                        lastConfirmationUrl = null
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
+                        }.getOrNull()
+                        if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) confirmationRequest = result
                     }
                 },
-                onRestoreClick = { com.gxbriel.soundo.pro.ProEntitlementRepository.requestRestore() },
+                onBuyClick = {
+                    proScope.launch {
+                        val activity = context as? Activity ?: return@launch
+                        val session = withContext(Dispatchers.IO) {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.preparePurchase(context)
+                        } ?: return@launch
+                        proOrder = session.order
+                        recoveryCode = session.recoveryCode
+                        if (session.existingResult?.status == "pending") {
+                            session.existingResult.confirmationUrl?.let { confirmationRequest = session.existingResult }
+                            return@launch
+                        }
+                        val params = PaymentParameters(
+                            amount = Amount(BigDecimal("99.00"), Currency.getInstance("RUB")),
+                            title = context.getString(R.string.pro_title),
+                            subtitle = context.getString(R.string.pro_one_time_caption),
+                            clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
+                            shopId = BuildConfig.YOOKASSA_SHOP_ID,
+                            savePaymentMethod = SavePaymentMethod.OFF,
+                        )
+                        tokenizationLauncher.launch(Checkout.createTokenizeIntent(activity, params))
+                    }
+                },
+                onRestoreClick = { code ->
+                    proScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.requestRestore(context, code)
+                        }
+                        recoveryCode = code.trim().uppercase()
+                        if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
+                            confirmationRequest = result
+                        }
+                    }
+                },
                 onDismiss = {
                     com.gxbriel.soundo.pro.ProEntitlementRepository.clearNotice()
                     showProDialog = false

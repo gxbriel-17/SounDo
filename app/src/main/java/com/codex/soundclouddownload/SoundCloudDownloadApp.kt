@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.gxbriel.soundo.pro.ProEntitlementRepository
 
 class SoundCloudDownloadApp : Application(), SingletonImageLoader.Factory {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -29,13 +31,19 @@ class SoundCloudDownloadApp : Application(), SingletonImageLoader.Factory {
         trace("SounDo:AnalyticsInitialize") {
             AnalyticsManager.initialize(this)
         }
-        com.gxbriel.soundo.pro.ProEntitlementRepository.init(this)
-        AdManager.enabled = BuildConfig.ENABLE_ADS && !com.gxbriel.soundo.pro.ProEntitlementRepository.isProActive
-        if (AdManager.enabled) {
-            trace("SounDo:AdManagerInitialize") {
-                AdManager.initialize(this)
+        AdManager.enabled = false
+        applicationScope.launch {
+            ProEntitlementRepository.initialize(this@SoundCloudDownloadApp)
+            withContext(Dispatchers.Main.immediate) {
+                AdManager.enabled = BuildConfig.ENABLE_ADS && !ProEntitlementRepository.isProActive
+                if (AdManager.enabled) {
+                    trace("SounDo:AdManagerInitialize") {
+                        AdManager.initialize(this@SoundCloudDownloadApp)
+                    }
+                }
             }
         }
+        Unit
     }
 
     override fun newImageLoader(context: coil3.PlatformContext): ImageLoader = trace("SounDo:CoilImageLoaderCreate") {
