@@ -112,12 +112,23 @@ def verify(path,cfg,pr=False):
         rc,s=run_tool('zipalign',['-c','-P','16','-v','4',str(Path(path).resolve())]);fs.append(finding('zip_alignment',UNKNOWN if rc is None else PASS if rc==0 else FAIL,s[-3000:]));fs.append(elf_check(path))
     return report(fs,artifact=a,manifest=m,mode='pr-static' if pr else 'final-apk-static-only',release_ready='NOT ASSESSED',manual_release_review='Runtime, store, security, R8, device updates and performance remain separate gates.')
 
-def device_plan(apk,cfg,approval):
-    # Read-only preflight; approval is an explicit input, not authentication.
+def device_plan(apk,cfg,approval,serial):
+    # Read-only preflight; an approval record is user-supplied evidence, not authentication.
     a=analyze(apk); m=inspect_apk(apk); target=m.get('package'); prod=cfg.get('expected_package'); allowed=cfg.get('allowed_test_packages',[]); task=cfg.get('benchmark_task'); safe_tasks=cfg.get('allowed_benchmark_tasks',[])
-    fs=[finding('device_unfrozen',PASS if cfg.get('device_frozen') is False else FAIL,'Device freeze defaults to enabled'),finding('isolated_package',UNKNOWN if not target else PASS if prod and target!=prod and target in allowed else FAIL,dict(target=target,production=prod)),finding('exact_apk',PASS if approval.get('apk_sha256')==a['sha256'] else FAIL,a['sha256']),finding('explicit_device',PASS if isinstance(approval.get('serial'),str) and approval['serial'].strip() else FAIL,'Explicit serial required'),finding('owner_approval',PASS if approval.get('approved') is True else FAIL,'Explicit owner approval required'),finding('benchmark_task',PASS if task and task in safe_tasks and 'release' not in task.lower() else FAIL,task)]
-    backup=approval.get('backup_path'); expected=approval.get('backup_sha256'); actual=sha(backup) if backup and Path(backup).is_file() and Path(backup).stat().st_size>0 else None
-    fs.append(finding('backup_integrity',PASS if actual and actual==expected and approval.get('backup_validated') is True else FAIL,'Nonempty matching hash and explicit format/recovery validation required; hash alone is insufficient'))
+    require_approval=cfg.get('device_frozen') is True or cfg.get('require_device_approval') is True
+    selected_serial=serial.strip() if isinstance(serial,str) else ''
+    recorded_serial=approval.get('serial').strip() if isinstance(approval.get('serial'),str) else ''
+    actual_hash=a['sha256'].lower(); approved_hash=approval.get('apk_sha256').strip().lower() if isinstance(approval.get('apk_sha256'),str) else ''
+    approval_hash_ok=bool(approved_hash) and approved_hash==actual_hash
+    approval_serial_ok=bool(selected_serial) and bool(recorded_serial) and selected_serial==recorded_serial
+    owner_approved=approval.get('approved') is True
+    fs=[finding('isolated_package',UNKNOWN if not target else PASS if prod and target!=prod and target in allowed else FAIL,dict(target=target,production=prod)),finding('explicit_device',PASS if selected_serial else FAIL,'Exact serial must be supplied for this run'),finding('benchmark_task',PASS if task and task in safe_tasks and 'release' not in task.lower() else FAIL,task)]
+    if cfg.get('require_device_approval') is True and cfg.get('device_frozen') is not True:
+        fs.append(finding('device_frozen_default',FAIL,'Approval-required project configs must remain frozen by default'))
+    elif cfg.get('device_frozen') is True:
+        fs.append(finding('device_frozen_default',PASS,'Config preserves the default device freeze'))
+    if require_approval:
+        fs.extend([finding('exact_apk',PASS if approval_hash_ok else FAIL,actual_hash),finding('approval_serial',PASS if approval_serial_ok else FAIL,'Selected serial must match the approval record'),finding('owner_approval',PASS if owner_approved else FAIL,'Explicit owner approval is required for this project config')])
     return report(fs,artifact_sha256=a['sha256'],package=target,task=task,execution='NONE: read-only advisory; no ADB invocation or OS enforcement.')
 
 def performance(path,cfg,baseline=None):
@@ -159,7 +170,7 @@ def main(argv=None):
         if name=='compare':q.add_argument('after');q.add_argument('--max-growth-bytes',type=int)
         if name in ('verify','device-plan','performance'):q.add_argument('--config',default='config/android-quality.json')
         if name=='verify':q.add_argument('--pr',action='store_true')
-        if name=='device-plan':q.add_argument('--approval',required=True)
+        if name=='device-plan':q.add_argument('--approval',help='Project-required local approval record JSON');q.add_argument('--serial',required=True)
         if name=='performance':q.add_argument('--baseline')
     a=p.parse_args(argv)
     try:
@@ -168,7 +179,7 @@ def main(argv=None):
         elif a.cmd=='profiles':r=profiles(a.input,a.required)
         elif a.cmd=='compare':r=compare(a.input,a.after,a.max_growth_bytes)
         elif a.cmd=='verify':r=verify(a.input,read(a.config),a.pr)
-        elif a.cmd=='device-plan':r=device_plan(a.input,read(a.config),read(a.approval))
+        elif a.cmd=='device-plan':r=device_plan(a.input,read(a.config),(read(a.approval) if a.approval else {}),a.serial)
         elif a.cmd=='performance':r=performance(a.input,read(a.config),a.baseline)
         else:r=evidence(a.input)
         r['module']=a.cmd; return emit(r,a.out)

@@ -7,7 +7,7 @@
   "require_16kb_zip_alignment": true,
   "gradle_tasks": [],
   "apk_path": "app/build/outputs/apk/release/app-release-unsigned.apk",
-  "device_frozen": true,
+  "device_frozen": false,
   "allowed_test_packages": [],
   "benchmark_task": null,
   "allowed_benchmark_tasks": [],

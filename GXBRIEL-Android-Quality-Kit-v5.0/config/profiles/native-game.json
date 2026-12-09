@@ -1,24 +1,16 @@
 {
-  "expected_package": "com.danda.clicker.prototype",
+  "expected_package": null,
   "expected_certificate_sha256": null,
   "max_apk_bytes": null,
   "max_growth_bytes": null,
   "require_baseline_profile": true,
   "require_16kb_zip_alignment": true,
-  "gradle_tasks": [
-    ":app:lintRelease",
-    ":app:testReleaseUnitTest",
-    ":app:assembleRelease"
-  ],
+  "gradle_tasks": [],
   "apk_path": "app/build/outputs/apk/release/app-release-unsigned.apk",
-  "device_frozen": true,
-  "allowed_test_packages": [
-    "com.danda.clicker.prototype.benchmark"
-  ],
-  "benchmark_task": ":benchmark:connectedBenchmarkBenchmarkAndroidTest",
-  "allowed_benchmark_tasks": [
-    ":benchmark:connectedBenchmarkBenchmarkAndroidTest"
-  ],
+  "device_frozen": false,
+  "allowed_test_packages": [],
+  "benchmark_task": null,
+  "allowed_benchmark_tasks": [],
   "min_iterations": 5,
   "performance_budgets": {},
   "schema": 4,
@@ -35,7 +27,11 @@
   "required_modules": [
     "verify",
     "test-reports",
-    "performance",
+    "frames",
+    "series",
+    "assets",
     "evidence"
-  ]
+  ],
+  "profile": "native-game",
+  "scenario_notes": "GL/Vulkan/engine GPU, frame pacing, thermal, textures, native memory, 16 KB"
 }

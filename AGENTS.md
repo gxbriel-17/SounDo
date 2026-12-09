@@ -105,7 +105,7 @@ git rev-parse origin/master
 
 ## 6. Защита архитектуры и качества
 
-- Перед задачами по производительности, качеству, стабильности, тестированию или релизу сверяться с `GXBRIEL-Android-Quality-Kit-v4.0/AGENTS.md`, `README.md`, `docs/ENGINEERING-PLAYBOOK.md` и `docs/performance/README.md`; использовать единственный проектный конфиг `GXBRIEL-Android-Quality-Kit-v4.0/config/soundo-quality.json`. Выполнять только проверки, относящиеся к задаче. Не считать синтетические данные или эвристический source scan доказательством производительности. Для device run действует §6.2 ниже; прежний device freeze отменён владельцем. Не устанавливать benchmark на production package и не трогать пользовательские данные.
+- Перед задачами по производительности, качеству, стабильности, тестированию или релизу сверяться с `GXBRIEL-Android-Quality-Kit-v5.0/AGENTS.md`, `README.md`, `docs/ENGINEERING-PLAYBOOK.md` и `docs/performance/README.md`; использовать единственный проектный конфиг `GXBRIEL-Android-Quality-Kit-v5.0/config/soundo-quality.json`. Выполнять только проверки, относящиеся к задаче. Не считать синтетические данные или эвристический source scan доказательством производительности. Для device run действует §6.2 ниже; прежний device freeze отменён владельцем. Не устанавливать benchmark на production package и не трогать пользовательские данные.
 - Сохранить существующий production pipeline поиска/скачивания, Room/MediaStore, восстановление библиотеки, dedup, плеер и морфинг UnifiedPlayerHost.
 - UI — эволюция существующих SoundoColors/Spacing/Radius/Typography/Motion, без параллельной дизайн-системы. Сохранить Dark/Light/Mint, RU/EN, доступность, Android 7+, release ads и debug/release parity.
 - Не переносить progress ticks в корень Compose; не добавлять IO/декодирование/blur в строки LazyColumn. Тяжёлые эффекты ограничить плеером и кешировать. Проверять производительность на сопоставимых сценариях, не выдавать idle FPS за scroll benchmark.
@@ -116,7 +116,7 @@ git rev-parse origin/master
 
 ### 6.1. Обязательная активация performance skills
 
-- При любой задаче по плавности, Compose UI, графике, Aurora, навигации, startup, памяти, profiling, R8 или performance regression **сначала прочитать и применить** [проектный skill](.agents/skills/soundo-performance/SKILL.md), даже если runtime не обнаружил его автоматически. Это дополнение к Quality Kit V4, а не замена.
+- При любой задаче по плавности, Compose UI, графике, Aurora, навигации, startup, памяти, profiling, R8 или performance regression **сначала прочитать и применить** [проектный skill](.agents/skills/soundo-performance/SKILL.md), даже если runtime не обнаружил его автоматически. Это дополнение к Quality Kit V5, а не замена.
 - Для Compose использовать полный официальный `jetpack-compose-performance` с релевантными references; для анализа лагов/трасс — `android-profiler` с соответствующим workflow; остальные Android skills по scope. Проверить наличие/версию на текущем ПК, следовать provenance в docs/performance/README.md. Если skill недоступен, сообщить и не выдавать его за применённый.
 - В каждом performance PR/issue фиксировать реально прочитанные skills/references, гипотезу, сравнимые метрики до/после и ограничения. Без этого не заявлять performance gate пройденным. Правила device run (§6.2), согласование визуала, ownership и защита данных обязательны.
 

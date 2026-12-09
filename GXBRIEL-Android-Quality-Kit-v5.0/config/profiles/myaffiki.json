@@ -1,16 +1,24 @@
 {
-  "expected_package": null,
+  "expected_package": "com.danda.clicker.prototype",
   "expected_certificate_sha256": null,
   "max_apk_bytes": null,
   "max_growth_bytes": null,
   "require_baseline_profile": true,
   "require_16kb_zip_alignment": true,
-  "gradle_tasks": [],
+  "gradle_tasks": [
+    ":app:lintRelease",
+    ":app:testReleaseUnitTest",
+    ":app:assembleRelease"
+  ],
   "apk_path": "app/build/outputs/apk/release/app-release-unsigned.apk",
-  "device_frozen": true,
-  "allowed_test_packages": [],
-  "benchmark_task": null,
-  "allowed_benchmark_tasks": [],
+  "device_frozen": false,
+  "allowed_test_packages": [
+    "com.danda.clicker.prototype.benchmark"
+  ],
+  "benchmark_task": ":benchmark:connectedBenchmarkBenchmarkAndroidTest",
+  "allowed_benchmark_tasks": [
+    ":benchmark:connectedBenchmarkBenchmarkAndroidTest"
+  ],
   "min_iterations": 5,
   "performance_budgets": {},
   "schema": 4,
@@ -28,10 +36,6 @@
     "verify",
     "test-reports",
     "performance",
-    "series",
-    "save",
     "evidence"
-  ],
-  "profile": "fitness",
-  "scenario_notes": "sensors, screen-off, reboot, time zone, background restrictions, battery, data consistency"
+  ]
 }
