@@ -8,17 +8,15 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import android.graphics.RuntimeShader
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -61,6 +59,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -95,6 +94,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.role
 import com.gxbriel.soundo.backend.AudioFormatOption
 import com.gxbriel.soundo.backend.DownloadPhase
@@ -363,6 +363,7 @@ fun SoundoSegmentedControl(
 // в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
 private data class NavItemData(val title: String, val icon: ImageVector)
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SoundoBottomNavigationBar(
     selectedIndex: Int,
@@ -389,7 +390,8 @@ fun SoundoBottomNavigationBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(SoundoHeight.bottomBar),
+            .height(SoundoHeight.bottomBar)
+            .semantics { testTagsAsResourceId = true },
         shape = outerPillShape,
         color = SoundoColors.bottomNavContainer.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, SoundoColors.outlineSubtle.copy(alpha = 0.45f)),
@@ -417,9 +419,9 @@ fun SoundoBottomNavigationBar(
         ) {
             Row(modifier = Modifier.fillMaxSize()) {
                 items.forEachIndexed { index, item ->
-                    val selected = index == selectedIndex
+                    val isSelected = index == selectedIndex
                     val iconScale = animateFloatAsState(
-                        targetValue = if (selected) 1.06f else 1.0f,
+                        targetValue = if (isSelected) 1.06f else 1.0f,
                         animationSpec = SoundoMotion.NormalFloatSpec,
                         label = "bottomNavIconScale$index",
                     )
@@ -434,7 +436,7 @@ fun SoundoBottomNavigationBar(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {
-                                    if (!selected) SoundoHaptics.segmentChange(view)
+                                    if (!isSelected) SoundoHaptics.segmentChange(view)
                                     onSelect(index)
                                 },
                             ),
@@ -446,8 +448,8 @@ fun SoundoBottomNavigationBar(
                         ) {
                             Icon(
                                 imageVector = item.icon,
-                                contentDescription = item.title,
-                                tint = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
+                                contentDescription = null,
+                                tint = if (isSelected) SoundoColors.primary else SoundoColors.textSecondary,
                                 modifier = Modifier
                                     .size(22.dp)
                                     .graphicsLayer {
@@ -461,9 +463,9 @@ fun SoundoBottomNavigationBar(
                                 text = item.title,
                                 style = SoundoTypography.meta.copy(
                                     fontSize = 11.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
-                                color = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
+                                color = if (isSelected) SoundoColors.primary else SoundoColors.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -2099,57 +2101,79 @@ fun SoundoAnimatedAuroraBackground(
         else -> lerp(accent, Color(0xFFFF4D38), 0.50f).copy(alpha = 0.45f * intensity)
     }
 
-    val transition = rememberInfiniteTransition(label = "auroraBackground")
-    val drift1 = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 8_500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "auroraDrift1",
-    )
-    val drift2 = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 11_500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "auroraDrift2",
-    )
-    val drift3 = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "auroraDrift3",
-    )
+    // Slow ambient drift does not need display-rate updates. Capping the full-screen shader
+    // at 60 samples/second leaves GPU headroom on high-refresh displays without limiting UI input.
+    val displayRefreshRate = LocalView.current.display?.refreshRate ?: 60f
+    val auroraFrameIntervalNanos = (1_000_000_000f / displayRefreshRate.coerceIn(1f, 60f)).toLong()
+    val drift1 = rememberThrottledAuroraDrift(8_500, auroraFrameIntervalNanos)
+    val drift2 = rememberThrottledAuroraDrift(11_500, auroraFrameIntervalNanos)
+    val drift3 = rememberThrottledAuroraDrift(14_000, auroraFrameIntervalNanos)
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        SoundoAnimatedAuroraAgsl(
-            modifier = modifier,
-            baseBg = baseBg,
-            blobPrimary = blobPrimary,
-            blobWarm = blobWarm,
-            blobDeep = blobDeep,
-            drift1 = drift1,
-            drift2 = drift2,
-            drift3 = drift3,
-        )
-    } else {
-        SoundoAnimatedAuroraLegacy(
-            modifier = modifier,
-            baseBg = baseBg,
-            blobPrimary = blobPrimary,
-            blobWarm = blobWarm,
-            blobDeep = blobDeep,
-            drift1 = drift1,
-            drift2 = drift2,
-            drift3 = drift3,
-        )
+    BoxWithConstraints(modifier = modifier.clipToBounds()) {
+        // The aurora is an intentionally soft background, so a half-resolution texture is
+        // visually sufficient and cuts shader fill work to one quarter of the screen pixels.
+        val lowResolutionLayer = Modifier
+            .size(maxWidth * 0.5f, maxHeight * 0.5f)
+            .graphicsLayer {
+                scaleX = 2f
+                scaleY = 2f
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            SoundoAnimatedAuroraAgsl(
+                modifier = lowResolutionLayer,
+                baseBg = baseBg,
+                blobPrimary = blobPrimary,
+                blobWarm = blobWarm,
+                blobDeep = blobDeep,
+                drift1 = drift1,
+                drift2 = drift2,
+                drift3 = drift3,
+            )
+        } else {
+            SoundoAnimatedAuroraLegacy(
+                modifier = lowResolutionLayer,
+                baseBg = baseBg,
+                blobPrimary = blobPrimary,
+                blobWarm = blobWarm,
+                blobDeep = blobDeep,
+                drift1 = drift1,
+                drift2 = drift2,
+                drift3 = drift3,
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberThrottledAuroraDrift(
+    durationMillis: Int,
+    frameIntervalNanos: Long,
+): State<Float> = produceState(
+    initialValue = 0f,
+    key1 = durationMillis,
+    key2 = frameIntervalNanos,
+) {
+    val durationNanos = durationMillis * 1_000_000L
+    var startNanos = 0L
+    var lastUpdateNanos = 0L
+    withFrameNanos { frameNanos ->
+        startNanos = frameNanos
+        lastUpdateNanos = frameNanos
+    }
+    while (true) {
+        withFrameNanos { frameNanos ->
+            if (frameNanos - lastUpdateNanos >= frameIntervalNanos) {
+                lastUpdateNanos = frameNanos
+                val cyclePosition = (frameNanos - startNanos) % (durationNanos * 2)
+                val linearFraction = if (cyclePosition <= durationNanos) {
+                    cyclePosition.toFloat() / durationNanos
+                } else {
+                    1f - (cyclePosition - durationNanos).toFloat() / durationNanos
+                }
+                value = FastOutSlowInEasing.transform(linearFraction)
+            }
+        }
     }
 }
 

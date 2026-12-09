@@ -415,17 +415,20 @@ private fun TabSlot(
     content: @Composable () -> Unit,
 ) {
     val transition = updateTransition(activeState.value, label = "tabSlotTransition")
-    val progress by transition.animateFloat(
+    val progress = transition.animateFloat(
         transitionSpec = { tween(if (targetState) 220 else 180) },
         label = "tabSlotProgress",
     ) { active -> if (active) 1f else 0f }
     val targetActive = transition.targetState
     val shouldRemainLaidOut = transition.currentState || targetActive || transition.isRunning
-    val offsetFraction = if (targetActive) 1f - progress else -progress
     val slotModifier = if (shouldRemainLaidOut) {
         Modifier
             .graphicsLayer {
-                alpha = progress
+                // Read animated state in the layer block to avoid recomposing each tab tree
+                // on every animation frame.
+                val currentProgress = progress.value
+                alpha = currentProgress
+                val offsetFraction = if (targetActive) 1f - currentProgress else -currentProgress
                 translationX = size.width * offsetFraction / 14f
             }
             .zIndex(if (targetActive) 1f else 0f)

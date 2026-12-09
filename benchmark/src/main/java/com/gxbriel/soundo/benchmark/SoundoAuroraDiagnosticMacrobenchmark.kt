@@ -1,6 +1,10 @@
 package com.gxbriel.soundo.benchmark
 
+import android.graphics.Point
 import android.os.Trace
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
@@ -19,6 +23,7 @@ import org.junit.runner.RunWith
 private const val TARGET_PACKAGE = "com.gxbriel.soundo.benchmark"
 private const val DISABLE_AURORA_EXTRA = "com.gxbriel.soundo.benchmark.extra.DISABLE_AURORA"
 private const val UI_TIMEOUT_MS = 5_000L
+private const val TAB_TRANSITION_SETTLE_MS = 400L
 private const val ITERATIONS = 5
 
 @RunWith(AndroidJUnit4::class)
@@ -28,6 +33,7 @@ class SoundoAuroraDiagnosticMacrobenchmark {
 
     private val device: UiDevice
         get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    private val navigationCenters = arrayOfNulls<Point>(2)
 
     @Test
     fun primaryTabTransitionsWithAuroraEnabled() = measureTabTransitions(disableAurora = false)
@@ -60,6 +66,8 @@ class SoundoAuroraDiagnosticMacrobenchmark {
                 device.wait(Until.hasObject(By.desc("Track, artist or link")), UI_TIMEOUT_MS)) {
                 "Home screen did not become ready before measuring tab transitions"
             }
+            cacheNavigationCenter(index = 0, russian = "Главная", english = "Home")
+            cacheNavigationCenter(index = 1, russian = "Библиотека", english = "Library")
         },
     ) {
         traced("SounDo:TabToLibrary") {
@@ -81,13 +89,58 @@ class SoundoAuroraDiagnosticMacrobenchmark {
 
     private fun clickNavigationItem(russian: String, english: String) {
         val index = if (english == "Library") 1 else 0
-        val item = device.wait(Until.findObject(By.desc("nav_tab_$index")), UI_TIMEOUT_MS)
-            ?: device.wait(Until.findObject(By.res(TARGET_PACKAGE, "nav_tab_$index")), UI_TIMEOUT_MS)
+        val point = checkNotNull(navigationCenters[index]) {
+            "Navigation center not cached: nav_tab_$index ($russian / $english)"
+        }
+        injectTap(point)
+        // The app has a continuous aurora animation, so global UI idleness never occurs.
+        // Wait only through the tab transition that this benchmark is measuring.
+        SystemClock.sleep(TAB_TRANSITION_SETTLE_MS)
+    }
+
+    private fun cacheNavigationCenter(index: Int, russian: String, english: String) {
+        val item = device.wait(Until.findObject(By.res(TARGET_PACKAGE, "nav_tab_$index")), UI_TIMEOUT_MS)
             ?: device.wait(Until.findObject(By.desc(russian)), UI_TIMEOUT_MS)
             ?: device.wait(Until.findObject(By.text(russian)), UI_TIMEOUT_MS)
             ?: device.wait(Until.findObject(By.desc(english)), UI_TIMEOUT_MS)
             ?: device.wait(Until.findObject(By.text(english)), UI_TIMEOUT_MS)
-        checkNotNull(item) { "Navigation item not found: nav_tab_$index ($russian / $english)" }.click()
-        device.waitForIdle(UI_TIMEOUT_MS)
+        checkNotNull(item) {
+            val visibleNodes = device.findObjects(By.pkg(TARGET_PACKAGE))
+                .take(60)
+                .joinToString { "${it.resourceName}|${it.contentDescription}" }
+            "Navigation item not found: nav_tab_$index ($russian / $english); nodes=$visibleNodes"
+        }
+        val bounds = item.visibleBounds
+        check(bounds.width() > 0 && bounds.height() > 0) { "Navigation item is not visible: nav_tab_$index" }
+        navigationCenters[index] = Point(bounds.centerX(), bounds.centerY())
+    }
+
+    private fun injectTap(point: Point) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(
+            downTime,
+            downTime,
+            MotionEvent.ACTION_DOWN,
+            point.x.toFloat(),
+            point.y.toFloat(),
+            0,
+        ).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+        val up = MotionEvent.obtain(
+            downTime,
+            downTime + 16,
+            MotionEvent.ACTION_UP,
+            point.x.toFloat(),
+            point.y.toFloat(),
+            0,
+        ).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+        try {
+            check(automation.injectInputEvent(down, true)) { "Unable to inject navigation touch down" }
+            check(automation.injectInputEvent(up, true)) { "Unable to inject navigation touch up" }
+        } finally {
+            down.recycle()
+            up.recycle()
+        }
     }
 }
