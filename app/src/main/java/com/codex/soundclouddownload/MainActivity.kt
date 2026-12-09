@@ -431,6 +431,7 @@ private fun TabScopedBackHandler(
 @Composable
 private fun TabSlot(
     activeState: State<Boolean>,
+    compositingStrategy: CompositingStrategy = CompositingStrategy.Auto,
     content: @Composable () -> Unit,
 ) {
     val transition = updateTransition(activeState.value, label = "tabSlotTransition")
@@ -445,6 +446,7 @@ private fun TabSlot(
             .graphicsLayer {
                 // Read animated state in the layer block to avoid recomposing each tab tree
                 // on every animation frame.
+                this.compositingStrategy = compositingStrategy
                 val currentProgress = progress.value
                 alpha = currentProgress
                 val offsetFraction = if (targetActive) 1f - currentProgress else -currentProgress
@@ -735,6 +737,13 @@ private fun SoundoApp() {
                 }
                 val isDownloadActive = remember { derivedStateOf { selectedTab == AppTab.Download } }
                 val isLibraryActive = remember { derivedStateOf { selectedTab == AppTab.Library } }
+                val tabCompositingStrategy = if (BuildConfig.BUILD_TYPE == "benchmark") {
+                    // Experiment: avoid an offscreen buffer per fading tab and measure the
+                    // transition cost on the isolated benchmark variant only.
+                    CompositingStrategy.ModulateAlpha
+                } else {
+                    CompositingStrategy.Auto
+                }
                 val openSettings = remember { { showSettings = true } }
                 val openPro = remember { { showProDialog = true } }
                 val openPlayer = remember { { playerPresentation = PlayerPresentationState.EXPANDED } }
@@ -743,7 +752,10 @@ private fun SoundoApp() {
                         .fillMaxSize()
                         .padding(padding),
                 ) {
-                    TabSlot(activeState = isDownloadActive) {
+                    TabSlot(
+                        activeState = isDownloadActive,
+                        compositingStrategy = tabCompositingStrategy,
+                    ) {
                         DownloadScreen(
                             onSettingsClick = openSettings,
                             isProActive = isProActive,
@@ -751,7 +763,10 @@ private fun SoundoApp() {
                         )
                     }
                     if (hasVisitedLibrary) {
-                        TabSlot(activeState = isLibraryActive) {
+                        TabSlot(
+                            activeState = isLibraryActive,
+                            compositingStrategy = tabCompositingStrategy,
+                        ) {
                             LibraryScreen(
                                 onSettingsClick = openSettings,
                                 isProActive = isProActive,
