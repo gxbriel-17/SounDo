@@ -726,18 +726,20 @@ private fun SoundoApp() {
                             )
                         }
                     }
-                    com.gxbriel.soundo.ui.components.SoundoStaticHeaderActions(
-                        isProActive = isProActive,
-                        onProClick = openPro,
-                        onSettingsClick = openSettings,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(
-                                top = SoundoSpacing.headerTopGap + SoundoSpacing.s,
-                                end = SoundoSpacing.outerHorizontal,
-                            )
-                            .zIndex(4f),
-                    )
+                    if (selectedTab != AppTab.Library) {
+                        com.gxbriel.soundo.ui.components.SoundoStaticHeaderActions(
+                            isProActive = isProActive,
+                            onProClick = openPro,
+                            onSettingsClick = openSettings,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(
+                                    top = SoundoSpacing.headerTopGap + SoundoSpacing.s,
+                                    end = SoundoSpacing.outerHorizontal,
+                                )
+                                .zIndex(4f),
+                        )
+                    }
                 }
             }
 
@@ -2779,7 +2781,16 @@ private fun LibraryScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
-            item(key = "library_top_header") {
+            stickyHeader(key = "library_top_header") {
+                SoundoHeroHeader(
+                    onSettingsClick = onSettingsClick,
+                    title = stringResource(R.string.library),
+                    isProActive = isProActive,
+                    onProClick = onProClick,
+                    horizontalPadding = 0.dp,
+                )
+            }
+            item(key = "library_header_content") {
                 val tracksLabel = stringResource(R.string.tracks)
                 val playlistsLabel = stringResource(R.string.playlists)
                 val artistsLabel = stringResource(R.string.artists)
@@ -2794,10 +2805,6 @@ private fun LibraryScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
                 ) {
-                    SoundoHeroHeader(
-                        title = stringResource(R.string.library),
-                        horizontalPadding = 0.dp,
-                    )
                     Text(
                         text = stringResource(R.string.library_tracks_count, trackModels.size),
                         style = SoundoTypography.bodySmall,
