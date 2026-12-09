@@ -80,12 +80,14 @@ object AudioCodecInspector {
         expectedDurationMs: Long,
         fileSizeBytes: Long = 0L
     ): Boolean {
-        if (expectedDurationMs < 30_000L) return false
-        // If file size is substantial (> 500 KB, ~30-60+ seconds of compressed audio),
-        // it is not a truncated 10-second snippet even if container duration metadata only reflects the initial fragment.
-        if (fileSizeBytes > 500_000L) return false
-        if (actualDurationMs <= 0L) return false
-        return actualDurationMs < (expectedDurationMs * 0.5f).toLong().coerceAtLeast(30_000L)
+        // Size cannot prove completeness: a high-bitrate preview can exceed 500 KB.
+        return DownloadIntegrity.isTooShort(actualDurationMs, expectedDurationMs)
+    }
+
+    fun requireCompleteAudio(inspection: CodecValidationResult, expectedDurationMs: Long, fileSizeBytes: Long) {
+        val failure = DownloadIntegrity.failure(inspection.actualMimeType, inspection.durationMs, expectedDurationMs, fileSizeBytes)
+        if (failure != null) {
+            throw SoundCloudException(SoundCloudError.Extraction(failure))
+        }
     }
 }
-
