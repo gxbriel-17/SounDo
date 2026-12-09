@@ -89,8 +89,12 @@ object DownloadRepository {
                 }
                 try {
                     val isRutube = RutubeProvider.isRutubeUrl(result.canonicalUrl)
-                    val metadata: SoundCloudMetadata = if (isRutube) {
+                    val isHitmo = result.source == SearchSource.HITMO ||
+                        com.gxbriel.soundo.backend.hitmo.HitmoProvider.isHitmoUrl(result.canonicalUrl)
+                    val resolvedMetadata: SoundCloudMetadata = if (isRutube) {
                         RutubeProvider.fetchMetadata(context, result.canonicalUrl)
+                    } else if (isHitmo) {
+                        com.gxbriel.soundo.backend.hitmo.HitmoProvider.fetchMetadata(context, result.canonicalUrl)
                     } else {
                         val normalizedUrl = SoundCloudUrlNormalizer.normalize(result.canonicalUrl)
                         val orderedPool = NetworkRouteManager.buildOrderedPool(
@@ -107,6 +111,9 @@ object DownloadRepository {
                         ).first
                     }
 
+                    val metadata = resolvedMetadata.copy(
+                        durationSeconds = maxOf(resolvedMetadata.durationSeconds, ((result.durationMs ?: 0L) / 1000L).toInt()),
+                    )
                     // Duplicate check
                     val duplicate = withContext(Dispatchers.IO) {
                         LibraryRepository.findDownloadedResult(context, metadata)
