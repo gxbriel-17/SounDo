@@ -196,14 +196,26 @@ object PlaylistDownloadOrchestrator {
         isCancelled = false
 
         val mutableItems = queue.items.toMutableList()
-        // A restored or retried queue contains durable terminal states. Only queued/failed
-        // tasks participate in this run; completed and existing files remain untouched.
+        // Revalidate only terminal task URIs on resume, not the entire library.
+        // Never delete a previous recording when its task needs another attempt.
+        val persistedByPosition = dao.getTasksForSession(sessionId).associateBy { it.position }
         for (index in mutableItems.indices) {
             val item = mutableItems[index]
-            if (item.downloadState == TrackQueueState.COMPLETED || item.downloadState == TrackQueueState.SKIPPED_EXISTS) continue
-            if (item.downloadState == TrackQueueState.FAILED) {
+            val terminal = item.downloadState == TrackQueueState.COMPLETED ||
+                item.downloadState == TrackQueueState.SKIPPED_EXISTS
+            if (terminal) {
+                val task = persistedByPosition[item.position]
+                val uri = task?.fileUri?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it) }
+                val inspection = uri?.let { AudioCodecInspector.inspectAudioUri(context, it) }
+                val expected = maxOf(item.durationSeconds ?: 0, task?.durationSeconds ?: 0).toLong() * 1000L
+                val valid = inspection != null &&
+                    DownloadIntegrity.failure(inspection.actualMimeType, inspection.durationMs, expected, task?.bytes ?: 0L) == null
+                if (valid) continue
+                AppLogger.w(TAG, "PLAYLIST_RESUME_REVALIDATE_FAILED position=${item.position}")
+            }
+            if (terminal || item.downloadState == TrackQueueState.FAILED) {
                 mutableItems[index] = item.copy(downloadState = TrackQueueState.WAITING, error = null)
-                dao.updatePlaylistTaskState(sessionId, index + 1, "QUEUED", null, null, null, System.currentTimeMillis())
+                dao.updatePlaylistTaskState(sessionId, item.position, "QUEUED", null, null, null, System.currentTimeMillis())
             }
         }
         val saved = mutableListOf<DownloadResult>()
@@ -224,7 +236,7 @@ object PlaylistDownloadOrchestrator {
             var nextPrefetchStarted = false
 
             // Check if already completed in DB
-            if (item.downloadState == TrackQueueState.COMPLETED) {
+            if (item.downloadState == TrackQueueState.COMPLETED || item.downloadState == TrackQueueState.SKIPPED_EXISTS) {
                 AppLogger.i(TAG, "SC_PLAYLIST_ALREADY_COMPLETED position=$position url=${item.url}")
                 continue
             }
