@@ -118,7 +118,9 @@ object SoundCloudTrackRegistry {
     }
 
     private fun buildFormatOptions(transcodings: List<SoundCloudTranscoding>): List<AudioFormatOption> {
-        val sorted = transcodings.sortedByDescending { SoundCloudTranscodingSelector.scoreTranscoding(it) }
+        val sorted = transcodings
+            .filterNot(SoundCloudTranscodingSelector::isSnippet)
+            .sortedByDescending { SoundCloudTranscodingSelector.scoreTranscoding(it) }
         return sorted.mapIndexed { index, tc ->
             val isProg = tc.format.protocol.equals("progressive", ignoreCase = true)
             val ext = if (tc.format.mimeType.contains("mp4", ignoreCase = true)) "m4a"
