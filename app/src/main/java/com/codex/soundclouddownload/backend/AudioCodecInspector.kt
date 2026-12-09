@@ -1,11 +1,15 @@
 package com.gxbriel.soundo.backend
 
 import android.content.Context
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.SystemClock
+import androidx.annotation.Keep
 import java.io.File
 
+@Keep
 data class CodecValidationResult(
     val actualMimeType: String?,
     val formatName: String,
@@ -15,31 +19,40 @@ data class CodecValidationResult(
     val needsTranscoding: Boolean
 )
 
+@Keep
 object AudioCodecInspector {
     private const val TAG = "AudioCodecInspector"
 
-    fun inspectAudioFile(context: Context, file: File): CodecValidationResult =
-        inspectAudio(file.extension) { it.setDataSource(file.absolutePath) }
+    fun inspectAudioFile(
+        context: Context,
+        file: File,
+        shouldCancel: () -> Boolean = { false },
+    ): CodecValidationResult = inspectAudio(file.extension, shouldCancel) { it.setDataSource(file.absolutePath) }
 
-    fun inspectAudioUri(context: Context, uri: Uri): CodecValidationResult =
-        inspectAudio("") { it.setDataSource(context, uri, null) }
+    fun inspectAudioUri(
+        context: Context,
+        uri: Uri,
+        shouldCancel: () -> Boolean = { false },
+    ): CodecValidationResult = inspectAudio("", shouldCancel) { it.setDataSource(context, uri, null) }
 
-    private fun inspectAudio(extension: String, setSource: (MediaExtractor) -> Unit): CodecValidationResult {
+    private fun inspectAudio(
+        extension: String,
+        shouldCancel: () -> Boolean,
+        setSource: (MediaExtractor) -> Unit,
+    ): CodecValidationResult {
         val extractor = MediaExtractor()
         return try {
             setSource(extractor)
             var mimeType: String? = null
-            var durationUs: Long = 0L
             var bitrate: Long = 0L
+            var audioMime: String? = null
 
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME)
                 if (mime?.startsWith("audio/") == true) {
                     mimeType = mime
-                    if (format.containsKey(MediaFormat.KEY_DURATION)) {
-                        durationUs = format.getLong(MediaFormat.KEY_DURATION)
-                    }
+                    audioMime = mime
                     if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
                         bitrate = format.getInteger(MediaFormat.KEY_BIT_RATE).toLong()
                     }
@@ -58,15 +71,20 @@ object AudioCodecInspector {
 
             val isRealMp3 = mimeType == "audio/mpeg"
             val needsTranscoding = extension.equals("mp3", ignoreCase = true) && !isRealMp3
+            val decodedDurationMs = audioMime?.let { decodeAudioToEnd(setSource, it, shouldCancel) } ?: 0L
 
             CodecValidationResult(
                 actualMimeType = mimeType,
                 formatName = formatName,
                 bitrate = bitrate,
-                durationMs = durationUs / 1000,
+                durationMs = decodedDurationMs,
                 isRealMp3 = isRealMp3,
                 needsTranscoding = needsTranscoding
             )
+        } catch (e: SoundCloudException) {
+            if (e.error is SoundCloudError.DownloadCancelled) throw e
+            AppLogger.e(TAG, "MediaExtractor inspection failed: ${e.javaClass.simpleName}")
+            CodecValidationResult(null, "Unknown", 0, 0, false, false)
         } catch (e: Exception) {
             AppLogger.e(TAG, "MediaExtractor inspection failed: ${e.javaClass.simpleName}")
             CodecValidationResult(
@@ -81,6 +99,97 @@ object AudioCodecInspector {
             extractor.release()
         }
     }
+
+    /** Decode every compressed sample to EOS; container duration headers alone can outlive truncated data. */
+    private fun decodeAudioToEnd(
+        setSource: (MediaExtractor) -> Unit,
+        expectedMime: String,
+        shouldCancel: () -> Boolean,
+    ): Long? {
+        val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        try {
+            setSource(extractor)
+            val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
+                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) == expectedMime
+            } ?: return null
+            val inputFormat = extractor.getTrackFormat(trackIndex)
+            extractor.selectTrack(trackIndex)
+            decoder = MediaCodec.createDecoderByType(expectedMime)
+            decoder.configure(inputFormat, null, null, 0)
+            decoder.start()
+
+            var inputEnded = false
+            var outputEnded = false
+            var sampleRate = 0
+            var channelCount = 0
+            var bytesPerSample = 2
+            var decodedDurationUs = 0L
+            val info = MediaCodec.BufferInfo()
+            val deadline = SystemClock.elapsedRealtime() + 120_000L
+
+            while (!outputEnded && SystemClock.elapsedRealtime() < deadline) {
+                if (shouldCancel()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                if (!inputEnded) {
+                    val inputIndex = decoder.dequeueInputBuffer(10_000L)
+                    if (inputIndex >= 0) {
+                        val inputBuffer = decoder.getInputBuffer(inputIndex) ?: return null
+                        inputBuffer.clear()
+                        val sampleSize = extractor.readSampleData(inputBuffer, 0)
+                        if (sampleSize < 0) {
+                            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEnded = true
+                        } else {
+                            decoder.queueInputBuffer(inputIndex, 0, sampleSize, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+
+                when (val outputIndex = decoder.dequeueOutputBuffer(info, 10_000L)) {
+                    MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outputFormat = decoder.outputFormat
+                        sampleRate = outputFormat.integerOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: sampleRate
+                        channelCount = outputFormat.integerOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: channelCount
+                        val pcmEncoding = outputFormat.integerOrNull(MediaFormat.KEY_PCM_ENCODING) ?: 2
+                        bytesPerSample = when (pcmEncoding) {
+                            3 -> 1 // ENCODING_PCM_8BIT
+                            4, 22 -> 4 // ENCODING_PCM_FLOAT / ENCODING_PCM_32BIT
+                            21 -> 3 // ENCODING_PCM_24BIT_PACKED
+                            else -> 2 // ENCODING_PCM_16BIT
+                        }
+                    }
+                    MediaCodec.INFO_TRY_AGAIN_LATER, MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
+                    else -> if (outputIndex >= 0) {
+                        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                            val bytesPerFrame = channelCount * bytesPerSample
+                            if (sampleRate <= 0 || bytesPerFrame <= 0) return null
+                            val frames = info.size / bytesPerFrame
+                            decodedDurationUs += frames.toLong() * 1_000_000L / sampleRate
+                        }
+                        outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        decoder.releaseOutputBuffer(outputIndex, false)
+                    }
+                }
+            }
+            if (!outputEnded || decodedDurationUs <= 0L) return null
+            return decodedDurationUs / 1000L
+        } catch (e: SoundCloudException) {
+            if (e.error is SoundCloudError.DownloadCancelled) throw e
+            AppLogger.w(TAG, "Full audio decode validation failed: ${e.javaClass.simpleName}")
+            return null
+        } catch (e: Exception) {
+            AppLogger.w(TAG, "Full audio decode validation failed: ${e.javaClass.simpleName}")
+            return null
+        } finally {
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun MediaFormat.integerOrNull(key: String): Int? =
+        if (containsKey(key)) runCatching { getInteger(key) }.getOrNull() else null
 
     fun isSuspiciouslyShort(
         actualDurationMs: Long,

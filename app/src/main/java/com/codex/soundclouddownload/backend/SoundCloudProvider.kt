@@ -970,7 +970,7 @@ object SoundCloudProvider {
 
             onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.SAVING, percent = 99, statusText = "Проверка кодека и сохранение трека..."))
 
-            val inspection = AudioCodecInspector.inspectAudioFile(context, targetFile)
+            val inspection = AudioCodecInspector.inspectAudioFile(context, targetFile, SoundCloudDownloadEngine::isCancelled)
             AppLogger.i(TAG, "Audio file codec inspection: mime=${inspection.actualMimeType}, format=${inspection.formatName}, duration=${inspection.durationMs}ms, size=${targetFile.length()} bytes")
             val expectedDurationMs = metadata.durationSeconds.toLong() * 1000L
             AppLogger.i(

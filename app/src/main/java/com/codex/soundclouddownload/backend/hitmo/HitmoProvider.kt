@@ -169,6 +169,9 @@ object HitmoProvider {
     ): SoundCloudMetadata = withContext(Dispatchers.IO) {
         val cleanUrl = url.trim()
         AppLogger.i(TAG, "HITMO_METADATA_RESOLVE_START host=${DownloadDiagnostics.safeHost(cleanUrl)}")
+        if (HitmoHtmlParser.isPreviewAudioUrl(cleanUrl)) {
+            throw SoundCloudException(SoundCloudError.Extraction("Hitmo предоставил только короткий preview, полная загрузка недоступна"))
+        }
 
         // 1. Check memory cache
         if (!forceRefresh) metadataCache.get(cleanUrl)?.let { cached ->
@@ -274,7 +277,7 @@ object HitmoProvider {
                     onProgress = onProgress
                 )
                 if (downloadSuccess) {
-                    val inspected = AudioCodecInspector.inspectAudioFile(context, tempFile)
+                    val inspected = AudioCodecInspector.inspectAudioFile(context, tempFile, SoundCloudDownloadEngine::isCancelled)
                     AudioCodecInspector.requireCompleteAudio(inspected, metadata.durationSeconds.toLong() * 1000L, tempFile.length())
                     if (!inspected.isRealMp3) throw SoundCloudException(SoundCloudError.Extraction("Hitmo вернул файл не в формате MP3"))
                     break
@@ -321,7 +324,7 @@ object HitmoProvider {
 
         // Inspection & persistence via standard Soundo StorageManager
         currentCoroutineContext().ensureActive()
-        val inspection = AudioCodecInspector.inspectAudioFile(context, tempFile)
+        val inspection = AudioCodecInspector.inspectAudioFile(context, tempFile, SoundCloudDownloadEngine::isCancelled)
         AudioCodecInspector.requireCompleteAudio(inspection, metadata.durationSeconds.toLong() * 1000L, tempFile.length())
         if (!inspection.isRealMp3) throw SoundCloudException(SoundCloudError.Extraction("Hitmo вернул файл не в формате MP3"))
         val displayArtist = metadata.artist?.ifBlank { "Hitmo" } ?: "Hitmo"

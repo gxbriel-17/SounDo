@@ -15,7 +15,7 @@ class DownloadIntegrityTest {
     @Test fun fullAndLegitimatelyShortTracksPass() {
         assertNull(DownloadIntegrity.failure("audio/mpeg", 179_500, 180_000, 5_000_000))
         assertNull(DownloadIntegrity.failure("audio/mpeg", 10_000, 10_000, 40_000))
-        assertNull(DownloadIntegrity.failure("audio/mp4a-latm", 25_000, 0, 80_000))
+        assertNotNull(DownloadIntegrity.failure("audio/mp4a-latm", 25_000, 0, 80_000))
     }
 
     @Test fun rejectUnknownDurationEmptyAndNonAudio() {
@@ -23,6 +23,11 @@ class DownloadIntegrityTest {
         assertNotNull(DownloadIntegrity.failure(null, 180_000, 180_000, 5_000_000))
         assertNotNull(DownloadIntegrity.failure("text/html", 180_000, 180_000, 5_000_000))
         assertNotNull(DownloadIntegrity.failure("audio/mpeg", 180_000, 180_000, 0))
+    }
+
+    @Test fun unknownReferenceDurationCannotProveACompleteDownload() {
+        assertNotNull(DownloadIntegrity.failure("audio/mpeg", 215_000, 0, 500_000))
+        assertTrue(AudioCodecInspector.isSuspiciouslyShort(215_000, 0, 500_000))
     }
 
     @Test fun snippetsNeverSelectedEvenWhenOnlyOption() {

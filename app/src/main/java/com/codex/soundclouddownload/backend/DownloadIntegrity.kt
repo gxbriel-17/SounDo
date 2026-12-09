@@ -3,7 +3,8 @@ package com.gxbriel.soundo.backend
 /** Pure validation shared by all providers. Metadata must never substitute for inspected audio. */
 internal object DownloadIntegrity {
     fun isTooShort(actualMs: Long, expectedMs: Long): Boolean {
-        if (expectedMs <= 0L) return false
+        // Without an independent reference duration, an inspected container duration cannot prove completeness.
+        if (expectedMs <= 0L) return true
         if (actualMs <= 0L) return true
         // Allow provider rounding, encoder padding and small container discrepancies.
         val tolerance = (expectedMs / 20L).coerceIn(1_000L, 10_000L)
@@ -13,6 +14,7 @@ internal object DownloadIntegrity {
     fun failure(mime: String?, actualMs: Long, expectedMs: Long, bytes: Long): String? = when {
         bytes <= 0L -> "Получен пустой аудиофайл"
         mime?.startsWith("audio/") != true -> "Полученный файл не содержит распознанной аудиодорожки"
+        expectedMs <= 0L -> "Не удалось подтвердить полноту трека: сервис не сообщил ожидаемую длительность"
         actualMs <= 0L -> "Не удалось проверить длительность аудиофайла"
         isTooShort(actualMs, expectedMs) -> "Получен неполный трек: ${actualMs / 1000} с вместо ${expectedMs / 1000} с"
         else -> null
