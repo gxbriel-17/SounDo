@@ -965,8 +965,8 @@ object SoundCloudProvider {
             addOption("--embed-thumbnail")
             addOption("--embed-metadata")
             addOption("--force-ipv4")
-            addOption("--geo-bypass")
-            addOption("--geo-bypass-country", "US")
+            addOption("--abort-on-unavailable-fragments")
+            addOption("--no-playlist")
             addOption("--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
             if (!activeProxy.isNullOrBlank()) {
                 addOption("--proxy", activeProxy)
