@@ -1,5 +1,6 @@
 package com.gxbriel.soundo.benchmark
 
+import android.os.SystemClock
 import android.os.Trace
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
@@ -19,6 +20,7 @@ import org.junit.runner.RunWith
 private const val TARGET_PACKAGE = "com.gxbriel.soundo.benchmark"
 private const val DISABLE_AURORA_EXTRA = "com.gxbriel.soundo.benchmark.extra.DISABLE_AURORA"
 private const val UI_TIMEOUT_MS = 5_000L
+private const val TAB_TRANSITION_SETTLE_MS = 270L
 private const val ITERATIONS = 5
 
 @RunWith(AndroidJUnit4::class)
@@ -88,6 +90,9 @@ class SoundoAuroraDiagnosticMacrobenchmark {
             ?: device.wait(Until.findObject(By.desc(english)), UI_TIMEOUT_MS)
             ?: device.wait(Until.findObject(By.text(english)), UI_TIMEOUT_MS)
         checkNotNull(item) { "Navigation item not found: nav_tab_$index ($russian / $english)" }.click()
-        device.waitForIdle(UI_TIMEOUT_MS)
+        // Aurora keeps producing frames while enabled, so waitForIdle() times out only in that
+        // variant and makes the A/B measurement windows incomparable. Bound both windows to the
+        // longest tab tween (220 ms) plus two 60 Hz frames instead.
+        SystemClock.sleep(TAB_TRANSITION_SETTLE_MS)
     }
 }
