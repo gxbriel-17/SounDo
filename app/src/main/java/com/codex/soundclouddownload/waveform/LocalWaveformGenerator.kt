@@ -53,6 +53,7 @@ internal object LocalWaveformGenerator {
         audioUri: Uri,
         fallbackDurationMs: Long,
     ): WaveformRawProfile? = withContext(decoderDispatcher) {
+        val totalStartedAtMs = SystemClock.elapsedRealtime()
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         try {
@@ -78,12 +79,13 @@ internal object LocalWaveformGenerator {
                 }
             }
 
+            currentCoroutineContext().ensureActive()
+            if (SystemClock.elapsedRealtime() - totalStartedAtMs >= MAX_DECODE_TIME_MS) return@withContext null
             extractor.selectTrack(audioTrackIndex)
             decoder = MediaCodec.createDecoderByType(mime)
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
-            val totalStartedAtMs = SystemClock.elapsedRealtime()
             val accumulator = WaveformPcmAccumulator(durationUs, WaveformPcmAccumulator.CANONICAL_BUCKETS)
             val info = MediaCodec.BufferInfo()
             val decodeStartedAtMs = SystemClock.elapsedRealtime()
@@ -100,10 +102,12 @@ internal object LocalWaveformGenerator {
 
             while (!outputEnded) {
                 currentCoroutineContext().ensureActive()
-                if (SystemClock.elapsedRealtime() - decodeStartedAtMs > MAX_DECODE_TIME_MS) return@withContext null
+                if (SystemClock.elapsedRealtime() - totalStartedAtMs >= MAX_DECODE_TIME_MS) return@withContext null
 
                 var fedInput = false
                 while (!inputEnded) {
+                    currentCoroutineContext().ensureActive()
+                    if (SystemClock.elapsedRealtime() - totalStartedAtMs >= MAX_DECODE_TIME_MS) return@withContext null
                     val inputIndex = decoder.dequeueInputBuffer(0L)
                     if (inputIndex < 0) break
                     fedInput = true
@@ -128,6 +132,8 @@ internal object LocalWaveformGenerator {
 
                 var drainedAny = false
                 while (!outputEnded) {
+                    currentCoroutineContext().ensureActive()
+                    if (SystemClock.elapsedRealtime() - totalStartedAtMs >= MAX_DECODE_TIME_MS) return@withContext null
                     val waitUs = if (fedInput || drainedAny) 0L else DEQUEUE_TIMEOUT_US
                     when (val outputIndex = decoder.dequeueOutputBuffer(info, waitUs)) {
                         MediaCodec.INFO_TRY_AGAIN_LATER -> {
