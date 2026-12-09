@@ -451,6 +451,7 @@ private val HiddenTabModifier: Modifier = Modifier
     .clearAndSetSemantics {}
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun SoundoApp() {
     val context = LocalContext.current
     val view = LocalView.current
@@ -476,6 +477,7 @@ private fun SoundoApp() {
         SoundoSystemBars()
         var selectedTab by rememberSaveable { mutableStateOf(AppTab.Download) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
+        var showSettingsNetworkLab by rememberSaveable { mutableStateOf(false) }
         var showProDialog by rememberSaveable { mutableStateOf(false) }
         val proStatus by com.gxbriel.soundo.pro.ProEntitlementRepository.status.collectAsState()
         val proInitialized by com.gxbriel.soundo.pro.ProEntitlementRepository.initialized.collectAsState()
@@ -759,8 +761,26 @@ private fun SoundoApp() {
                     showSettings = false
                     showProDialog = true
                 },
+                onOpenNetworkLab = {
+                    showSettings = false
+                    showSettingsNetworkLab = true
+                },
                 onDismiss = { showSettings = false },
             )
+        }
+
+        if (showSettingsNetworkLab) {
+            ModalBottomSheet(
+                onDismissRequest = { showSettingsNetworkLab = false },
+                containerColor = MaterialTheme.colorScheme.background,
+                dragHandle = null,
+            ) {
+                SoundoSystemBars()
+                NetworkLabScreen(
+                    context = context,
+                    onDismiss = { showSettingsNetworkLab = false },
+                )
+            }
         }
 
         if (showProDialog) {
@@ -5031,13 +5051,13 @@ private fun SettingsSheet(
     themeMode: AppThemeMode,
     isProActive: Boolean,
     onOpenPro: () -> Unit,
+    onOpenNetworkLab: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val showLastTrackOnStart by SettingsRepository.showLastTrackOnStart(context).collectAsState(initial = true)
     val networkTestAtMs by SettingsRepository.networkTestAtMs(context).collectAsState(initial = null)
-    var showNetworkLab by remember { mutableStateOf(false) }
     var showDeleteAudioDialog by remember { mutableStateOf(false) }
     var deleteInProgress by remember { mutableStateOf(false) }
     var deleteResultText by remember { mutableStateOf<String?>(null) }
@@ -5155,7 +5175,7 @@ private fun SettingsSheet(
                     subtitle = networkTestLabel,
                     onClick = {
                         SoundCloudCalibrationManager.reset()
-                        showNetworkLab = true
+                        onOpenNetworkLab()
                     },
                 )
             }
@@ -5178,20 +5198,6 @@ private fun SettingsSheet(
             }
 
             Spacer(Modifier.height(SoundoSpacing.xxl))
-        }
-    }
-
-    if (showNetworkLab) {
-        ModalBottomSheet(
-            onDismissRequest = { showNetworkLab = false },
-            containerColor = MaterialTheme.colorScheme.background,
-            dragHandle = null,
-        ) {
-            SoundoSystemBars()
-            NetworkLabScreen(
-                context = context,
-                onDismiss = { showNetworkLab = false },
-            )
         }
     }
 
