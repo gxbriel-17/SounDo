@@ -220,7 +220,7 @@ object PlaylistDownloadOrchestrator {
                 break
             }
             val position = index + 1
-            var route = prefetchSessionRoute ?: sessionRoute
+            val route = prefetchSessionRoute ?: sessionRoute
             var nextPrefetchStarted = false
 
             // Check if already completed in DB
@@ -268,19 +268,19 @@ object PlaylistDownloadOrchestrator {
                 dao.updatePlaylistTaskState(sessionId, position, "DOWNLOADING", null, null, null, System.currentTimeMillis())
                 progressDispatcher.emit(DownloadProgress(trackId = item.url, phase = DownloadPhase.PREPARING, statusText = "$position/${mutableItems.size}"))
 
-                route = sessionRouteOrFallback(context, route ?: NetworkRouteManager.activateRouteForDownload(context))
+                val requestedRoute = sessionRouteOrFallback(context, route ?: NetworkRouteManager.activateRouteForDownload(context))
                 AppLogger.i(
                     TAG,
-                    "SC_TRACK_RESOLVE_ROUTE url=${item.url} route=${route.strategyId} proxy=${route.proxyUrl.orEmpty()}"
+                    "SC_TRACK_RESOLVE_ROUTE url=${item.url} route=${requestedRoute.strategyId} proxy=${requestedRoute.proxyUrl.orEmpty()}"
                 )
                 AppLogger.i(
                     TAG,
-                    "SC_PIPELINE_TRACK_RESOLVE_START track_id=${item.url} url=${item.url} resolver=MusicProvider route=${route.strategyId} proxy=${route.proxyUrl.orEmpty()}"
+                    "SC_PIPELINE_TRACK_RESOLVE_START track_id=${item.url} url=${item.url} resolver=MusicProvider route=${requestedRoute.strategyId} proxy=${requestedRoute.proxyUrl.orEmpty()}"
                 )
                 val resolved = executeWithRetry(item.url) {
-                    metadataFor(context, mutableItems[index], route.strategyId, route.proxyUrl)
+                    metadataFor(context, mutableItems[index], requestedRoute.strategyId, requestedRoute.proxyUrl)
                 }
-                route = resolved.route
+                val downloadRoute = resolved.route
                 // Keep the known playlist duration as a lower bound for validation.
                 val metadata = resolved.metadata.copy(
                     durationSeconds = maxOf(resolved.metadata.durationSeconds, item.durationSeconds ?: 0),
@@ -303,7 +303,7 @@ object PlaylistDownloadOrchestrator {
                 }
 
                 updateItem(mutableItems, index, mutableItems[index].copy(metadata = metadata, metadataState = TrackQueueState.READY_METADATA), onQueueUpdate)
-                AppLogger.i(TAG, "SC_DOWNLOAD_ROUTE route=${route.strategyId} proxy=${route.proxyUrl.orEmpty()}")
+                AppLogger.i(TAG, "SC_DOWNLOAD_ROUTE route=${downloadRoute.strategyId} proxy=${downloadRoute.proxyUrl.orEmpty()}")
                 AppLogger.i(TAG, "SC_DOWNLOAD_START id=${metadata.id} title=\"${metadata.title}\" url_present=${!metadata.webpageUrl.isNullOrBlank() || !metadata.normalizedUrl.isNullOrBlank()}")
                 AppLogger.i(
                     TAG,
@@ -311,7 +311,7 @@ object PlaylistDownloadOrchestrator {
                 )
                 AppLogger.i(
                     TAG,
-                    "SC_PIPELINE_DOWNLOAD_START route=${route.strategyId} proxy=${route.proxyUrl.orEmpty()} track_id=${metadata.id} title=\"${metadata.title}\""
+                    "SC_PIPELINE_DOWNLOAD_START route=${downloadRoute.strategyId} proxy=${downloadRoute.proxyUrl.orEmpty()} track_id=${metadata.id} title=\"${metadata.title}\""
                 )
 
                 // JIT stream resolve with priority BACKGROUND through governor
@@ -319,7 +319,7 @@ object PlaylistDownloadOrchestrator {
                     SoundCloudDownloadEngine.executeDownload(
                         context = context,
                         metadata = metadata,
-                        proxyUrl = route.proxyUrl,
+                        proxyUrl = downloadRoute.proxyUrl,
                         priority = SoundCloudRequestPriority.BACKGROUND,
                     ) { progress ->
                         if (isCancelled) {
@@ -327,15 +327,15 @@ object PlaylistDownloadOrchestrator {
                         }
                         if (!nextPrefetchStarted && progress.phase == DownloadPhase.DOWNLOADING) {
                             nextPrefetchStarted = true
-                            prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, route, onQueueUpdate)
+                            prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, onQueueUpdate)
                         }
                         AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS title=\"${metadata.title}\" percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
                         progressDispatcher.emit(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}"))
                     }
                 }
                 saved += result
-                sessionRoute = route
-                prefetchSessionRoute = route
+                sessionRoute = downloadRoute
+                prefetchSessionRoute = downloadRoute
                 updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.COMPLETED, metadata = metadata), onQueueUpdate)
                 LibraryRepository.rememberSavedAudioAsync(context, result, metadata.thumbnailUrl, metadata.webpageUrl ?: metadata.originalUrl)
                 
