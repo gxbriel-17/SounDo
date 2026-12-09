@@ -49,6 +49,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -2183,18 +2184,23 @@ private fun rememberThrottledAuroraDrifts(
                     lastFrameNanos = frameNanos
                     if (frameNanos - lastUpdateNanos >= currentFrameIntervalNanos.value) {
                         lastUpdateNanos = frameNanos
-                        drifts.first.floatValue = auroraDriftAt(
+                        val first = auroraDriftAt(
                             elapsedNanos,
                             AURORA_DRIFT_FAST_LEG_MS,
                         )
-                        drifts.second.floatValue = auroraDriftAt(
+                        val second = auroraDriftAt(
                             elapsedNanos,
                             AURORA_DRIFT_MEDIUM_LEG_MS,
                         )
-                        drifts.third.floatValue = auroraDriftAt(
+                        val third = auroraDriftAt(
                             elapsedNanos,
                             AURORA_DRIFT_SLOW_LEG_MS,
                         )
+                        Snapshot.withMutableSnapshot {
+                            drifts.first.floatValue = first
+                            drifts.second.floatValue = second
+                            drifts.third.floatValue = third
+                        }
                     }
                 }
             }
