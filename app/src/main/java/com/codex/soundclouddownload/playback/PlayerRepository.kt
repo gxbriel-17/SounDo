@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -703,6 +704,8 @@ object PlayerRepository {
 
     private var lastPersistedIndex = -1
     private var lastPersistedQueueSignature = ""
+    private var queuePersistenceJob: Job? = null
+    private var queuePersistenceGeneration = 0L
 
     private fun updateState(player: Player) {
         runCatching {
@@ -797,6 +800,7 @@ object PlayerRepository {
         val repeatSnapshot = repeatMode.name
         val playNextSnapshot = requestedNextTrackId
 
+        val generation = ++queuePersistenceGeneration
         val writeBlock = {
             val array = JSONArray().apply {
                 persistedQueue.forEach { track ->
@@ -812,7 +816,7 @@ object PlayerRepository {
                     )
                 }
             }
-            val editor = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_QUEUE, array.toString())
                 .putInt(KEY_INDEX, index)
@@ -820,14 +824,55 @@ object PlayerRepository {
                 .putBoolean(KEY_SHUFFLE, shuffleSnapshot)
                 .putString(KEY_REPEAT_MODE, repeatSnapshot)
                 .putString(KEY_PLAY_NEXT, playNextSnapshot)
-            if (synchronous) editor.commit() else editor.apply()
+                .apply()
         }
 
         if (synchronous) {
-            writeBlock()
+            queuePersistenceGeneration++
+            val previousWrite = queuePersistenceJob
+            queuePersistenceJob = null
+            runBlocking(Dispatchers.IO) {
+                previousWrite?.join()
+                val editor = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                val array = JSONArray().apply {
+                    persistedQueue.forEach { track ->
+                        put(
+                            JSONObject().apply {
+                                put("id", track.id)
+                                put("title", track.title)
+                                put("artist", track.artist)
+                                put("uri", track.uri.toString())
+                                track.artworkUri?.let { put("artworkUri", it.toString()) }
+                                track.artworkUrl?.let { put("artworkUrl", it) }
+                            },
+                        )
+                    }
+                }
+                editor.putString(KEY_QUEUE, array.toString())
+                    .putInt(KEY_INDEX, index)
+                    .putLong(KEY_POSITION, positionMs)
+                    .putBoolean(KEY_SHUFFLE, shuffleSnapshot)
+                    .putString(KEY_REPEAT_MODE, repeatSnapshot)
+                    .putString(KEY_PLAY_NEXT, playNextSnapshot)
+                    .commit()
+            }
         } else {
-            scope.launch(Dispatchers.IO) {
-                runCatching { writeBlock() }
+            val previousWrite = queuePersistenceJob
+            queuePersistenceJob = scope.launch(Dispatchers.IO) {
+                try {
+                    previousWrite?.join()
+                    if (generation != queuePersistenceGeneration) return@launch
+                    writeBlock()
+                    if (generation == queuePersistenceGeneration) {
+                        lastPersistedQueueSignature = currentSignature
+                        lastPersistedIndex = index
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    AppLogger.w(TAG, "queue persistence failed: ${failure.message}")
+                }
             }
         }
     }
