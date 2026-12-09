@@ -1,0 +1,49 @@
+package com.gxbriel.soundo.pro
+
+import android.util.Base64
+import org.json.JSONObject
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+
+/** Verifies lifetime PRO licenses offline. The matching private key exists only on the backend. */
+object ProLicenseVerifier {
+    private const val EXPECTED_AUDIENCE = "com.gxbriel.soundo"
+    private const val EXPECTED_SKU = "soundo_pro_lifetime"
+    private const val EXPECTED_KEY_ID = "soundo-pro-2026-12"
+
+    fun verify(token: String, publicKeyPem: String, allowTestPayments: Boolean): ProLicenseStatus.Pro? = runCatching {
+        val parts = token.split('.')
+        require(parts.size == 3)
+        val header = JSONObject(decode(parts[0]).toString(Charsets.UTF_8))
+        val payload = JSONObject(decode(parts[1]).toString(Charsets.UTF_8))
+        require(header.getString("alg") == "RS256")
+        require(header.getString("kid") == EXPECTED_KEY_ID)
+        require(payload.getString("iss") == "soundo-pro")
+        require(payload.getString("aud") == EXPECTED_AUDIENCE)
+        require(payload.getString("sku") == EXPECTED_SKU)
+        require(payload.getString("orderId").isNotBlank())
+        require(payload.getString("paymentId").isNotBlank())
+        require(payload.getString("status") == "succeeded")
+        require(payload.getBoolean("paid"))
+        require(payload.getString("amount") == "99.00")
+        require(payload.getString("currency") == "RUB")
+        val issuedAt = payload.getLong("issuedAt")
+        require(issuedAt > 0L && issuedAt <= System.currentTimeMillis() / 1000L + 300L)
+        require(allowTestPayments || !payload.optBoolean("test", false))
+
+        val keyBytes = publicKeyPem
+            .replace("-----BEGIN PUBLIC KEY-----", "")
+            .replace("-----END PUBLIC KEY-----", "")
+            .filterNot(Char::isWhitespace)
+            .let { Base64.decode(it, Base64.DEFAULT) }
+        val publicKey = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(keyBytes))
+        val verifier = Signature.getInstance("SHA256withRSA")
+        verifier.initVerify(publicKey)
+        verifier.update("${parts[0]}.${parts[1]}".toByteArray(Charsets.UTF_8))
+        require(verifier.verify(decode(parts[2])))
+        ProLicenseStatus.Pro(activatedAtMs = issuedAt * 1000L)
+    }.getOrNull()
+
+    private fun decode(value: String): ByteArray = Base64.decode(value, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+}

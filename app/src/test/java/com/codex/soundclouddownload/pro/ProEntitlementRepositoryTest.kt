@@ -1,5 +1,7 @@
 package com.gxbriel.soundo.pro
 
+import com.gxbriel.soundo.BuildConfig
+import com.gxbriel.soundo.ads.AdManager
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,48 +16,45 @@ class ProEntitlementRepositoryTest {
     }
 
     @Test
-    fun `initial state is Free and not Pro`() {
+    fun `lifetime product is priced at 99 RUB`() {
+        assertEquals(99, ProEntitlementRepository.PRICE_RUB)
+        assertEquals("soundo_pro_lifetime", ProEntitlementRepository.PRODUCT_ID)
+    }
+
+    @Test
+    fun `Free and Pending do not grant PRO`() {
         ProEntitlementRepository.setStatusForTest(ProLicenseStatus.Free)
-        assertEquals(ProLicenseStatus.Free, ProEntitlementRepository.status.value)
+        assertFalse(ProEntitlementRepository.isProActive)
+
+        ProEntitlementRepository.setStatusForTest(ProLicenseStatus.Pending)
         assertFalse(ProEntitlementRepository.isProActive)
     }
 
     @Test
-    fun `requestPurchase before YooKassa integration reports gateway unavailable without activating PRO`() {
-        ProEntitlementRepository.requestPurchase()
-        assertEquals(
-            ProLicenseStatus.Error(ProPaymentNotice.GATEWAY_NOT_CONNECTED),
-            ProEntitlementRepository.status.value,
-        )
-        assertFalse(ProEntitlementRepository.isProActive)
-    }
-
-    @Test
-    fun `requestRestore before YooKassa integration reports restore unavailable`() {
-        ProEntitlementRepository.requestRestore()
-        assertEquals(
-            ProLicenseStatus.Error(ProPaymentNotice.RESTORE_NOT_CONNECTED),
-            ProEntitlementRepository.status.value,
-        )
-        assertFalse(ProEntitlementRepository.isProActive)
-    }
-
-    @Test
-    fun `active Pro ignores duplicate purchase or restore requests`() {
-        val active = ProLicenseStatus.Pro(activatedAtMs = 123456L)
-        ProEntitlementRepository.setStatusForTest(active)
-
-        ProEntitlementRepository.requestPurchase()
-        ProEntitlementRepository.requestRestore()
-
+    fun `only Pro state disables ads`() {
+        ProEntitlementRepository.setStatusForTest(ProLicenseStatus.Pro(activatedAtMs = 123456L))
         assertTrue(ProEntitlementRepository.isProActive)
-        assertEquals(active, ProEntitlementRepository.status.value)
+        assertFalse(AdManager.enabled)
+
+        ProEntitlementRepository.setStatusForTest(ProLicenseStatus.Free)
+        assertFalse(ProEntitlementRepository.isProActive)
+        assertEquals(BuildConfig.ENABLE_ADS, AdManager.enabled)
     }
 
     @Test
-    fun `clearNotice resets Error back to Free`() {
-        ProEntitlementRepository.requestPurchase()
+    fun `cancellation notice can be dismissed`() {
+        ProEntitlementRepository.setStatusForTest(ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_CANCELED))
         ProEntitlementRepository.clearNotice()
         assertEquals(ProLicenseStatus.Free, ProEntitlementRepository.status.value)
+    }
+
+    @Test
+    fun `uncertain payment and rejected license remain visible until status check`() {
+        for (notice in listOf(ProPaymentNotice.PAYMENT_FAILED, ProPaymentNotice.LICENSE_REJECTED)) {
+            val error = ProLicenseStatus.Error(notice)
+            ProEntitlementRepository.setStatusForTest(error)
+            ProEntitlementRepository.clearNotice()
+            assertEquals(error, ProEntitlementRepository.status.value)
+        }
     }
 }

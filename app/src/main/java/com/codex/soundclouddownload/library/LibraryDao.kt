@@ -15,6 +15,9 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks ORDER BY createdAt DESC")
     suspend fun getTracks(): List<TrackEntity>
 
+    @Query("SELECT id, updatedAt FROM tracks")
+    suspend fun getTrackUpdateStamps(): List<TrackUpdateStamp>
+
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun trackCount(): Int
 
@@ -31,8 +34,39 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
-    @Query("DELETE FROM tracks WHERE id NOT IN (:ids)")
-    suspend fun deleteTracksNotIn(ids: List<String>)
+    @Query("DELETE FROM tracks WHERE id IN (:ids) AND updatedAt < :scanStartedAtMs")
+    suspend fun deleteTracksByIdsBeforeScan(ids: List<String>, scanStartedAtMs: Long): Int
+
+    @Query("DELETE FROM tracks WHERE updatedAt < :scanStartedAtMs")
+    suspend fun deleteTracksNotInEmptyScan(scanStartedAtMs: Long): Int
+
+    @Transaction
+    suspend fun reconcileStorageScan(
+        tracks: List<TrackEntity>,
+        trackIds: List<String>,
+        scanStartedAtMs: Long,
+    ): Int {
+        val latestUpdateById = getTrackUpdateStamps().associate { it.id to it.updatedAt }
+        val safeTracks = tracks.filter { track ->
+            latestUpdateById[track.id]?.let { it < scanStartedAtMs } ?: true
+        }
+        if (safeTracks.isNotEmpty()) upsertTracks(safeTracks)
+        if (trackIds.isEmpty()) return deleteTracksNotInEmptyScan(scanStartedAtMs)
+
+        val scannedIdSet = trackIds.toHashSet()
+        val staleIds = latestUpdateById.entries
+            .asSequence()
+            .filter { (id, updatedAt) -> updatedAt < scanStartedAtMs && id !in scannedIdSet }
+            .map { it.key }
+            .toList()
+        if (staleIds.isEmpty()) return 0
+
+        var deleted = 0
+        for (batch in staleIds.chunked(500)) {
+            deleted += deleteTracksByIdsBeforeScan(batch, scanStartedAtMs)
+        }
+        return deleted
+    }
 
     @Query("DELETE FROM tracks WHERE id = :trackId")
     suspend fun deleteTrack(trackId: String)

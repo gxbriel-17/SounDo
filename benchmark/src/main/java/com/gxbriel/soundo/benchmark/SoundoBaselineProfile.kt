@@ -39,8 +39,14 @@ class SoundoBaselineProfile {
     )
 
     private fun clickNavigationItem(russian: String, english: String) {
-        val item: UiObject2? = device.findObject(By.desc(russian))
-            ?: device.findObject(By.desc(english))
+        val item: UiObject2? = listOf(
+            By.desc(russian),
+            By.text(russian),
+            By.desc(english),
+            By.text(english),
+        ).firstNotNullOfOrNull { selector ->
+            device.wait(Until.findObject(selector), UI_TIMEOUT_MS)
+        }
         checkNotNull(item) { "Navigation item not found: $russian / $english" }.click()
         device.waitForIdle(UI_TIMEOUT_MS)
     }

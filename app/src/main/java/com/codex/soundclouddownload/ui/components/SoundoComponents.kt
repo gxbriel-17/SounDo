@@ -1,6 +1,12 @@
 ﻿package com.gxbriel.soundo.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
+import android.os.Build
+import androidx.annotation.RequiresApi
+import android.graphics.RuntimeShader
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -13,6 +19,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,17 +50,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -362,46 +372,53 @@ fun SoundoBottomNavigationBar(
     libraryLabel: String = stringResource(R.string.library),
 ) {
     val view = LocalView.current
-    val items = listOf(
-        NavItemData(downloadLabel, Icons.Rounded.Home),
-        NavItemData(libraryLabel, Icons.Rounded.LibraryMusic),
-    )
-    val pillShape = remember { RoundedCornerShape(32.dp) }
+    val items = remember(downloadLabel, libraryLabel) {
+        listOf(
+            NavItemData(downloadLabel, Icons.Rounded.Home),
+            NavItemData(libraryLabel, Icons.Rounded.LibraryMusic),
+        )
+    }
+    val outerPillShape = remember { RoundedCornerShape(SoundoRadius.pill) }
     val innerPillShape = remember { RoundedCornerShape(26.dp) }
+    val pillColor = SoundoColors.bottomNavSelectedPill
+    val animProgress = animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f, visibilityThreshold = 0.002f),
+        label = "bottomNavProgress",
+    )
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .height(SoundoHeight.bottomBar),
-        shape = RoundedCornerShape(SoundoRadius.pill),
+        shape = outerPillShape,
         color = SoundoColors.bottomNavContainer.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, SoundoColors.outlineSubtle.copy(alpha = 0.45f)),
         shadowElevation = 12.dp,
         tonalElevation = 10.dp,
     ) {
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(5.dp),
+                .fillMaxSize()
+                .padding(5.dp)
+                .drawWithCache {
+                    val segmentWidth = size.width / items.size
+                    val radiusPx = size.height * 0.5f
+                    val corner = CornerRadius(radiusPx, radiusPx)
+                    val pillSize = Size(segmentWidth, size.height)
+                    onDrawBehind {
+                        drawRoundRect(
+                            color = pillColor,
+                            topLeft = Offset(animProgress.value * segmentWidth, 0f),
+                            size = pillSize,
+                            cornerRadius = corner,
+                        )
+                    }
+                },
         ) {
-            val totalWidth = maxWidth
-            val segmentWidth = totalWidth / items.size
-            val animatedOffset by animateDpAsState(
-                targetValue = segmentWidth * selectedIndex,
-                animationSpec = SoundoMotion.FluidPillSpring,
-                label = "bottomNavOffset",
-            )
-            Box(
-                modifier = Modifier
-                    .offset(x = animatedOffset)
-                    .width(segmentWidth)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(SoundoRadius.pill))
-                    .background(SoundoColors.bottomNavSelectedPill),
-            )
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxSize()) {
                 items.forEachIndexed { index, item ->
                     val selected = index == selectedIndex
-                    val iconScale by animateFloatAsState(
+                    val iconScale = animateFloatAsState(
                         targetValue = if (selected) 1.06f else 1.0f,
                         animationSpec = SoundoMotion.NormalFloatSpec,
                         label = "bottomNavIconScale$index",
@@ -433,7 +450,11 @@ fun SoundoBottomNavigationBar(
                                 tint = if (selected) SoundoColors.primary else SoundoColors.textSecondary,
                                 modifier = Modifier
                                     .size(22.dp)
-                                    .scale(iconScale),
+                                    .graphicsLayer {
+                                        val s = iconScale.value
+                                        scaleX = s
+                                        scaleY = s
+                                    },
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -493,7 +514,7 @@ fun SoundoTextField(
             .border(
                 width = 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(SoundoRadius.medium),
+                shape = RoundedCornerShape(SoundoRadius.pill),
             )
             .semantics { contentDescription = placeholderText }
             .clickable(
@@ -502,7 +523,7 @@ fun SoundoTextField(
                 enabled = enabled,
                 onClick = { focusRequester.requestFocus() }
             ),
-        shape = RoundedCornerShape(SoundoRadius.medium),
+        shape = RoundedCornerShape(SoundoRadius.pill),
         color = SoundoColors.inputBackground,
     ) {
         Row(
@@ -1336,7 +1357,7 @@ fun SoundoTrackResultCard(
                                 ) {
                                     val pct = downloadProgress.percent
                                     Text(
-                                        text = if (pct != null) "${pct.toInt()}%" else "вЂ¦",
+                                        text = if (pct != null) "${pct.toInt()}%" else "\u2026",
                                         style = SoundoTypography.sectionTitle,
                                         color = SoundoColors.textPrimary,
                                     )
@@ -1370,7 +1391,7 @@ fun SoundoTrackResultCard(
                                     downloadProgress.etaSeconds
                                         ?.takeIf { it >= 0L }
                                         ?.let { add(stringResource(R.string.transfer_remaining, formatEta(it))) }
-                                }.joinToString("  вЂў  ")
+                                }.joinToString("  \u2022  ")
                                 if (transferDetails.isNotBlank()) {
                                     Text(
                                         text = transferDetails,
@@ -1755,7 +1776,7 @@ fun SoundoTrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = listOf(artist, metaLine).filter { it.isNotBlank() }.joinToString(" вЂў "),
+                text = listOf(artist, metaLine).filter { it.isNotBlank() }.joinToString(" \u2022 "),
                 style = SoundoTypography.bodySmall,
                 color = SoundoColors.textSecondary,
                 maxLines = 1,
@@ -2041,8 +2062,8 @@ fun SoundoPillChip(
 fun SoundoAnimatedAuroraBackground(
     modifier: Modifier = Modifier,
     glowIntensity: Float = 1f,
-    isActive: Boolean = true,
 ) {
+    val context = LocalContext.current
     val bg = SoundoColors.appBackground
     val accent = SoundoColors.primary
     val isDark = isDarkTheme()
@@ -2053,6 +2074,14 @@ fun SoundoAnimatedAuroraBackground(
         isDark -> bg
         isMint -> Color(0xFFD9F2EA)
         else -> Color(0xFFFFF6F2)
+    }
+
+    // Benchmark-only control for attributing GPU cost; never changes production variants.
+    val disableAuroraForBenchmark = BuildConfig.BUILD_TYPE == "benchmark" &&
+        context.findActivity()?.intent?.getBooleanExtra(BENCHMARK_DISABLE_AURORA_EXTRA, false) == true
+    if (disableAuroraForBenchmark) {
+        Box(modifier = modifier.background(baseBg))
+        return
     }
     val blobPrimary = when {
         isDark -> accent.copy(alpha = 0.62f * intensity)
@@ -2070,58 +2099,172 @@ fun SoundoAnimatedAuroraBackground(
         else -> lerp(accent, Color(0xFFFF4D38), 0.50f).copy(alpha = 0.45f * intensity)
     }
 
-    val drift1: Float
-    val drift2: Float
-    val drift3: Float
-    if (isActive) {
-        val transition = rememberInfiniteTransition(label = "auroraBackground")
-        val d1 by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 8_500, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "auroraDrift1",
+    val transition = rememberInfiniteTransition(label = "auroraBackground")
+    val drift1 = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 8_500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift1",
+    )
+    val drift2 = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 11_500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift2",
+    )
+    val drift3 = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift3",
+    )
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        SoundoAnimatedAuroraAgsl(
+            modifier = modifier,
+            baseBg = baseBg,
+            blobPrimary = blobPrimary,
+            blobWarm = blobWarm,
+            blobDeep = blobDeep,
+            drift1 = drift1,
+            drift2 = drift2,
+            drift3 = drift3,
         )
-        val d2 by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 11_500, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "auroraDrift2",
-        )
-        val d3 by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "auroraDrift3",
-        )
-        drift1 = d1
-        drift2 = d2
-        drift3 = d3
     } else {
-        drift1 = 0.25f
-        drift2 = 0.5f
-        drift3 = 0.25f
+        SoundoAnimatedAuroraLegacy(
+            modifier = modifier,
+            baseBg = baseBg,
+            blobPrimary = blobPrimary,
+            blobWarm = blobWarm,
+            blobDeep = blobDeep,
+            drift1 = drift1,
+            drift2 = drift2,
+            drift3 = drift3,
+        )
+    }
+}
+
+private const val AURORA_AGSL_SHADER = """
+    uniform float4 uCenters12;
+    uniform float4 uCenter3InvR2_12;
+    uniform float uInvR2_3;
+    uniform float4 uBaseBg;
+    uniform float4 uBlob1Color;
+    uniform float4 uBlob2Color;
+    uniform float4 uBlob3Color;
+
+    half3 blendBlob(half3 dst, float2 frag, float2 center, float invR2, half4 blobColor) {
+        float2 d = frag - center;
+        half f = half(max(1.0 - dot(d, d) * invR2, 0.0));
+        half f3 = f * f * f;
+        half a = blobColor.a * f3;
+        return blobColor.rgb * (a * (half(0.35) + half(0.65) * f)) + dst * (half(1.0) - a);
     }
 
+    half4 main(float2 fragCoord) {
+        half3 col = half3(uBaseBg.rgb);
+        col = blendBlob(col, fragCoord, uCenters12.xy, uCenter3InvR2_12.z, half4(uBlob1Color));
+        col = blendBlob(col, fragCoord, uCenters12.zw, uCenter3InvR2_12.w, half4(uBlob2Color));
+        col = blendBlob(col, fragCoord, uCenter3InvR2_12.xy, uInvR2_3, half4(uBlob3Color));
+        return half4(col, half(1.0));
+    }
+"""
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun SoundoAnimatedAuroraAgsl(
+    baseBg: Color,
+    blobPrimary: Color,
+    blobWarm: Color,
+    blobDeep: Color,
+    drift1: State<Float>,
+    drift2: State<Float>,
+    drift3: State<Float>,
+    modifier: Modifier = Modifier,
+) {
+    val shader = remember { RuntimeShader(AURORA_AGSL_SHADER) }
+    val shaderBrush = remember(shader) { ShaderBrush(shader) }
+    val currentBaseBg by rememberUpdatedState(baseBg)
+    val currentBlobPrimary by rememberUpdatedState(blobPrimary)
+    val currentBlobWarm by rememberUpdatedState(blobWarm)
+    val currentBlobDeep by rememberUpdatedState(blobDeep)
+
+    Box(
+        modifier = modifier
+            .graphicsLayer()
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind { }
+                val r1 = maxOf(w * 0.95f, 1f)
+                val r2 = maxOf(w, 1f)
+                val r3 = maxOf(w * 1.05f, 1f)
+                val invR2_1 = 1f / (r1 * r1)
+                val invR2_2 = 1f / (r2 * r2)
+                val invR2_3 = 1f / (r3 * r3)
+                onDrawBehind {
+                    val bg = currentBaseBg
+                    val b1 = currentBlobPrimary
+                    val b2 = currentBlobWarm
+                    val b3 = currentBlobDeep
+                    val d1 = drift1.value
+                    val d2 = drift2.value
+                    val d3 = drift3.value
+                    shader.setFloatUniform(
+                        "uCenters12",
+                        w * (0.86f - 0.52f * d1),
+                        h * (0.10f + 0.28f * d2),
+                        w * (0.10f + 0.56f * d2),
+                        h * (0.40f + 0.24f * d3),
+                    )
+                    shader.setFloatUniform(
+                        "uCenter3InvR2_12",
+                        w * (0.78f - 0.48f * d3),
+                        h * (0.86f - 0.24f * d1),
+                        invR2_1,
+                        invR2_2,
+                    )
+                    shader.setFloatUniform("uInvR2_3", invR2_3)
+                    shader.setFloatUniform("uBaseBg", bg.red, bg.green, bg.blue, 1f)
+                    shader.setFloatUniform("uBlob1Color", b1.red, b1.green, b1.blue, b1.alpha)
+                    shader.setFloatUniform("uBlob2Color", b2.red, b2.green, b2.blue, b2.alpha)
+                    shader.setFloatUniform("uBlob3Color", b3.red, b3.green, b3.blue, b3.alpha)
+                    drawRect(brush = shaderBrush)
+                }
+            },
+    )
+}
+
+@Composable
+private fun SoundoAnimatedAuroraLegacy(
+    baseBg: Color,
+    blobPrimary: Color,
+    blobWarm: Color,
+    blobDeep: Color,
+    drift1: State<Float>,
+    drift2: State<Float>,
+    drift3: State<Float>,
+    modifier: Modifier = Modifier,
+) {
     Box(
         modifier = modifier
             .background(baseBg)
             .drawWithCache {
                 val w = size.width
                 val h = size.height
-                if (w <= 0f || h <= 0f) {
-                    return@drawWithCache onDrawBehind { }
-                }
+                if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind { }
+
                 val r1 = w * 0.95f
-                val r2 = w * 1.0f
+                val r2 = w
                 val r3 = w * 1.05f
                 val brush1 = Brush.radialGradient(
                     colorStops = arrayOf(
@@ -2151,31 +2294,28 @@ fun SoundoAnimatedAuroraBackground(
                     radius = r3,
                 )
                 onDrawBehind {
-                    withTransform({
-                        translate(
-                            left = w * (0.86f - 0.52f * drift1),
-                            top = h * (0.10f + 0.28f * drift2),
-                        )
-                    }) {
+                    val d1 = drift1.value
+                    val d2 = drift2.value
+                    val d3 = drift3.value
+                    withTransform({ translate(left = w * (0.86f - 0.52f * d1), top = h * (0.10f + 0.28f * d2)) }) {
                         drawCircle(brush = brush1, radius = r1, center = Offset.Zero)
                     }
-                    withTransform({
-                        translate(
-                            left = w * (0.10f + 0.56f * drift2),
-                            top = h * (0.40f + 0.24f * drift3),
-                        )
-                    }) {
+                    withTransform({ translate(left = w * (0.10f + 0.56f * d2), top = h * (0.40f + 0.24f * d3)) }) {
                         drawCircle(brush = brush2, radius = r2, center = Offset.Zero)
                     }
-                    withTransform({
-                        translate(
-                            left = w * (0.78f - 0.48f * drift3),
-                            top = h * (0.86f - 0.24f * drift1),
-                        )
-                    }) {
+                    withTransform({ translate(left = w * (0.78f - 0.48f * d3), top = h * (0.86f - 0.24f * d1)) }) {
                         drawCircle(brush = brush3, radius = r3, center = Offset.Zero)
                     }
                 }
             },
     )
+}
+
+private const val BENCHMARK_DISABLE_AURORA_EXTRA =
+    "com.gxbriel.soundo.benchmark.extra.DISABLE_AURORA"
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

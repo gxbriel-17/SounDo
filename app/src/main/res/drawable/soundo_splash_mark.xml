@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:name="mark"
+        android:pivotX="54"
+        android:pivotY="54">
+        <path
+            android:fillColor="#FFFF6B2C"
+            android:pathData="M28,47a7,7 0,1 0,14 0a7,7 0,1 0,-14 0M47,35a7,7 0,1 0,14 0a7,7 0,1 0,-14 0M66,47a7,7 0,1 0,14 0a7,7 0,1 0,-14 0" />
+        <path
+            android:fillColor="#FFFF6B2C"
+            android:pathData="M29,64h12v10h-12zM48,51h12v23h-12zM67,64h12v10h-12z" />
+    </group>
+</vector>

@@ -1,0 +1,14 @@
+name = "soundo-pro-yookassa"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "soundo-pro"
+database_id = "c2236b9f-0b68-4b03-89c0-12e4541fb3bf"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "LICENSES_KV"
+id = "fcb78fcb15f548e1bc2cfa0bb8b11b86"

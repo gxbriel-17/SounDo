@@ -1,7 +1,9 @@
 package com.gxbriel.soundo.ads
 
+import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,6 +26,7 @@ import com.yandex.mobile.ads.common.ImpressionData
 fun AdBannerHost(
     placement: AdPlacement,
     modifier: Modifier = Modifier,
+    active: Boolean = true,
 ) {
     if (!AdManager.enabled) return
     var visible by remember(placement) { mutableStateOf(true) }
@@ -33,9 +36,10 @@ fun AdBannerHost(
         AndroidView(
             modifier = modifier
                 .fillMaxWidth()
-                .heightIn(min = 50.dp),
+                .then(if (active) Modifier.heightIn(min = 50.dp) else Modifier.height(0.dp)),
             factory = { context ->
             BannerAdView(context).apply {
+                visibility = if (active) View.VISIBLE else View.GONE
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -65,7 +69,15 @@ fun AdBannerHost(
                 loadAd(AdManager.bannerRequest(placement))
             }
             },
-            update = { },
+            update = { adView ->
+                val targetVisibility = if (active) View.VISIBLE else View.GONE
+                if (adView.visibility != targetVisibility) {
+                    adView.visibility = targetVisibility
+                }
+            },
+            onRelease = { adView ->
+                runCatching { adView.destroy() }
+            },
         )
     }
 }

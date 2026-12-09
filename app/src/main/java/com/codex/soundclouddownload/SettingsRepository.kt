@@ -70,17 +70,19 @@ object SettingsRepository {
 
     /** Migrate the existing picker once, then respect changes made in Android app settings. */
     suspend fun initializeLanguage(context: Context) {
-        val preferences = context.applicationContext.soundoSettingsDataStore.data.first()
-        val appLanguage = AppCompatDelegate.getApplicationLocales().get(0)?.language
-        if (preferences[KEY_LANGUAGE_MIGRATED] != true && appLanguage == null) {
-            setLanguage(context, preferences[KEY_LANGUAGE] ?: LANGUAGE_RU)
-        } else {
-            val effectiveLanguage = appLanguage ?: context.resources.configuration.locales[0].language
-            val normalized = if (effectiveLanguage == LANGUAGE_EN) LANGUAGE_EN else LANGUAGE_RU
-            if (preferences[KEY_LANGUAGE] != normalized || preferences[KEY_LANGUAGE_MIGRATED] != true) {
-                context.applicationContext.soundoSettingsDataStore.edit {
-                    it[KEY_LANGUAGE] = normalized
-                    it[KEY_LANGUAGE_MIGRATED] = true
+        StartupTrace.traceSuspend("SounDo:SettingsInitializeLanguage") {
+            val preferences = context.applicationContext.soundoSettingsDataStore.data.first()
+            val appLanguage = AppCompatDelegate.getApplicationLocales().get(0)?.language
+            if (preferences[KEY_LANGUAGE_MIGRATED] != true && appLanguage == null) {
+                setLanguage(context, preferences[KEY_LANGUAGE] ?: LANGUAGE_RU)
+            } else {
+                val effectiveLanguage = appLanguage ?: context.resources.configuration.locales[0].language
+                val normalized = if (effectiveLanguage == LANGUAGE_EN) LANGUAGE_EN else LANGUAGE_RU
+                if (preferences[KEY_LANGUAGE] != normalized || preferences[KEY_LANGUAGE_MIGRATED] != true) {
+                    context.applicationContext.soundoSettingsDataStore.edit {
+                        it[KEY_LANGUAGE] = normalized
+                        it[KEY_LANGUAGE_MIGRATED] = true
+                    }
                 }
             }
         }
