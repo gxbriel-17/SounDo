@@ -77,6 +77,9 @@ internal object LocalWaveformGenerator {
                     return@withContext it
                 }
             }
+            FfmpegWaveformDecoder.tryDecode(context, audioUri, durationUs)?.let {
+                return@withContext it
+            }
 
             extractor.selectTrack(audioTrackIndex)
             decoder = MediaCodec.createDecoderByType(mime)
