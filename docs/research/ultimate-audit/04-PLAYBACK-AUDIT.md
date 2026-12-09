@@ -1,0 +1,12 @@
+# Playback audit
+
+SounDo uses Media3 ExoPlayer + MediaSession (`PlaybackService`, 287 lines), `MediaController` (`PlayerRepository`, 1,166 lines), async controller connection, exact seek parameters, MP3 index seeking, decoder fallback, noisy-audio pause, queue checkpoint and restore guard. Playback code was inspected statically; no audio fixture or device playback was run.
+
+| Source | Concrete code | SounDo comparison / decision |
+|---|---|---|
+| [AndroidX Media3 demo service](https://github.com/androidx/media/blob/8c6678b657ede1e7883fc164ef73ed483c7796c3/demos/session/src/main/java/androidx/media3/demo/session/PlaybackService.kt) | service-owned player/session and controller service contract | **ALREADY IMPLEMENTED**. Compare teardown, notification and controller reconnection during #83; no blind dependency jump from 1.5.1. Apache-2.0. |
+| [Auxio MediaSessionHolder](https://github.com/OxygenCobalt/Auxio/blob/a4ce8f4d925cac92655e4bf18f0c6ac5fedc4c59/app/src/main/java/org/oxycblt/auxio/playback/service/MediaSessionHolder.kt) | explicit holder interface/lifetime | **EXPERIMENT** as a testable boundary, only if service lifecycle tests identify a gap. GPL-3.0. |
+| [Gramophone playback service](https://github.com/FoedusProgramme/Gramophone/blob/ab0099ffea244c8b9913df6c37b9665cc55be708/app/src/main/java/org/akanework/gramophone/logic/GramophonePlaybackService.kt) | local-file-first Android media service | **ALREADY IMPLEMENTED** core MediaSession idea; compare audio focus, noisy handling, persistence. GPL-3.0. |
+| [RetroMusic queue store](https://github.com/RetroMusicPlayer/RetroMusicPlayer/blob/41af88df479c9571592327d0ccc53901f6a67b6e/app/src/main/java/code/name/monkey/retromusic/providers/MusicPlaybackQueueStore.java) | durable playing queue | SounDo has mailbox/processor/restore guard. **REJECT** copying queue persistence; use as a regression comparison only. GPL-3.0. |
+
+Open gaps are verification questions: gapless transition under mixed local/remote content, audio focus interruptions, seek correction behavior against waveform drag, service destruction while checkpoint pending, duplicate controller connects, and queue restoration after process death. Track under #83 and #12. Require local synthetic/licensed fixture, no real content downloads; record Android/API, device, build variant, APK SHA, playback/seek outcome and logs stripped of identifiers. ReplayGain, format breadth and underrun behavior remain NOT INVESTIGATED.
