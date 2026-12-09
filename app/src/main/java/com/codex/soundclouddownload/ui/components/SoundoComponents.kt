@@ -1357,7 +1357,7 @@ fun SoundoTrackResultCard(
                                 ) {
                                     val pct = downloadProgress.percent
                                     Text(
-                                        text = if (pct != null) "${pct.toInt()}%" else "вЂ¦",
+                                        text = if (pct != null) "${pct.toInt()}%" else "\u2026",
                                         style = SoundoTypography.sectionTitle,
                                         color = SoundoColors.textPrimary,
                                     )
@@ -1391,7 +1391,7 @@ fun SoundoTrackResultCard(
                                     downloadProgress.etaSeconds
                                         ?.takeIf { it >= 0L }
                                         ?.let { add(stringResource(R.string.transfer_remaining, formatEta(it))) }
-                                }.joinToString("  вЂў  ")
+                                }.joinToString("  \u2022  ")
                                 if (transferDetails.isNotBlank()) {
                                     Text(
                                         text = transferDetails,
@@ -1776,7 +1776,7 @@ fun SoundoTrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = listOf(artist, metaLine).filter { it.isNotBlank() }.joinToString(" вЂў "),
+                text = listOf(artist, metaLine).filter { it.isNotBlank() }.joinToString(" \u2022 "),
                 style = SoundoTypography.bodySmall,
                 color = SoundoColors.textSecondary,
                 maxLines = 1,
