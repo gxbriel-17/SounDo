@@ -23,7 +23,7 @@ SounDo [`FfmpegWaveformDecoder.tryDecode`](https://github.com/gxbriel-17/SounDo/
 
 ### Coordination
 
-No waveform source was edited in this audit. Findings need armora-alebarda's review on #94/#103 before any code change; retain #103's incomplete native-profile fix and agree whether to extend that branch or open a narrowly scoped follow-up. Benchmark the same synthetic PCM/corrupt fixtures, verify `full vs partial coverage`, runtime/ABI and visual output after her confirmation.
+No waveform source was edited in this audit. Requested armora-alebarda's review on [#94](https://github.com/gxbriel-17/SounDo/issues/94#issuecomment-7568367444); await her response before any code change. Retain #103's incomplete native-profile fix and agree whether to extend that branch or open a narrowly scoped follow-up. Benchmark the same synthetic PCM/corrupt fixtures, verify `full vs partial coverage`, runtime/ABI and visual output after her confirmation.
 
 ## Upstream review
 
