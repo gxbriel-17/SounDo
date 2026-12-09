@@ -18,6 +18,12 @@ internal object DownloadIntegrity {
         else -> null
     }
 
+    fun canReuse(mime: String?, actualMs: Long, expectedMs: Long, bytes: Long): Boolean {
+        if (expectedMs <= 0L || failure(mime, actualMs, expectedMs, bytes) != null) return false
+        val tolerance = (expectedMs / 20L).coerceIn(1_000L, 5_000L)
+        return kotlin.math.abs(actualMs - expectedMs) <= tolerance
+    }
+
     fun isPreviewFormat(value: String): Boolean =
         value.contains("preview", ignoreCase = true) || value.contains("snip", ignoreCase = true)
 }
