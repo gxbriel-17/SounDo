@@ -37,13 +37,13 @@ object SoundCloudNativeResolver {
             val redirectStart = System.currentTimeMillis()
             val canonical = resolveShortLink(targetUrl, proxyUrl)
             val redirectElapsed = System.currentTimeMillis() - redirectStart
-            AppLogger.i(TAG, "SC_SHORT_RESOLVE input=\"$targetUrl\" canonical=\"$canonical\" latencyMs=$redirectElapsed")
+            AppLogger.i(TAG, "SC_SHORT_RESOLVE inputHost=${DownloadDiagnostics.safeHost(targetUrl)} canonicalHost=${DownloadDiagnostics.safeHost(canonical)} latencyMs=$redirectElapsed")
             targetUrl = canonical
         }
 
         // 2. Check in-memory registry before making network call
         SoundCloudTrackRegistry.get(targetUrl)?.let { cached ->
-            AppLogger.i(TAG, "SC_NATIVE_TRACK_REUSE id=${cached.id} title=\"${cached.title}\"")
+            AppLogger.i(TAG, "SC_NATIVE_TRACK_REUSE cached=true transcodings=${cached.media?.transcodings?.size ?: 0}")
             return@withContext cached
         }
 
@@ -51,7 +51,7 @@ object SoundCloudNativeResolver {
         var clientId = clientIdProvider.getClientId()
         val client = buildHttpClient(proxyUrl)
 
-        AppLogger.i(TAG, "SC_NATIVE_URL_RESOLVE host=api-v2.soundcloud.com path=/resolve url=\"$targetUrl\"")
+        AppLogger.i(TAG, "SC_NATIVE_URL_RESOLVE host=${DownloadDiagnostics.safeHost(targetUrl)} stage=resolve")
 
         var responseJson: JSONObject? = null
         var retried = false
@@ -61,7 +61,7 @@ object SoundCloudNativeResolver {
                 ?.newBuilder()
                 ?.addQueryParameter("url", targetUrl)
                 ?.addQueryParameter("client_id", clientId)
-                ?.build() ?: throw IOException("Invalid resolve URL: $targetUrl")
+                ?.build() ?: throw IOException("Invalid resolve URL")
 
             val request = Request.Builder()
                 .url(resolveUrl)
@@ -81,11 +81,13 @@ object SoundCloudNativeResolver {
                         }
 
                         if (response.code == 429) {
+                            AppLogger.w(TAG, "SC_NATIVE_HTTP status=${response.code} stage=resolve")
                             SoundCloudApiV2RequestGovernor.get().onHttp429(response.header("Retry-After"))
                             throw SoundCloudException(SoundCloudError.SoundCloudUnreachable("HTTP 429 Rate Limit"))
                         }
 
                         if (!response.isSuccessful) {
+                            AppLogger.w(TAG, "SC_NATIVE_HTTP status=${response.code} stage=resolve")
                             throw SoundCloudException(SoundCloudError.SoundCloudUnreachable("API resolve failed: HTTP ${response.code}"))
                         }
 
@@ -95,7 +97,7 @@ object SoundCloudNativeResolver {
                 }
             } catch (t: Throwable) {
                 if (retried || t is SoundCloudException) throw t
-                AppLogger.w(TAG, "SC_RESOLVE_NETWORK_ERROR retry=${!retried} reason=${t.message}")
+                AppLogger.w(TAG, "SC_RESOLVE_NETWORK_ERROR retry=${!retried} failure=${DownloadDiagnostics.failureSummary(t)}")
                 throw t
             }
 
@@ -112,7 +114,7 @@ object SoundCloudNativeResolver {
         SoundCloudTrackRegistry.register(track)
 
         val totalElapsed = System.currentTimeMillis() - startMs
-        AppLogger.i(TAG, "TRACK_OBJECT_OK id=${track.id} title=\"${track.title}\" transcodings=${track.media?.transcodings?.size ?: 0} latencyMs=$totalElapsed")
+        AppLogger.i(TAG, "TRACK_OBJECT_OK transcodings=${track.media?.transcodings?.size ?: 0} latencyMs=$totalElapsed")
         return@withContext track
     }
 
@@ -124,7 +126,10 @@ object SoundCloudNativeResolver {
         priority: SoundCloudRequestPriority = SoundCloudRequestPriority.INTERACTIVE,
     ): String = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
-        AppLogger.i(TAG, "SC_NATIVE_TRANSCODING_RESOLVE transcodingUrl=${transcoding.url} protocol=${transcoding.format.protocol} mime=${transcoding.format.mimeType}")
+        AppLogger.i(
+            TAG,
+            "SC_NATIVE_TRANSCODING_RESOLVE host=${DownloadDiagnostics.safeHost(transcoding.url)} protocol=${DownloadDiagnostics.safeLabel(transcoding.format.protocol)} mime=${DownloadDiagnostics.safeLabel(transcoding.format.mimeType)}",
+        )
 
         val clientIdProvider = SoundCloudClientIdProvider.create(context, proxyUrl)
         var clientId = clientIdProvider.getClientId()
@@ -161,11 +166,13 @@ object SoundCloudNativeResolver {
                         }
 
                         if (response.code == 429) {
+                            AppLogger.w(TAG, "SC_NATIVE_HTTP status=${response.code} stage=transcoding")
                             SoundCloudApiV2RequestGovernor.get().onHttp429(response.header("Retry-After"))
                             throw SoundCloudException(SoundCloudError.SoundCloudUnreachable("HTTP 429 Rate Limit"))
                         }
 
                         if (!response.isSuccessful) {
+                            AppLogger.w(TAG, "SC_NATIVE_HTTP status=${response.code} stage=transcoding")
                             throw SoundCloudException(SoundCloudError.SoundCloudUnreachable("Transcoding resolve failed: HTTP ${response.code}"))
                         }
 
@@ -184,7 +191,7 @@ object SoundCloudNativeResolver {
 
         val resolved = finalStreamUrl ?: throw SoundCloudException(SoundCloudError.Extraction("Failed to extract media URL from transcoding"))
         val elapsed = System.currentTimeMillis() - startMs
-        AppLogger.i(TAG, "SC_NATIVE_STREAM_RESOLVED latencyMs=$elapsed url=${resolved.take(80)}...")
+        AppLogger.i(TAG, "SC_NATIVE_STREAM_RESOLVED latencyMs=$elapsed host=${DownloadDiagnostics.safeHost(resolved)}")
         return@withContext resolved
     }
 
@@ -293,6 +300,7 @@ object SoundCloudNativeResolver {
             trackAuth = item.optCleanString("track_authorization"),
             media = SoundCloudMedia(transcodings = transcodingsList),
             waveformUrl = item.optCleanString("waveform_url")?.takeIf { it.startsWith("https://") },
+            access = item.optCleanString("access"),
         )
     }
 

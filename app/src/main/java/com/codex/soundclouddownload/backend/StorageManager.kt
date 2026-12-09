@@ -81,34 +81,8 @@ object StorageManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
 
-            // Check if a file with the same name already exists in MediaStore and attempt to clean/reuse it
-            val existingUri = findMediaStoreUriByName(context, cleanName)
-            if (existingUri != null) {
-                val deleted = runCatching { resolver.delete(existingUri, null, null) > 0 }.getOrDefault(false)
-                if (!deleted) {
-                    // If deletion failed due to Scoped Storage, try direct overwrite
-                    val overwritten = runCatching {
-                        resolver.openOutputStream(existingUri, "wt")?.use { outputStream ->
-                            FileInputStream(sourceFile).use { inputStream ->
-                                inputStream.copyTo(outputStream)
-                            }
-                            true
-                        } ?: false
-                    }.getOrDefault(false)
-
-                    if (overwritten) {
-                        AppLogger.i(TAG, "MEDIASTORE_OVERWRITE_COMPLETE uri=$existingUri ($cleanName)")
-                        return SavedAudioFile(
-                            uri = existingUri,
-                            displayName = cleanName,
-                            bytes = sourceFile.length(),
-                            relativePath = relativePath,
-                            durationMs = durationMs ?: 0L,
-                        )
-                    }
-                }
-            }
-
+            // Let MediaStore allocate a distinct filename for conflicts.
+            // Never delete/overwrite an existing recording to repair a new download.
             val contentValues = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, cleanName)
                 put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
@@ -367,19 +341,21 @@ object StorageManager {
         return files.firstOrNull { file ->
             val fileClean = normalizeBaseName(file.displayName, stripCopySuffix = false)
 
-            if (fileClean == cleanDesired) {
-                return@firstOrNull true
-            }
-
             val fileCandidate = normalizeBaseName(file.displayName, stripCopySuffix = true)
-            if (fileCandidate == desiredCandidate && desiredCandidate.isNotBlank()) {
-                return@firstOrNull true
-            }
+            val sameName = fileClean == cleanDesired ||
+                (fileCandidate == desiredCandidate && desiredCandidate.isNotBlank()) ||
+                (normalizedArtist.isNotBlank() && normalizedTitle.isNotBlank() &&
+                    metadataMatches(fileCandidate, normalizedArtist, normalizedTitle))
+            if (!sameName) return@firstOrNull false
 
-            if (normalizedArtist.isNotBlank() && normalizedTitle.isNotBlank() && metadataMatches(fileCandidate, normalizedArtist, normalizedTitle)) {
-                return@firstOrNull hasDurationMatch(file.durationMs, durationMs) || hasSizeMatch(file.bytes, sourceFileSize)
+            // Old short previews may have a misleading MediaStore duration.
+            // Require real audio and matching duration when a new validated file is supplied.
+            if (durationMs != null && durationMs > 0L) {
+                val inspected = AudioCodecInspector.inspectAudioUri(context, file.uri)
+                return@firstOrNull DownloadIntegrity.failure(inspected.actualMimeType, inspected.durationMs, durationMs, file.bytes) == null &&
+                    hasDurationMatch(inspected.durationMs, durationMs)
             }
-
+            // A name or size alone is not evidence that an existing download is complete.
             false
         }
     }

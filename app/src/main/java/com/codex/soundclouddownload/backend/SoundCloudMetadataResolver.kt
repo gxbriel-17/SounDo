@@ -18,7 +18,7 @@ object SoundCloudMetadataResolver {
         strategyId: String? = null,
     ): SoundCloudMetadata = withContext(Dispatchers.IO) {
         val normalizedUrl = SoundCloudUrlNormalizer.normalize(rawUrl, ActiveRoute(strategyId ?: routeName ?: "DIRECT", proxyUrl)).canonicalUrl
-        AppLogger.i(TAG, "Resolving metadata for: $normalizedUrl (proxy=$proxyUrl)")
+        AppLogger.i(TAG, "Resolving metadata host=${DownloadDiagnostics.safeHost(normalizedUrl)} proxyConfigured=${!proxyUrl.isNullOrBlank()}")
 
         // 1. Try resolving using SoundCloudProvider
         SoundCloudProvider.fetchMetadata(

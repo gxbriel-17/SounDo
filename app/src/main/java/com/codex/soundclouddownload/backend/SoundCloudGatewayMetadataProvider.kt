@@ -56,9 +56,9 @@ object SoundCloudGatewayMetadataProvider {
             ?: return@withContext null
 
         if (isSearch) {
-            AppLogger.i(TAG, "SC_GATEWAY_SEARCH_REQUEST provider=gateway cache=miss fallback=false url=$url")
+            AppLogger.i(TAG, "SC_GATEWAY_SEARCH_REQUEST provider=gateway cache=miss fallback=false host=${DownloadDiagnostics.safeHost(url.toString())}")
         } else {
-            AppLogger.i(TAG, "SC_GATEWAY_RESOLVE_REQUEST provider=gateway cache=miss fallback=false url=$url")
+            AppLogger.i(TAG, "SC_GATEWAY_RESOLVE_REQUEST provider=gateway cache=miss fallback=false host=${DownloadDiagnostics.safeHost(url.toString())}")
         }
         gatewayRequests.incrementAndGet()
         runCatching {
@@ -79,17 +79,17 @@ object SoundCloudGatewayMetadataProvider {
             closeCircuitIfNeeded()
             val latencyMs = System.currentTimeMillis() - startedAt
             if (isSearch) {
-                AppLogger.i(TAG, "SC_GATEWAY_SEARCH_RESULT provider=gateway latencyMs=$latencyMs cache=miss fallback=false title=\"${it.title}\" formats=${it.formats.size}")
+                AppLogger.i(TAG, "SC_GATEWAY_SEARCH_RESULT provider=gateway latencyMs=$latencyMs cache=miss fallback=false formats=${it.formats.size}")
             } else {
-                AppLogger.i(TAG, "SC_GATEWAY_RESOLVE_RESULT provider=gateway latencyMs=$latencyMs cache=miss fallback=false title=\"${it.title}\" formats=${it.formats.size}")
+                AppLogger.i(TAG, "SC_GATEWAY_RESOLVE_RESULT provider=gateway latencyMs=$latencyMs cache=miss fallback=false formats=${it.formats.size}")
             }
         }.onFailure {
             openCircuitForFailure(it)
             val latencyMs = System.currentTimeMillis() - startedAt
             if (isSearch) {
-                AppLogger.w(TAG, "SC_GATEWAY_SEARCH_FAIL provider=gateway latencyMs=$latencyMs cache=miss fallback=true reason=${it.message}")
+                AppLogger.w(TAG, "SC_GATEWAY_SEARCH_FAIL provider=gateway latencyMs=$latencyMs cache=miss fallback=true failure=${DownloadDiagnostics.failureSummary(it)}")
             } else {
-                AppLogger.w(TAG, "SC_GATEWAY_RESOLVE_FAIL provider=gateway latencyMs=$latencyMs cache=miss fallback=true reason=${it.message}")
+                AppLogger.w(TAG, "SC_GATEWAY_RESOLVE_FAIL provider=gateway latencyMs=$latencyMs cache=miss fallback=true failure=${DownloadDiagnostics.failureSummary(it)}")
             }
         }.getOrNull()
     }
@@ -107,7 +107,7 @@ object SoundCloudGatewayMetadataProvider {
                 ?: return@withContext null
 
             val startedAt = System.currentTimeMillis()
-            AppLogger.i(TAG, "SC_GATEWAY_PLAYLIST_REQUEST provider=gateway cache=miss fallback=false url=$resolveUrl")
+            AppLogger.i(TAG, "SC_GATEWAY_PLAYLIST_REQUEST provider=gateway cache=miss fallback=false host=${DownloadDiagnostics.safeHost(resolveUrl.toString())}")
             gatewayRequests.incrementAndGet()
             runCatching {
                 val resolveBody = client.newCall(
@@ -168,10 +168,10 @@ object SoundCloudGatewayMetadataProvider {
                 playlistTitle to entries
             }.onSuccess {
                 closeCircuitIfNeeded()
-                AppLogger.i(TAG, "SC_GATEWAY_PLAYLIST_RESULT provider=gateway latencyMs=${System.currentTimeMillis() - startedAt} cache=miss fallback=false title=\"${it.first}\" count=${it.second.size}")
+                AppLogger.i(TAG, "SC_GATEWAY_PLAYLIST_RESULT provider=gateway latencyMs=${System.currentTimeMillis() - startedAt} cache=miss fallback=false count=${it.second.size}")
             }.onFailure {
                 openCircuitForFailure(it)
-                AppLogger.w(TAG, "SC_GATEWAY_PLAYLIST_FAIL provider=gateway latencyMs=${System.currentTimeMillis() - startedAt} cache=miss fallback=true reason=${it.message}")
+                AppLogger.w(TAG, "SC_GATEWAY_PLAYLIST_FAIL provider=gateway latencyMs=${System.currentTimeMillis() - startedAt} cache=miss fallback=true failure=${DownloadDiagnostics.failureSummary(it)}")
             }.getOrNull()
         }
 

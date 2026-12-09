@@ -9,6 +9,8 @@ import android.provider.MediaStore
 import androidx.tracing.trace
 import com.gxbriel.soundo.StartupTrace
 import com.gxbriel.soundo.backend.AppLogger
+import com.gxbriel.soundo.backend.AudioCodecInspector
+import com.gxbriel.soundo.backend.DownloadIntegrity
 import com.gxbriel.soundo.backend.ByeDpiEngine
 import com.gxbriel.soundo.backend.DownloadResult
 import com.gxbriel.soundo.backend.SavedAudioFile
@@ -389,6 +391,7 @@ object LibraryRepository {
         context: Context,
         sourceUrl: String,
         includeMediaStoreFallback: Boolean = true,
+        expectedDurationMs: Long = 0L,
     ): DownloadResult? = withContext(Dispatchers.IO) {
         val source = sourceUrl.trim()
         if (source.isBlank()) return@withContext null
@@ -401,14 +404,9 @@ object LibraryRepository {
             .filter { it.downloadState == "DOWNLOADED" }
             .firstOrNull { it.sourceUrl == source }
         if (match != null) {
-            AppLogger.i(TAG, "SC_DUPLICATE_FOUND sourceUrl=\"$source\" uri=${match.fileUri}")
-            return@withContext DownloadResult(
-                uri = Uri.parse(match.fileUri),
-                displayName = match.displayName,
-                bytes = match.bytes,
-                trackId = match.soundcloudId,
-                relativePath = match.relativePath,
-            )
+            verifiedDuplicate(context, match, expectedDurationMs)?.let { verified ->
+                return@withContext verified
+            }
         }
 
         if (!includeMediaStoreFallback) {
@@ -420,6 +418,7 @@ object LibraryRepository {
         val mediaStoreMatch = StorageManager.findExistingAudioInMediaStore(
             context = context,
             desiredFileName = source.substringAfterLast('/'),
+            durationMs = expectedDurationMs.takeIf { it > 0L },
         )
         if (mediaStoreMatch != null) {
             AppLogger.i(TAG, "SC_MEDIASTORE_DUPLICATE_FOUND sourceUrl=\"$source\" uri=${mediaStoreMatch.uri}")
@@ -456,23 +455,18 @@ object LibraryRepository {
             .asSequence()
             .filter { it.downloadState == "DOWNLOADED" }
             .toList()
-        val match = tracks.firstOrNull { track ->
-            !track.sourceUrl.isNullOrBlank() && track.sourceUrl in sourceCandidates
-        } ?: tracks.firstOrNull { track ->
-            !track.soundcloudId.isNullOrBlank() && track.soundcloudId == soundcloudId
-        } ?: tracks.firstOrNull { track ->
-            identityKey(track.title, track.artist) == metadataIdentity
-        }
-
-        if (match != null) {
-            AppLogger.i(TAG, "SC_DUPLICATE_FOUND_ROOM title=\"$title\" artist=\"$artist\" uri=${match.fileUri}")
-            return DownloadResult(
-                uri = Uri.parse(match.fileUri),
-                displayName = match.displayName,
-                bytes = match.bytes,
-                trackId = match.soundcloudId,
-                relativePath = match.relativePath,
-            )
+        // Inspect only identity candidates, never every URI in the library.
+        // A Room DOWNLOADED flag alone cannot distinguish a cached preview from a full track.
+        val candidates = (
+            tracks.filter { !it.sourceUrl.isNullOrBlank() && it.sourceUrl in sourceCandidates } +
+                tracks.filter { !it.soundcloudId.isNullOrBlank() && it.soundcloudId == soundcloudId } +
+                tracks.filter { identityKey(it.title, it.artist) == metadataIdentity }
+            ).distinctBy { it.fileUri }
+        if (durationMs > 0L) {
+            for (candidate in candidates) {
+                val verified = verifiedDuplicate(context, candidate, durationMs) ?: continue
+                return verified
+            }
         }
 
         // 2. Room Miss: Direct MediaStore Inspection fallback (for clean reinstall / Room cleared)
@@ -505,6 +499,24 @@ object LibraryRepository {
 
         AppLogger.i(TAG, "SC_DUPLICATE_MISS title=\"$title\" artist=\"$artist\"")
         return null
+    }
+
+    private fun verifiedDuplicate(context: Context, track: TrackEntity, expectedDurationMs: Long): DownloadResult? {
+        if (expectedDurationMs <= 0L || track.bytes <= 0L) return null
+        val uri = Uri.parse(track.fileUri)
+        val inspection = AudioCodecInspector.inspectAudioUri(context, uri)
+        if (!DownloadIntegrity.canReuse(inspection.actualMimeType, inspection.durationMs, expectedDurationMs, track.bytes)) {
+            AppLogger.w(TAG, "DOWNLOAD_DUPLICATE_REJECTED reason=unverified_or_duration_mismatch")
+            return null
+        }
+        return DownloadResult(
+            uri = uri,
+            displayName = track.displayName,
+            bytes = track.bytes,
+            trackId = track.soundcloudId,
+            relativePath = track.relativePath,
+            durationMs = inspection.durationMs,
+        )
     }
 
     suspend fun playlistTracks(context: Context, playlistId: String): List<TrackEntity> = withContext(Dispatchers.IO) {
