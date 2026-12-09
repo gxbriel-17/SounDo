@@ -39,11 +39,11 @@ object YtDlpRuntimeManager {
     private var initialized = false
 
     @Volatile
-    var activeVersion: String = "2026.08.19"
+    var activeVersion: String = "UNKNOWN"
         private set
 
     @Volatile
-    var bundledVersion: String = "2026.08.19"
+    var bundledVersion: String = "UNKNOWN"
         private set
 
     suspend fun ensureInitialized(context: Context) {
@@ -149,7 +149,7 @@ object YtDlpRuntimeManager {
                 Log.w(TAG, "Notice on bundled yt-dlp deployment: ${e.message}")
             }
 
-            val ver = queryExactYtDlpVersionInternal(appContext) ?: "2026.08.19"
+            val ver = queryExactYtDlpVersionInternal(appContext) ?: "UNKNOWN"
             bundledVersion = ver
             activeVersion = ver
 
@@ -216,11 +216,11 @@ object YtDlpRuntimeManager {
         val executedVer = runCatching {
             val req = YoutubeDLRequest("").apply { addOption("--version") }
             val res = YoutubeDL.getInstance().execute(req)
-            res.out.trim().lines().firstOrNull { it.isNotBlank() }
+            if (res.exitCode == 0) res.out.trim().lines().firstOrNull { it.matches(Regex("[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}.*")) } else null
         }.getOrNull()
         if (!executedVer.isNullOrBlank()) return executedVer
-        val libVer = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
-        if (!libVer.isNullOrBlank() && libVer != "UNKNOWN") return libVer
+        // Stored library preference is not evidence of the executable version.
+        Log.w(TAG, "Unable to verify running yt-dlp version")
         return null
     }
 }
