@@ -355,8 +355,8 @@ object SoundCloudProvider {
             addOption("--skip-download")
             addOption("--force-ipv4")
             addOption("--socket-timeout", "10")
-            addOption("--geo-bypass")
-            addOption("--geo-bypass-country", "US")
+            addOption("--abort-on-unavailable-fragments")
+            addOption("--no-playlist")
             addOption("--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
             addOption("--add-header", "Referer:https://soundcloud.com/")
             if (!proxyUrl.isNullOrBlank()) {
@@ -912,7 +912,7 @@ object SoundCloudProvider {
 
         val nativeException = nativeResult.exceptionOrNull()
         if (nativeException is kotlinx.coroutines.CancellationException ||
-            (nativeException is SoundCloudException && nativeException.error is SoundCloudError.DownloadCancelled)
+            (nativeException is SoundCloudException && (nativeException.error is SoundCloudError.DownloadCancelled || nativeException.error is SoundCloudError.TrackNotStreamable))
         ) {
             throw nativeException
         }
@@ -920,7 +920,11 @@ object SoundCloudProvider {
 
         // 2. yt-dlp Fallback Pipeline
         val cacheDir = File(context.cacheDir, "downloads").apply { mkdirs() }
-        val tempOutput = File(cacheDir, "track_${metadata.id}_${System.currentTimeMillis()}.%(ext)s")
+        val sessionDir = File(cacheDir, "sc_${java.util.UUID.randomUUID()}").apply {
+            if (!mkdir()) throw SoundCloudException(SoundCloudError.StorageError("Не удалось создать каталог загрузки"))
+        }
+        val tempOutput = File(sessionDir, "audio.%(ext)s")
+        try {
 
         AppLogger.i(TAG, "Starting fallback yt-dlp download for '${metadata.title}' (proxy=$activeProxy)")
         AppLogger.i(TAG, "SC_DOWNLOAD_START file=${tempOutput.absolutePath} trackId=${metadata.id} title=\"${metadata.title}\"")
@@ -931,7 +935,14 @@ object SoundCloudProvider {
         val request = YoutubeDLRequest(targetUrl).apply {
             addOption("-o", tempOutput.absolutePath)
             addOption("--extract-audio")
-            val fmt = options.audioFormatId ?: "bestaudio/best"
+            val requested = options.audioFormatId
+            if (requested != null && DownloadIntegrity.isPreviewFormat(requested)) {
+                throw SoundCloudException(SoundCloudError.TrackNotStreamable("Полная версия трека недоступна"))
+            }
+            // Native transcoding URLs and synthetic IDs are not yt-dlp format IDs.
+            val explicit = requested?.takeIf { it.matches(Regex("[A-Za-z0-9_.-]+")) && !it.startsWith("sc_") }
+            val fullAudio = "bestaudio[format_id!*=preview][format_id!*=snip]"
+            val fmt = if (explicit != null) "$explicit[format_id!*=preview][format_id!*=snip]/$fullAudio" else fullAudio
             AppLogger.i(TAG, "SC_FORMAT_SELECTED url=$targetUrl format=$fmt trackId=${metadata.id}")
             addOption("-f", fmt)
 
@@ -972,9 +983,7 @@ object SoundCloudProvider {
                 redirectErrorStream = true
             ) { progress, eta, speed ->
                 val speedVal = parseSpeed(speed)
-                val currentBytes = cacheDir.listFiles { file ->
-                    file.name.startsWith("track_${metadata.id}_")
-                }?.maxOfOrNull { it.length() }?.takeIf { it > 0L }
+                val currentBytes = sessionDir.listFiles()?.maxOfOrNull { it.length() }?.takeIf { it > 0L }
                 val approxTotal = currentBytes?.let { bytes ->
                     if (progress > 0f) ((bytes * 100f) / progress.coerceAtLeast(1f)).toLong().coerceAtLeast(bytes) else null
                 }
@@ -998,11 +1007,13 @@ object SoundCloudProvider {
 
             AppLogger.i(TAG, "yt-dlp download finished. Response code=${response.exitCode}")
 
-            val downloadedFiles = cacheDir.listFiles { file ->
-                file.name.startsWith("track_${metadata.id}_")
+            if (response.exitCode != 0) {
+                throw SoundCloudException(SoundCloudError.Download("Модуль загрузки завершился с ошибкой"))
             }
-
-            val targetFile = downloadedFiles?.firstOrNull()
+            val targetFile = sessionDir.listFiles()?.singleOrNull { file ->
+                file.isFile && file.nameWithoutExtension == "audio" && file.length() > 0L &&
+                    file.extension.lowercase() in setOf("mp3", "m4a", "aac", "opus", "ogg", "flac", "wav", "webm")
+            }
                 ?: throw SoundCloudException(SoundCloudError.StorageError("Скачанный аудиофайл не найден в кэше"))
 
             onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.SAVING, percent = 99, statusText = "Проверка кодека и сохранение трека..."))
@@ -1014,13 +1025,7 @@ object SoundCloudProvider {
                 TAG,
                 "SC_DURATION_CHECK source=ytdlp expectedMs=$expectedDurationMs actualMs=${inspection.durationMs} bytes=${targetFile.length()}",
             )
-            if (AudioCodecInspector.isSuspiciouslyShort(inspection.durationMs, expectedDurationMs, targetFile.length())) {
-                throw SoundCloudException(
-                    SoundCloudError.Extraction(
-                        "Downloaded audio is unexpectedly short: actual=${inspection.durationMs}ms expected=$expectedDurationMs",
-                    ),
-                )
-            }
+            AudioCodecInspector.requireCompleteAudio(inspection, expectedDurationMs, targetFile.length())
 
             val actualExt = when (inspection.actualMimeType) {
                 "audio/mpeg" -> "mp3"
@@ -1060,7 +1065,11 @@ object SoundCloudProvider {
         } catch (t: Throwable) {
             AppLogger.e(TAG, "SC_DOWNLOAD_FAILED reason=${t.message}", t)
             AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED reason=${t.message.orEmpty()}")
+            if (t is kotlinx.coroutines.CancellationException) throw t
             throw if (t is SoundCloudException) t else SoundCloudException(SoundCloudError.Download(t.message ?: "Download failed"))
+        }
+        } finally {
+            sessionDir.deleteRecursively()
         }
     }
 
