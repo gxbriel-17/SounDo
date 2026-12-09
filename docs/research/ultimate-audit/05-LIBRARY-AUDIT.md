@@ -13,9 +13,10 @@
 
 ## Risks to verify
 
-1. Inventory all DAO queries, indices, invalidation and transaction sizes under large library; no scale benchmark performed.
-2. Verify MediaStore URI permission loss/missing-file transition never removes playlist metadata unexpectedly; test synthetic rows/fake resolver, never delete user's tracks.
-3. Favorites creation uses hard-coded display title in repository; check localization flow and existing migrations before changing.
-4. Compare library header and playlists UI against approved Anya direction. No visual alternatives are approved by this technical audit; #7/#92 remain Design Lead scope.
+1. `LibraryDao.observeTracks()` / `getTracks()` select `*` and return `List<TrackEntity>` sorted by `createdAt DESC`; `LibraryRepository.observeTracks()` keeps a full-list `StateFlow` and converts list snapshots for consumers. `TrackEntity` declares only a unique `fileUri` index, not `createdAt`. `playlist_tracks` has composite primary key `(playlistId, trackId)`, which supports playlist filtering, but `playlistTrackIds()` and `getTracksForPlaylist()` additionally sort by `position` without a dedicated position index. This is a scale hypothesis, not a measured bottleneck. Use Room-exported schema and SQLite `EXPLAIN QUERY PLAN`, then a repeatable synthetic library/playlist dataset to check sort temp storage, invalidation cost, allocations and first visible row before proposing Paging or a migration. No schema/query-plan benchmark was run here.
+2. `LibraryDao.reconcileStorageScan()` reads all `(id, updatedAt)` stamps into memory, creates maps/sets, and deletes stale IDs in batches of 500 inside `@Transaction`. This is deliberate to protect concurrent updates and avoid oversized `IN` clauses. Measure scan peak memory/transaction duration at representative library sizes before redesign; preserve the update timestamp guard and playlist references.
+3. Verify MediaStore URI permission loss/missing-file transition never removes playlist metadata unexpectedly; test synthetic rows/fake resolver, never delete user's tracks.
+4. Favorites creation uses hard-coded display title in repository; check localization flow and existing migrations before changing.
+5. Compare library header and playlists UI against approved Anya direction. No visual alternatives are approved by this technical audit; #7/#92 remain Design Lead scope.
 
 **Decision:** keep one library repository for now; issue #58 owns safe unified local/offline library. Consider extracting MediaStore reconciliation only after focused tests pin transaction and missing-URI behavior.

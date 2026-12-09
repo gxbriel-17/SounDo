@@ -2,6 +2,10 @@
 
 SounDo uses Media3 ExoPlayer + MediaSession (`PlaybackService`, 287 lines), `MediaController` (`PlayerRepository`, 1,166 lines), async controller connection, exact seek parameters, MP3 index seeking, decoder fallback, noisy-audio pause, queue checkpoint and restore guard. Playback code was inspected statically; no audio fixture or device playback was run.
 
+## Listener versus progress polling
+
+`PlayerRepository.listener.onEvents()` calls `updateState()` for Media3 events (`PlayerRepository.kt:726–730`). There is also `startTicker()` (`:778–790`) that calls it every 250 ms while playback is active and every second while idle, because Media3 has no per-frame current-position callback. `updateState()` publishes separate `CurrentTrackState`, `PlayerProgressState`, and `PlaybackControlsState` and only changes two of those when unequal (`:793–878`); it also creates a new aggregate `PlayerUiState` each call. Therefore the current architecture already uses a listener plus a position ticker. Good adaptation: preserve timer for seek progress but measure/restrict it to position/buffer updates; keep track transitions, errors, playback state and controls event-driven. Compare recompositions on mini-player/full player, queue, and non-player screens; no basis to claim current 250ms is excessive without a trace.
+
 | Source | Concrete code | SounDo comparison / decision |
 |---|---|---|
 | [AndroidX Media3 demo service](https://github.com/androidx/media/blob/8c6678b657ede1e7883fc164ef73ed483c7796c3/demos/session/src/main/java/androidx/media3/demo/session/PlaybackService.kt) | service-owned player/session and controller service contract | **ALREADY IMPLEMENTED**. Compare teardown, notification and controller reconnection during #83; no blind dependency jump from 1.5.1. Apache-2.0. |

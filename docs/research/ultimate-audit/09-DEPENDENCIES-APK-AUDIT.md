@@ -10,7 +10,7 @@ Static `app/build.gradle.kts` at base: compile/target SDK 36, min SDK 24, AGP/Ko
 * AndroidX Media current release branch latest metadata lists 1.12.0-rc01; SounDo 1.5.1. **DEFER** until stable target/compatibility, behavior tests and isolated version PR. Avoid jumping to RC.
 * `:benchmark` has isolated suffix and baseline profile plugin configured. **ALREADY IMPLEMENTED** structure, but profile generated content, R8 mapping, startup coverage and packaged artifacts not checked.
 * `jniLibs.useLegacyPackaging = true`, ABI filters arm64-v8a/armeabi-v7a/x86_64. This is a package-size/load constraint to measure, not a defect. 16KB page-size compatibility for bundled native libraries is **NOT INVESTIGATED**.
-* APK size, DEX layout, duplicate `.so`, R8 full mode/keep rules, resource shrinking, configuration cache, build cache and incremental builds: **NOT INVESTIGATED** (no safe build/artifact analysis performed).
+* A universal benchmark APK was built from PR #99 at SHA `2a30630e8bc30f1449a7dfbcd1845c9139fd9738`, and its ZIP entries were inspected (details in [performance](03-PERFORMANCE-AUDIT.md) and [evidence](13-BENCHMARK-EVIDENCE.md)). It was 168,677,904 bytes and contains three ABI copies of the large FFmpeg/Python ZIP libraries. This is a benchmark APK observation, not a production release/AAB size result. `llvm-strip` warned it could not strip `libffmpeg.zip.so` / `libpython.zip.so` (archive payloads named `.so`) and AGP retained them. Per-ABI delivery, production APK/AAB, R8 mapping/keep rules, configuration cache, build cache and incremental-build effects remain **NOT INVESTIGATED**.
 
 ## High confidence build issue
 
