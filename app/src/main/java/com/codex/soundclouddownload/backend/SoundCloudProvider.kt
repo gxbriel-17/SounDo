@@ -1014,7 +1014,7 @@ object SoundCloudProvider {
                 TAG,
                 "SC_DURATION_CHECK source=ytdlp expectedMs=$expectedDurationMs actualMs=${inspection.durationMs} bytes=${targetFile.length()}",
             )
-            if (AudioCodecInspector.isSuspiciouslyShort(inspection.durationMs, expectedDurationMs, targetFile.length())) {
+            if (AudioCodecInspector.isSuspiciouslyShort(inspection.durationMs, expectedDurationMs)) {
                 throw SoundCloudException(
                     SoundCloudError.Extraction(
                         "Downloaded audio is unexpectedly short: actual=${inspection.durationMs}ms expected=$expectedDurationMs",

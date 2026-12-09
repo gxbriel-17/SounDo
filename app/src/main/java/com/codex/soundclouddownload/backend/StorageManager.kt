@@ -80,37 +80,45 @@ object StorageManager {
     ): SavedAudioFile {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
+            var targetName = cleanName
 
             // Check if a file with the same name already exists in MediaStore and attempt to clean/reuse it
-            val existingUri = findMediaStoreUriByName(context, cleanName)
+            val existingUri = findMediaStoreUriByName(context, targetName)
             if (existingUri != null) {
-                val deleted = runCatching { resolver.delete(existingUri, null, null) > 0 }.getOrDefault(false)
-                if (!deleted) {
-                    // If deletion failed due to Scoped Storage, try direct overwrite
-                    val overwritten = runCatching {
-                        resolver.openOutputStream(existingUri, "wt")?.use { outputStream ->
-                            FileInputStream(sourceFile).use { inputStream ->
-                                inputStream.copyTo(outputStream)
-                            }
-                            true
-                        } ?: false
-                    }.getOrDefault(false)
+                val existingFile = listSavedAudioFiles(context).firstOrNull { it.uri == existingUri }
+                if (existingFile != null && AudioCodecInspector.isSuspiciouslyShort(existingFile.durationMs, durationMs ?: 0L)) {
+                    // Preserve the existing preview and save the verified full track under a new name.
+                    targetName = nextAvailableMediaStoreName(context, cleanName)
+                    AppLogger.w(TAG, "MEDIASTORE_KEEP_INCOMPLETE_EXISTING uri=$existingUri oldDurationMs=${existingFile.durationMs} newDurationMs=${durationMs ?: 0L} newName=\"$targetName\"")
+                } else {
+                    val deleted = runCatching { resolver.delete(existingUri, null, null) > 0 }.getOrDefault(false)
+                    if (!deleted) {
+                        // If deletion failed due to Scoped Storage, try direct overwrite
+                        val overwritten = runCatching {
+                            resolver.openOutputStream(existingUri, "wt")?.use { outputStream ->
+                                FileInputStream(sourceFile).use { inputStream ->
+                                    inputStream.copyTo(outputStream)
+                                }
+                                true
+                            } ?: false
+                        }.getOrDefault(false)
 
-                    if (overwritten) {
-                        AppLogger.i(TAG, "MEDIASTORE_OVERWRITE_COMPLETE uri=$existingUri ($cleanName)")
-                        return SavedAudioFile(
-                            uri = existingUri,
-                            displayName = cleanName,
-                            bytes = sourceFile.length(),
-                            relativePath = relativePath,
-                            durationMs = durationMs ?: 0L,
-                        )
+                        if (overwritten) {
+                            AppLogger.i(TAG, "MEDIASTORE_OVERWRITE_COMPLETE uri=$existingUri ($targetName)")
+                            return SavedAudioFile(
+                                uri = existingUri,
+                                displayName = targetName,
+                                bytes = sourceFile.length(),
+                                relativePath = relativePath,
+                                durationMs = durationMs ?: 0L,
+                            )
+                        }
                     }
                 }
             }
 
             val contentValues = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, cleanName)
+                put(MediaStore.Audio.Media.DISPLAY_NAME, targetName)
                 put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
                 put(MediaStore.Audio.Media.RELATIVE_PATH, relativePath)
                 durationMs?.takeIf { it > 0L }?.let { put(MediaStore.Audio.Media.DURATION, it) }
@@ -133,10 +141,10 @@ object StorageManager {
                 resolver.update(uri, contentValues, null, null)
 
                 AppLogger.i(TAG, "MEDIASTORE_INSERT_COMPLETE uri=$uri pending=false")
-                AppLogger.i(TAG, "Audio track saved to MediaStore: $uri ($cleanName)")
+                AppLogger.i(TAG, "Audio track saved to MediaStore: $uri ($targetName)")
                 return SavedAudioFile(
                     uri = uri,
-                    displayName = cleanName,
+                    displayName = targetName,
                     bytes = sourceFile.length(),
                     relativePath = relativePath,
                     durationMs = durationMs ?: 0L,
@@ -365,6 +373,9 @@ object StorageManager {
         val normalizedTitle = normalizeName(title.orEmpty(), stripCopySuffix = false)
 
         return files.firstOrNull { file ->
+            if (AudioCodecInspector.isSuspiciouslyShort(file.durationMs, durationMs ?: 0L)) {
+                return@firstOrNull false
+            }
             val fileClean = normalizeBaseName(file.displayName, stripCopySuffix = false)
 
             if (fileClean == cleanDesired) {
@@ -382,6 +393,19 @@ object StorageManager {
 
             false
         }
+    }
+
+    private fun nextAvailableMediaStoreName(context: Context, cleanName: String): String {
+        val extensionIndex = cleanName.lastIndexOf('.')
+        val baseName = if (extensionIndex > 0) cleanName.substring(0, extensionIndex) else cleanName
+        val extension = if (extensionIndex > 0) cleanName.substring(extensionIndex) else ""
+        var copyIndex = 1
+        var candidate: String
+        do {
+            candidate = "$baseName ($copyIndex)$extension"
+            copyIndex++
+        } while (findMediaStoreUriByName(context, candidate) != null)
+        return candidate
     }
 
     private fun metadataMatches(fileBaseName: String, normalizedArtist: String, normalizedTitle: String): Boolean {

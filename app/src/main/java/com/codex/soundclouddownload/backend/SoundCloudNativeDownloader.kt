@@ -109,7 +109,7 @@ object SoundCloudNativeDownloader {
             TAG,
             "SC_DURATION_CHECK source=native expectedMs=$expectedDurationMs actualMs=${inspection.durationMs} effectiveMs=$effectiveDurationMs bytes=${tempFile.length()}",
         )
-        if (AudioCodecInspector.isSuspiciouslyShort(effectiveDurationMs, expectedDurationMs, tempFile.length())) {
+        if (AudioCodecInspector.isSuspiciouslyShort(effectiveDurationMs, expectedDurationMs)) {
             throw SoundCloudException(
                 SoundCloudError.Extraction(
                     "Resolved audio stream is unexpectedly short: actual=${effectiveDurationMs}ms expected=$expectedDurationMs",

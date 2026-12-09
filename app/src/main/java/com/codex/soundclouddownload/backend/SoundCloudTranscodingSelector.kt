@@ -23,9 +23,12 @@ object SoundCloudTranscodingSelector {
         val all = media?.transcodings.orEmpty()
         if (all.isEmpty()) return null
 
-        // 1. Filter out snippets if non-snippets are available
-        val nonSnipped = all.filter { !isSnippet(it) }
-        val candidates = if (nonSnipped.isNotEmpty()) nonSnipped else all
+        // Never silently turn a preview transcoding into the downloaded track.
+        val candidates = all.filterNot(::isSnippet)
+        if (candidates.isEmpty()) {
+            AppLogger.w(TAG, "No full-length transcoding available; refusing preview-only media")
+            return null
+        }
 
         // 2. Score and sort candidates
         return candidates.maxByOrNull { scoreTranscoding(it) }
@@ -34,9 +37,10 @@ object SoundCloudTranscodingSelector {
     fun selectMatching(media: SoundCloudMedia?, targetUrlOrPreset: String?): SoundCloudTranscoding? {
         if (targetUrlOrPreset.isNullOrBlank()) return selectBest(media)
         val all = media?.transcodings.orEmpty()
+        val fullLength = all.filterNot(::isSnippet)
 
-        return all.firstOrNull { it.url == targetUrlOrPreset || it.preset == targetUrlOrPreset }
-            ?: selectBest(media)
+        return fullLength.firstOrNull { it.url == targetUrlOrPreset || it.preset == targetUrlOrPreset }
+            ?: fullLength.maxByOrNull { scoreTranscoding(it) }
     }
 
     fun scoreTranscoding(tc: SoundCloudTranscoding): Int {

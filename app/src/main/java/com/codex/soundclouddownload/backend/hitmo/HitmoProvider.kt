@@ -163,6 +163,9 @@ object HitmoProvider {
     ): SoundCloudMetadata = withContext(Dispatchers.IO) {
         val cleanUrl = url.trim()
         AppLogger.i(TAG, "Hitmo metadata resolve start url=$cleanUrl")
+        if (HitmoHtmlParser.isPreviewAudioUrl(cleanUrl)) {
+            throw SoundCloudException(SoundCloudError.Extraction("Hitmo предоставил только короткий preview, полная загрузка недоступна"))
+        }
 
         // 1. Check memory cache
         metadataCache.get(cleanUrl)?.let { cached ->
@@ -199,6 +202,11 @@ object HitmoProvider {
                     AppLogger.w(TAG, "Failed resolving Hitmo track page on $host: ${e.message}")
                 }
             }
+        }
+
+        val directAudioUrl = cleanUrl.substringBefore('?').substringBefore('#').endsWith(".mp3", ignoreCase = true)
+        if (!directAudioUrl) {
+            throw SoundCloudException(SoundCloudError.Extraction("Не удалось найти полную аудиозапись на Hitmo"))
         }
 
         // 3. Fallback: create metadata directly from direct MP3 link
@@ -240,6 +248,9 @@ object HitmoProvider {
         )
 
         val directUrl = metadata.formats.firstOrNull()?.formatExpression ?: metadata.normalizedUrl
+        if (HitmoHtmlParser.isPreviewAudioUrl(directUrl)) {
+            throw SoundCloudException(SoundCloudError.Extraction("Hitmo предоставил только короткий preview, полная загрузка недоступна"))
+        }
         val cacheDir = File(context.cacheDir, "hitmo_downloads").apply { mkdirs() }
         val tempFile = File(cacheDir, "hitmo_${metadata.id}_${System.currentTimeMillis()}.tmp")
 
@@ -296,6 +307,15 @@ object HitmoProvider {
 
         // Inspection & persistence via standard Soundo StorageManager
         val inspection = AudioCodecInspector.inspectAudioFile(context, tempFile)
+        val expectedDurationMs = metadata.durationSeconds.toLong() * 1000L
+        if (AudioCodecInspector.isSuspiciouslyShort(inspection.durationMs, expectedDurationMs)) {
+            tempFile.delete()
+            throw SoundCloudException(
+                SoundCloudError.Extraction(
+                    "Hitmo вернул неполную аудиозапись: ${inspection.durationMs}ms вместо ${expectedDurationMs}ms",
+                ),
+            )
+        }
         val displayArtist = metadata.artist?.ifBlank { "Hitmo" } ?: "Hitmo"
         val fileName = "$displayArtist - ${metadata.title}.mp3"
         val durationMs = if (inspection.durationMs > 0L) {

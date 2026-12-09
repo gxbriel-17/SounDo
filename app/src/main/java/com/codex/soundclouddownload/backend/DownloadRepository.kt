@@ -89,22 +89,26 @@ object DownloadRepository {
                 }
                 try {
                     val isRutube = RutubeProvider.isRutubeUrl(result.canonicalUrl)
-                    val metadata: SoundCloudMetadata = if (isRutube) {
-                        RutubeProvider.fetchMetadata(context, result.canonicalUrl)
-                    } else {
-                        val normalizedUrl = SoundCloudUrlNormalizer.normalize(result.canonicalUrl)
-                        val orderedPool = NetworkRouteManager.buildOrderedPool(
-                            context,
-                            capability = com.gxbriel.soundo.network.SoundCloudCapability.METADATA,
-                            skipTested = true
-                        )
-                        fetchMetadataWithFallback(
-                            context = context,
-                            url = normalizedUrl,
-                            preferredRoute = null,
-                            pool = orderedPool,
-                            alreadyTried = mutableSetOf(),
-                        ).first
+                    val isHitmo = result.source == SearchSource.HITMO ||
+                        com.gxbriel.soundo.backend.hitmo.HitmoProvider.isHitmoUrl(result.canonicalUrl)
+                    val metadata: SoundCloudMetadata = when {
+                        isRutube -> RutubeProvider.fetchMetadata(context, result.canonicalUrl)
+                        isHitmo -> com.gxbriel.soundo.backend.hitmo.HitmoProvider.fetchMetadata(context, result.canonicalUrl)
+                        else -> {
+                            val normalizedUrl = SoundCloudUrlNormalizer.normalize(result.canonicalUrl)
+                            val orderedPool = NetworkRouteManager.buildOrderedPool(
+                                context,
+                                capability = com.gxbriel.soundo.network.SoundCloudCapability.METADATA,
+                                skipTested = true
+                            )
+                            fetchMetadataWithFallback(
+                                context = context,
+                                url = normalizedUrl,
+                                preferredRoute = null,
+                                pool = orderedPool,
+                                alreadyTried = mutableSetOf(),
+                            ).first
+                        }
                     }
 
                     // Duplicate check

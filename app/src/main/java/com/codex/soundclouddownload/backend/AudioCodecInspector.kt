@@ -78,14 +78,12 @@ object AudioCodecInspector {
     fun isSuspiciouslyShort(
         actualDurationMs: Long,
         expectedDurationMs: Long,
-        fileSizeBytes: Long = 0L
     ): Boolean {
         if (expectedDurationMs < 30_000L) return false
-        // If file size is substantial (> 500 KB, ~30-60+ seconds of compressed audio),
-        // it is not a truncated 10-second snippet even if container duration metadata only reflects the initial fragment.
-        if (fileSizeBytes > 500_000L) return false
         if (actualDurationMs <= 0L) return false
-        return actualDurationMs < (expectedDurationMs * 0.5f).toLong().coerceAtLeast(30_000L)
+        // File size cannot establish completeness: a 30-second preview at a higher
+        // bitrate can exceed 500 KB while still being only a small part of a track.
+        return actualDurationMs < (expectedDurationMs / 2L).coerceAtLeast(30_000L)
     }
 }
 

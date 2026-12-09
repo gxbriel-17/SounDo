@@ -314,6 +314,14 @@ object RutubeProvider {
 
             val inspection = AudioCodecInspector.inspectAudioFile(context, targetAudioFile)
             AppLogger.i(TAG, "Audio codec inspection: mime=${inspection.actualMimeType}, format=${inspection.formatName}, duration=${inspection.durationMs}ms, size=${targetAudioFile.length()} bytes")
+            val expectedDurationMs = metadata.durationSeconds.toLong() * 1000L
+            if (AudioCodecInspector.isSuspiciouslyShort(inspection.durationMs, expectedDurationMs)) {
+                throw SoundCloudException(
+                    SoundCloudError.Extraction(
+                        "RuTube вернул неполную аудиозапись: ${inspection.durationMs}ms вместо ${expectedDurationMs}ms",
+                    ),
+                )
+            }
 
             val actualExt = when (inspection.actualMimeType) {
                 "audio/mpeg" -> "mp3"

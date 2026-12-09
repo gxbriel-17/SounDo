@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import androidx.tracing.trace
 import com.gxbriel.soundo.StartupTrace
 import com.gxbriel.soundo.backend.AppLogger
+import com.gxbriel.soundo.backend.AudioCodecInspector
 import com.gxbriel.soundo.backend.ByeDpiEngine
 import com.gxbriel.soundo.backend.DownloadResult
 import com.gxbriel.soundo.backend.SavedAudioFile
@@ -456,12 +457,16 @@ object LibraryRepository {
             .asSequence()
             .filter { it.downloadState == "DOWNLOADED" }
             .toList()
+        val expectedDurationMs = durationMs.takeIf { it > 0L } ?: 0L
+        val isCompleteForExpectedDuration: (TrackEntity) -> Boolean = { track ->
+            !AudioCodecInspector.isSuspiciouslyShort(track.durationMs, expectedDurationMs)
+        }
         val match = tracks.firstOrNull { track ->
-            !track.sourceUrl.isNullOrBlank() && track.sourceUrl in sourceCandidates
+            isCompleteForExpectedDuration(track) && !track.sourceUrl.isNullOrBlank() && track.sourceUrl in sourceCandidates
         } ?: tracks.firstOrNull { track ->
-            !track.soundcloudId.isNullOrBlank() && track.soundcloudId == soundcloudId
+            isCompleteForExpectedDuration(track) && !track.soundcloudId.isNullOrBlank() && track.soundcloudId == soundcloudId
         } ?: tracks.firstOrNull { track ->
-            identityKey(track.title, track.artist) == metadataIdentity
+            isCompleteForExpectedDuration(track) && identityKey(track.title, track.artist) == metadataIdentity
         }
 
         if (match != null) {
