@@ -536,6 +536,7 @@ private fun SoundoApp() {
     MaterialTheme(colorScheme = activeColorScheme) {
         SoundoSystemBars()
         var selectedTab by rememberSaveable { mutableStateOf(AppTab.Download) }
+        var hasVisitedLibrary by rememberSaveable { mutableStateOf(false) }
         var mainBannerReady by rememberSaveable { mutableStateOf(false) }
         var hasVisitedLibraryBanner by rememberSaveable { mutableStateOf(false) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -548,6 +549,13 @@ private fun SoundoApp() {
         var recoveryCode by rememberSaveable { mutableStateOf<String?>(null) }
         var confirmationRequest by remember { mutableStateOf<com.gxbriel.soundo.pro.YooKassaResult?>(null) }
         var lastConfirmationUrl by rememberSaveable { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(hasVisitedLibrary) {
+            if (!hasVisitedLibrary) {
+                delay(350)
+                hasVisitedLibrary = true
+            }
+        }
 
         val confirmationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             proScope.launch {
@@ -736,7 +744,11 @@ private fun SoundoApp() {
                         ) {
                             SoundoBottomNavigationBar(
                                 selectedIndex = if (selectedTab == AppTab.Download) 0 else 1,
-                                onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
+                                onSelect = {
+                                    val targetTab = if (it == 0) AppTab.Download else AppTab.Library
+                                    if (targetTab == AppTab.Library) hasVisitedLibrary = true
+                                    selectedTab = targetTab
+                                },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
                             if (proInitialized && !isProActive) {
@@ -764,16 +776,6 @@ private fun SoundoApp() {
                         }
                 },
             ) { padding ->
-                var hasVisitedLibrary by rememberSaveable { mutableStateOf(false) }
-                if (selectedTab == AppTab.Library) {
-                    hasVisitedLibrary = true
-                }
-                LaunchedEffect(Unit) {
-                    if (!hasVisitedLibrary) {
-                        delay(350)
-                        hasVisitedLibrary = true
-                    }
-                }
                 val isDownloadActive = remember { derivedStateOf { selectedTab == AppTab.Download } }
                 val isLibraryActive = remember { derivedStateOf { selectedTab == AppTab.Library } }
                 val tabCompositingStrategy = if (BuildConfig.BUILD_TYPE == "benchmark") {
