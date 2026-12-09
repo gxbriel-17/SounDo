@@ -173,6 +173,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -255,8 +257,10 @@ import com.gxbriel.soundo.library.toPlayableTrack
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.NetworkFingerprint
 import com.gxbriel.soundo.network.SoundCloudCalibrationManager
+import com.gxbriel.soundo.network.CalibrationState
 import com.gxbriel.soundo.network.SoundCloudProfileRepository
 import com.gxbriel.soundo.playback.PlayableTrack
+import com.gxbriel.soundo.playback.CurrentTrackState
 import com.gxbriel.soundo.playback.PlayerRepository
 import com.gxbriel.soundo.playback.PlayerUiState
 import com.gxbriel.soundo.playback.RepeatMode
@@ -398,6 +402,20 @@ class MainActivity : AppCompatActivity() {
     androidx.compose.material3.ExperimentalMaterial3Api::class,
 )
 private val LocalIsTabActiveState = compositionLocalOf<State<Boolean>?> { null }
+
+/** Retain the last value while a tab is hidden, and collect again when it becomes active. */
+@Composable
+private fun <T> Flow<T>.collectAsTabActiveState(initial: T): State<T> {
+    val activeState = LocalIsTabActiveState.current
+    val isActive = activeState?.value ?: true
+    val valueState = remember(this) { mutableStateOf(initial) }
+    LaunchedEffect(this, isActive) {
+        if (isActive) {
+            collect { valueState.value = it }
+        }
+    }
+    return valueState
+}
 
 @Composable
 private fun TabScopedBackHandler(
@@ -873,15 +891,22 @@ private fun DownloadScreen(
     var error by DownloadScreenState::error
     var quickQueueIds by DownloadScreenState::quickQueueIds
     var quickDownloadedIds by DownloadScreenState::quickDownloadedIds
-    val favoriteIds by LibraryRepository.observeFavoriteTrackIds(context).collectAsState()
-    val dismissedNetworkTip by SettingsRepository.dismissedNetworkTip(context).collectAsState(initial = false)
-    val dismissedNetworkTipProfileId by SettingsRepository.dismissedNetworkTipProfileId(context).collectAsState(initial = null)
-    val networkTestAtMs by SettingsRepository.networkTestAtMs(context).collectAsState(initial = null)
-    val networkTestProfileId by SettingsRepository.networkTestProfileId(context).collectAsState(initial = null)
-    val searchHistory by SettingsRepository.searchHistory(context).collectAsState(initial = emptyList())
+    val favoritesFlow = remember(context) { LibraryRepository.observeFavoriteTrackIds(context) }
+    val dismissedTipFlow = remember(context) { SettingsRepository.dismissedNetworkTip(context) }
+    val dismissedTipProfileFlow = remember(context) { SettingsRepository.dismissedNetworkTipProfileId(context) }
+    val networkTestAtFlow = remember(context) { SettingsRepository.networkTestAtMs(context) }
+    val networkTestProfileFlow = remember(context) { SettingsRepository.networkTestProfileId(context) }
+    val searchHistoryFlow = remember(context) { SettingsRepository.searchHistory(context) }
+    val favoriteIds by favoritesFlow.collectAsTabActiveState(emptyList())
+    val dismissedNetworkTip by dismissedTipFlow.collectAsTabActiveState(false)
+    val dismissedNetworkTipProfileId by dismissedTipProfileFlow.collectAsTabActiveState(null)
+    val networkTestAtMs by networkTestAtFlow.collectAsTabActiveState(null)
+    val networkTestProfileId by networkTestProfileFlow.collectAsTabActiveState(null)
+    val searchHistory by searchHistoryFlow.collectAsTabActiveState(emptyList())
     var showNetworkLab by rememberSaveable { mutableStateOf(false) }
     var currentNetworkProfileId by remember { mutableStateOf<String?>(null) }
-    val calibrationState by SoundCloudCalibrationManager.state.collectAsState()
+    val calibrationFlow = remember { SoundCloudCalibrationManager.state }
+    val calibrationState by calibrationFlow.collectAsTabActiveState(CalibrationState())
     val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             LibraryRepository.syncFromStorageAsync(context, force = true)
@@ -1046,7 +1071,8 @@ private fun DownloadScreen(
         resolveInput()
     }
 
-    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    val currentTrackFlow = remember { PlayerRepository.currentTrackState }
+    val currentTrackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
     val isSearchActive = DownloadScreenState.hasSubmittedSearch ||
         isResolving ||
         searchResults.isNotEmpty() ||
@@ -2378,9 +2404,12 @@ private fun LibraryScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val trackModels by LibraryRepository.observeTrackUiModels(context).collectAsState(initial = emptyList())
-    val playlists by LibraryRepository.observePlaylists(context).collectAsState(initial = emptyList())
-    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    val trackModelsFlow = remember(context) { LibraryRepository.observeTrackUiModels(context) }
+    val playlistsFlow = remember(context) { LibraryRepository.observePlaylists(context) }
+    val currentTrackFlow = remember { PlayerRepository.currentTrackState }
+    val trackModels by trackModelsFlow.collectAsTabActiveState(emptyList())
+    val playlists by playlistsFlow.collectAsTabActiveState(emptyList())
+    val currentTrackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
     var sortOrder by rememberSaveable { mutableStateOf(TrackSortOrder.DATE_DESC) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -2400,7 +2429,8 @@ private fun LibraryScreen(
     val coverPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         newPlaylistCoverUri = uri
     }
-    val favoriteIds by LibraryRepository.observeFavoriteTrackIds(context).collectAsState()
+    val favoriteIdsFlow = remember(context) { LibraryRepository.observeFavoriteTrackIds(context) }
+    val favoriteIds by favoriteIdsFlow.collectAsTabActiveState(emptyList())
 
     SideEffect {
         LibraryJankCounters.onLibraryComposed()
