@@ -46,12 +46,12 @@ object RutubeProvider {
         url: String,
     ): SoundCloudMetadata = withContext(Dispatchers.IO) {
         val cleanUrl = url.trim()
-        AppLogger.i(TAG, "RUTUBE_RESOLVE_START url=$cleanUrl")
+        AppLogger.i(TAG, "RUTUBE_RESOLVE_START host=${DownloadDiagnostics.safeHost(cleanUrl)}")
 
         metadataCache[cleanUrl]?.let { cached ->
             val ageMs = System.currentTimeMillis() - cached.storedAtMs
             if (ageMs <= METADATA_CACHE_TTL_MS) {
-                AppLogger.i(TAG, "RUTUBE_METADATA_CACHE_HIT url=$cleanUrl ageMs=$ageMs")
+                AppLogger.i(TAG, "RUTUBE_METADATA_CACHE_HIT host=${DownloadDiagnostics.safeHost(cleanUrl)} ageMs=$ageMs")
                 return@withContext cached.value
             }
             metadataCache.remove(cleanUrl, cached)
@@ -67,7 +67,7 @@ object RutubeProvider {
         }
 
         try {
-            AppLogger.i(TAG, "RUTUBE_METADATA_START url=$cleanUrl route=DIRECT")
+            AppLogger.i(TAG, "RUTUBE_METADATA_START host=${DownloadDiagnostics.safeHost(cleanUrl)} route=DIRECT")
             val videoInfo: VideoInfo = YtDlpRuntimeManager.getInfo(context, request)
 
             val rawTitle = videoInfo.title ?: "RuTube Audio"
@@ -140,12 +140,15 @@ object RutubeProvider {
                 sourceName = "RuTube",
             )
 
-            AppLogger.i(TAG, "RUTUBE_METADATA_SUCCESS id=${metadata.id} title=\"${metadata.title}\" artist=\"${metadata.artist}\"")
+            AppLogger.i(TAG, "RUTUBE_METADATA_SUCCESS metadataReady=true artworkPresent=${!metadata.thumbnailUrl.isNullOrBlank()} durationSeconds=${metadata.durationSeconds}")
             metadataCache[cleanUrl] = CachedMetadata(metadata, System.currentTimeMillis())
             metadata
         } catch (t: Throwable) {
             val rawMsg = t.message.orEmpty().lowercase()
-            AppLogger.e(TAG, "RUTUBE_METADATA_FAILED url=$cleanUrl reason=${t.message}", t)
+            AppLogger.e(
+                TAG,
+                "RUTUBE_METADATA_FAILED host=${DownloadDiagnostics.safeHost(cleanUrl)} error=${t.javaClass.simpleName} httpStatuses=${DownloadDiagnostics.httpStatuses(t).joinToString(",")}",
+            )
             val friendlyMsg = when {
                 rawMsg.contains("404") || rawMsg.contains("not found") || rawMsg.contains("не найдено") ->
                     "Видео или трек на RuTube не найдены или удалены"
@@ -191,7 +194,7 @@ object RutubeProvider {
         }
         val tempOutputTemplate = File(sessionDir, "audio.%(ext)s").absolutePath
 
-        AppLogger.i(TAG, "RUTUBE_DOWNLOAD_START id=${metadata.id} title=\"${metadata.title}\" route=DIRECT sessionDir=${sessionDir.name}")
+        AppLogger.i(TAG, "RUTUBE_DOWNLOAD_START host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)} route=DIRECT")
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.PREPARING, statusText = "Подготовка загрузки RuTube..."))
 
         val targetUrl = metadata.webpageUrl ?: metadata.normalizedUrl
@@ -294,7 +297,10 @@ object RutubeProvider {
             // particular, an interrupted HLS download may leave a playable-looking
             // fragment beside the real output.
             if (response.exitCode != 0) {
-                AppLogger.e(TAG, "RUTUBE_DOWNLOAD_FAILED ytDlpExit=${response.exitCode}")
+                AppLogger.e(
+                    TAG,
+                    "RUTUBE_DOWNLOAD_FAILED ytDlpExit=${response.exitCode} httpStatuses=${DownloadDiagnostics.httpStatuses(response.out).joinToString(",")}",
+                )
                 throw SoundCloudException(SoundCloudError.Download("Не удалось загрузить аудио с RuTube"))
             }
 
@@ -313,7 +319,7 @@ object RutubeProvider {
                 ?.singleOrNull()
                 ?: throw SoundCloudException(SoundCloudError.StorageError("Готовый аудиофайл не найден или неоднозначен"))
 
-            AppLogger.i(TAG, "RUTUBE_EXTRACT_SUCCESS file=${targetAudioFile.name} size=${targetAudioFile.length()} bytes")
+            AppLogger.i(TAG, "RUTUBE_EXTRACT_SUCCESS extension=${DownloadDiagnostics.safeLabel(targetAudioFile.extension)} size=${targetAudioFile.length()} bytes")
             onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.SAVING, percent = 98, statusText = "Сохранение трека..."))
 
             val inspection = AudioCodecInspector.inspectAudioFile(context, targetAudioFile)
@@ -355,7 +361,10 @@ object RutubeProvider {
             onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.COMPLETED, percent = 100, statusText = "Готово! Сохранено: ${saveResult.displayName}"))
             saveResult
         } catch (t: Throwable) {
-            AppLogger.e(TAG, "RUTUBE_DOWNLOAD_FAILED reason=${t.message}", t)
+            AppLogger.e(
+                TAG,
+                "RUTUBE_DOWNLOAD_FAILED error=${t.javaClass.simpleName} httpStatuses=${DownloadDiagnostics.httpStatuses(t).joinToString(",")}",
+            )
             if (t is kotlinx.coroutines.CancellationException || t is SoundCloudException) throw t
             val rawMsg = t.message.orEmpty().lowercase()
             val friendlyMsg = when {
@@ -376,7 +385,7 @@ object RutubeProvider {
                 AppLogger.i(TAG, "RUTUBE_TEMP_CLEANUP dir=${sessionDir.name}")
                 sessionDir.deleteRecursively()
             } catch (e: Exception) {
-                AppLogger.w(TAG, "Notice on temp cleanup: ${e.message}")
+                AppLogger.w(TAG, "Notice on temp cleanup: ${e.javaClass.simpleName}")
             }
         }
     }

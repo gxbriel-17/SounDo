@@ -120,7 +120,7 @@ object DownloadRepository {
                     }
 
                     if (duplicate != null) {
-                        AppLogger.i(TAG, "QUICK_DOWNLOAD_DUPLICATE_SKIPPED title=\"${metadata.title}\"")
+                        AppLogger.i(TAG, "QUICK_DOWNLOAD_DUPLICATE_SKIPPED existing=true")
                         _searchState.update {
                             it.copy(downloadStates = it.downloadStates + (result.canonicalUrl to QuickDownloadStatus.DONE))
                         }
@@ -167,7 +167,7 @@ object DownloadRepository {
                         DownloadService.endWork(context)
                     }
                 } catch (t: Throwable) {
-                    AppLogger.e(TAG, "QUICK_DOWNLOAD_FAILED url=${result.canonicalUrl} error=${t.message}", t)
+                    AppLogger.e(TAG, "QUICK_DOWNLOAD_FAILED host=${DownloadDiagnostics.safeHost(result.canonicalUrl)} failure=${DownloadDiagnostics.failureSummary(t)}")
                     _searchState.update { it.copy(downloadStates = it.downloadStates + (result.canonicalUrl to QuickDownloadStatus.ERROR)) }
                 }
             }
@@ -260,7 +260,7 @@ object DownloadRepository {
                     }
                     SupportedSource.RUTUBE -> {
                         val metadata = RutubeProvider.fetchMetadata(context, input)
-                        AppLogger.i(TAG, "RUTUBE_TRACK_RESOLVED id=${metadata.id} title=\"${metadata.title}\"")
+                        AppLogger.i(TAG, "RUTUBE_TRACK_RESOLVED metadataReady=true")
                         _state.update {
                             it.copy(
                                 metadata = metadata,
@@ -287,7 +287,7 @@ object DownloadRepository {
                     }
                     SupportedSource.HITMO -> {
                         val metadata = com.gxbriel.soundo.backend.hitmo.HitmoProvider.fetchMetadata(context, input)
-                        AppLogger.i(TAG, "HITMO_TRACK_RESOLVED id=${metadata.id} title=\"${metadata.title}\"")
+                        AppLogger.i(TAG, "HITMO_TRACK_RESOLVED metadataReady=true")
                         _state.update {
                             it.copy(
                                 metadata = metadata,
@@ -344,7 +344,7 @@ object DownloadRepository {
                                 pool = orderedPool,
                                 alreadyTried = triedIds,
                             )
-                            AppLogger.i(TAG, "SC_TRACK_RESOLVED id=${metadata.first.id} title=\"${metadata.first.title}\"")
+                            AppLogger.i(TAG, "SC_TRACK_RESOLVED metadataReady=true")
                             val (trackMetadata, trackRoute) = metadata
                             _state.update {
                                 it.copy(
@@ -375,7 +375,7 @@ object DownloadRepository {
             } catch (t: Throwable) {
                 val error = mapError(t)
                 setError(error.message)
-                AppLogger.e(TAG, "TRACK_RESOLVE_FAILED reason=${error.code} exception=${t.message}", t)
+                AppLogger.e(TAG, "TRACK_RESOLVE_FAILED reason=${error.code} failure=${DownloadDiagnostics.failureSummary(t)}")
             } finally {
                 setResolving(false)
             }
@@ -424,7 +424,7 @@ object DownloadRepository {
             } catch (t: Throwable) {
                 val error = mapError(t)
                 setError(error.message)
-                AppLogger.e(TAG, "SC_DOWNLOAD_FAILED reason=${error.code} exception=${t.message}", t)
+                AppLogger.e(TAG, "SC_DOWNLOAD_FAILED reason=${error.code} failure=${DownloadDiagnostics.failureSummary(t)}")
             } finally {
                 setDownloading(false)
                 DownloadService.endWork(context)
@@ -440,7 +440,7 @@ object DownloadRepository {
             DownloadService.beginWork(context, metadata.title)
             setDownloading(true)
             setError(null)
-            AppLogger.i(TAG, "SC_DOWNLOAD_PIPELINE_START trackId=${metadata.id} title=\"${metadata.title}\"")
+            AppLogger.i(TAG, "SC_DOWNLOAD_PIPELINE_START host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)}")
             _state.update {
                 it.copy(
                     isPaused = false,
@@ -489,15 +489,15 @@ object DownloadRepository {
                             },
                         )
                     }
-                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS title=\"${metadata.title}\" trackId=${metadata.id}")
-                    AppLogger.i(TAG, "SC_DUPLICATE_SKIPPED id=${metadata.id} title=\"${metadata.title}\"")
+                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS existing=true")
+                    AppLogger.i(TAG, "SC_DUPLICATE_SKIPPED existing=true")
                     return@launch
                 }
-                AppLogger.i(TAG, "SC_DUPLICATE_MISS id=${metadata.id} title=\"${metadata.title}\"")
+                AppLogger.i(TAG, "SC_DUPLICATE_MISS existing=false")
 
                 val isRutube = metadata.id.startsWith("rutube_") || RutubeProvider.isRutubeUrl(metadata.originalUrl)
                 val format = metadata.formats.getOrNull(current.selectedFormatIndex)
-                AppLogger.i(TAG, "TRACK_DOWNLOAD_START id=${metadata.id} title=\"${metadata.title}\" isRutube=$isRutube format=${format?.id.orEmpty()}")
+                AppLogger.i(TAG, "TRACK_DOWNLOAD_START isRutube=$isRutube formatSelected=${format != null}")
                 val result = executeWithRetry(metadata.id) {
                     val progressCallback: (DownloadProgress) -> Unit = { progress ->
                         DownloadService.updateWork(context, metadata.title, progress.statusText.ifBlank { "Загрузка" }, progress.percent)
@@ -561,7 +561,7 @@ object DownloadRepository {
                     sourceUrl = metadata.webpageUrl ?: metadata.normalizedUrl,
                 )
                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
-                AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS title=\"${metadata.title}\" trackId=${metadata.id}")
+                AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS saved=true")
             } catch (t: Throwable) {
                 val error = mapError(t)
                 setError(error.message)
@@ -572,7 +572,7 @@ object DownloadRepository {
                         },
                     )
                 }
-                AppLogger.e(TAG, "SC_DOWNLOAD_FAILED reason=${error.code} exception=${t.message}", t)
+                AppLogger.e(TAG, "SC_DOWNLOAD_FAILED reason=${error.code} failure=${DownloadDiagnostics.failureSummary(t)}")
             } finally {
                 setDownloading(false)
                 DownloadService.endWork(context)
@@ -603,7 +603,7 @@ object DownloadRepository {
         val targetQueue = queue ?: lastActivePlaylistQueue
         if (targetQueue != null) {
             _state.update { it.copy(playlistQueue = targetQueue) }
-            AppLogger.i(TAG, "PLAYLIST_VIEW_RESTORED title=\"${targetQueue.title}\"")
+            AppLogger.i(TAG, "PLAYLIST_VIEW_RESTORED restored=true")
         }
     }
 
@@ -668,7 +668,7 @@ object DownloadRepository {
             }
             AppLogger.i(
                 TAG,
-                "SC_SYNC_ITEMS_RESULT input_count=${items.size} created_tasks=${createdTasks.size} first_task_title=\"${createdTasks.firstOrNull()?.title.orEmpty()}\" first_task_url=${items.firstOrNull()?.url.orEmpty()} first_task_id=${createdTasks.firstOrNull()?.id.orEmpty()}"
+                "SC_SYNC_ITEMS_RESULT input_count=${items.size} created_tasks=${createdTasks.size}"
             )
             current.copy(
                 playlistQueue = queue.copy(items = items),
@@ -701,7 +701,7 @@ object DownloadRepository {
         }
         AppLogger.i(
             TAG,
-            "SC_TASK_CREATED title=\"${resolvedTitle}\" artist=\"${resolvedArtist.orEmpty()}\" track_url=$url api_url=${resolvedMetadata?.webpageUrl ?: url} duration=$resolvedDuration artwork=${!resolvedArtwork.isNullOrBlank()} route=${route?.strategyId.orEmpty()}"
+            "SC_TASK_CREATED position=$position host=${DownloadDiagnostics.safeHost(url)} metadataReady=${resolvedMetadata != null} duration=$resolvedDuration artworkPresent=${!resolvedArtwork.isNullOrBlank()} route=${DownloadDiagnostics.safeLabel(route?.strategyId)}"
         )
         return DownloadTask(
             id = url,
@@ -781,7 +781,7 @@ object DownloadRepository {
                 if (t is CancellationException || t is InterruptedException) throw t
                 last = t
                 if (attempt < attempts - 1 && NetworkRetryPolicy.shouldRetryOnSameRoute(t)) {
-                    AppLogger.w(TAG, "SC_DOWNLOAD_RETRY attempt=${attempt + 1} label=$label reason=${t.message}")
+                    AppLogger.w(TAG, "SC_DOWNLOAD_RETRY attempt=${attempt + 1} host=${DownloadDiagnostics.safeHost(label)} failure=${DownloadDiagnostics.failureSummary(t)}")
                     delay(750L * (attempt + 1))
                 } else {
                     throw t
@@ -836,7 +836,7 @@ object DownloadRepository {
                 RouteCacheManager.recordSuccess(context, preferredRoute.strategyId, duration, com.gxbriel.soundo.network.SoundCloudCapability.CANONICAL_URL)
                 RouteCacheManager.recordSuccess(context, preferredRoute.strategyId, duration, com.gxbriel.soundo.network.SoundCloudCapability.METADATA)
 
-                AppLogger.i(TAG, "SC_ROUTE_SUCCESS id=${preferredRoute.strategyId} latency=${duration}ms")
+                AppLogger.i(TAG, "SC_ROUTE_SUCCESS route=${DownloadDiagnostics.safeLabel(preferredRoute.strategyId)} latency=${duration}ms")
                 return@withContext Pair(meta, preferredRoute)
             } catch (t: Throwable) {
                 if (t is CancellationException || t is InterruptedException) throw t
@@ -848,7 +848,7 @@ object DownloadRepository {
                 RouteCacheManager.recordFailure(context, preferredRoute.strategyId, com.gxbriel.soundo.network.SoundCloudCapability.METADATA)
                 AppLogger.i(
                     TAG,
-                    "SC_ROUTE_FAIL id=${preferredRoute.strategyId} type=${NetworkErrorClassifier.classify(t).name} reason=${t.message}"
+                    "SC_ROUTE_FAIL route=${DownloadDiagnostics.safeLabel(preferredRoute.strategyId)} type=${NetworkErrorClassifier.classify(t).name} failure=${DownloadDiagnostics.failureSummary(t)}"
                 )
             }
         }
@@ -863,13 +863,13 @@ object DownloadRepository {
             }
             alreadyTried += strategy.id
             repo.markFingerprintTested(profileId, strategy.fingerprint)
-            AppLogger.i(TAG, "SC_ROUTE_ATTEMPT id=${strategy.id} fingerprint=${strategy.fingerprint}")
+            AppLogger.i(TAG, "SC_ROUTE_ATTEMPT route=${DownloadDiagnostics.safeLabel(strategy.id)} fingerprintPresent=${strategy.fingerprint.isNotBlank()}")
 
             val route = try {
                 NetworkRouteManager.activateRouteForStrategy(context, strategy.id)
             } catch (e: Throwable) {
                 if (e is CancellationException || e is InterruptedException) throw e
-                AppLogger.w(TAG, "SC_ROUTE_FAIL id=${strategy.id} reason=${e.message}")
+                AppLogger.w(TAG, "SC_ROUTE_FAIL id=${DownloadDiagnostics.safeLabel(strategy.id)} failure=${DownloadDiagnostics.failureSummary(e)}")
                 lastError = e
                 null
             } ?: continue
@@ -883,7 +883,7 @@ object DownloadRepository {
                 val probe = SoundCloudProbe.probeSoundCloudTls(strategy.id, route.proxyUrl, timeoutMs = probeTimeout, targetUrl = probeTarget)
                 if (!probe.isTransportSuccess) {
                     RouteCacheManager.recordFailure(context, strategy.id, com.gxbriel.soundo.network.SoundCloudCapability.METADATA)
-                    AppLogger.i(TAG, "SC_ROUTE_FAIL id=${strategy.id} probe_failed=${probe.error?.message}")
+                    AppLogger.i(TAG, "SC_ROUTE_FAIL route=${DownloadDiagnostics.safeLabel(strategy.id)} probeFailed=${probe.error != null} failure=${probe.error?.let { DownloadDiagnostics.failureSummary(it) } ?: "unknown"}")
                     lastError = probe.error ?: SoundCloudException(SoundCloudError.Extraction("Вариант подключения не прошёл проверку"))
                     continue
                 }
@@ -911,8 +911,8 @@ object DownloadRepository {
                 RouteCacheManager.recordSuccess(context, route.strategyId, duration, com.gxbriel.soundo.network.SoundCloudCapability.CANONICAL_URL)
                 RouteCacheManager.recordSuccess(context, route.strategyId, duration, com.gxbriel.soundo.network.SoundCloudCapability.METADATA)
 
-                AppLogger.i(TAG, "SC_ROUTE_SUCCESS id=${route.strategyId} latency=${duration}ms")
-                AppLogger.i(TAG, "SC_ROUTE_SAVE_VALIDATED id=${route.strategyId} profile=$profileId")
+                AppLogger.i(TAG, "SC_ROUTE_SUCCESS route=${DownloadDiagnostics.safeLabel(route.strategyId)} latency=${duration}ms")
+                AppLogger.i(TAG, "SC_ROUTE_SAVE_VALIDATED route=${DownloadDiagnostics.safeLabel(route.strategyId)} profileValidated=true")
                 return@withContext Pair(meta, route)
             } catch (t: Throwable) {
                 if (t is CancellationException || t is InterruptedException) throw t
@@ -924,7 +924,7 @@ object DownloadRepository {
                 RouteCacheManager.recordFailure(context, strategy.id, com.gxbriel.soundo.network.SoundCloudCapability.METADATA)
                 AppLogger.i(
                     TAG,
-                    "SC_ROUTE_FAIL id=${strategy.id} type=${NetworkErrorClassifier.classify(t).name} reason=${t.message}"
+                    "SC_ROUTE_FAIL route=${DownloadDiagnostics.safeLabel(strategy.id)} type=${NetworkErrorClassifier.classify(t).name} failure=${DownloadDiagnostics.failureSummary(t)}"
                 )
                 lastError = t
             }

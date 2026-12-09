@@ -172,7 +172,7 @@ object SoundCloudProvider {
         } else {
             SoundCloudUrlNormalizer.normalize(url, ActiveRoute(strategyId ?: routeName ?: "DIRECT", proxyUrl)).canonicalUrl
         }
-        AppLogger.i(TAG, "SC_RESOLVE_START url=$cleanUrl")
+        AppLogger.i(TAG, "SC_RESOLVE_START host=${DownloadDiagnostics.safeHost(cleanUrl)}")
 
         if (cleanUrl.startsWith("scsearch:", ignoreCase = true)) {
             val query = cleanUrl.removePrefix("scsearch:").trim()
@@ -196,7 +196,7 @@ object SoundCloudProvider {
         SoundCloudTrackRegistry.get(cleanUrl)?.let { cachedTrack ->
             val meta = SoundCloudTrackRegistry.toSoundCloudMetadata(cachedTrack)
             metadataCache[cleanUrl] = CachedMetadata(meta, System.currentTimeMillis())
-            AppLogger.i(TAG, "SC_NATIVE_TRACK_REUSE id=${meta.id} title=\"${meta.title}\" formats=${meta.formats.size}")
+            AppLogger.i(TAG, "SC_NATIVE_TRACK_REUSE formats=${meta.formats.size}")
             return@withContext meta
         }
 
@@ -223,16 +223,16 @@ object SoundCloudProvider {
         }
         if (nativeResolveResult.isSuccess) {
             val meta = nativeResolveResult.getOrThrow()
-            AppLogger.i(TAG, "SC_NATIVE_RESOLVE_SUCCESS id=${meta.id} title=\"${meta.title}\" formats=${meta.formats.size}")
+            AppLogger.i(TAG, "SC_NATIVE_RESOLVE_SUCCESS formats=${meta.formats.size}")
             return@withContext meta
         } else {
-            AppLogger.w(TAG, "SC_NATIVE_RESOLVE_FAILED fallback=ytdlp reason=${nativeResolveResult.exceptionOrNull()?.message}")
+            nativeResolveResult.exceptionOrNull()?.let { AppLogger.w(TAG, "SC_NATIVE_RESOLVE_FAILED fallback=ytdlp failure=${DownloadDiagnostics.failureSummary(it)}") }
         }
 
         if (SoundCloudGatewayMetadataProvider.isConfigured()) {
             SoundCloudGatewayMetadataProvider.fetchMetadata(context, cleanUrl)?.let { gatewayMeta ->
                 metadataCache[cleanUrl] = CachedMetadata(gatewayMeta, System.currentTimeMillis())
-                AppLogger.i(TAG, "SC_METADATA_PRIMARY provider=GATEWAY title=\"${gatewayMeta.title}\" formats=${gatewayMeta.formats.size}")
+                AppLogger.i(TAG, "SC_METADATA_PRIMARY provider=GATEWAY formats=${gatewayMeta.formats.size}")
                 return@withContext gatewayMeta
             }
             AppLogger.i(TAG, "SC_METADATA_FALLBACK provider=ytdlp cache=miss fallback=true reason=gateway_unavailable")
@@ -263,7 +263,7 @@ object SoundCloudProvider {
         if (probePass) {
             try {
                 fetchSearchMetadataFlat(context, cleanUrl, null, routeName = resolvedRouteName, strategyId = resolvedStrategyId)?.let { meta ->
-                    AppLogger.i(TAG, "SC_FLAT_SEARCH_SUCCESS title=\"${meta.title}\"")
+                    AppLogger.i(TAG, "SC_FLAT_SEARCH_SUCCESS result=available")
                     com.gxbriel.soundo.network.RouteCacheManager.recordSuccess(context, "DIRECT")
                     return@withContext meta
                 }
@@ -277,9 +277,9 @@ object SoundCloudProvider {
             } catch (t: Throwable) {
                 val elapsed = System.currentTimeMillis() - startTimeDirect
                 val errKind = classifyError(t, null)
-                AppLogger.w(TAG, "DIRECT route failed (DIRECT elapsedMs=$elapsed, ErrorKind=$errKind): ${t.message}")
+                AppLogger.w(TAG, "DIRECT route failed elapsedMs=$elapsed ErrorKind=$errKind failure=${DownloadDiagnostics.failureSummary(t)}")
                 if (errKind == "MUSIC_SERVICE_HTTP_ERROR" || isContentError(t)) {
-                    AppLogger.e(TAG, "Aborting DPI search due to content/client error ($errKind): ${t.message}")
+                    AppLogger.e(TAG, "Aborting route search due to content/client error kind=$errKind failure=${DownloadDiagnostics.failureSummary(t)}")
                     throw t
                 } else {
                     com.gxbriel.soundo.network.RouteCacheManager.recordDirectFailure(context)
@@ -301,7 +301,7 @@ object SoundCloudProvider {
             if (socksPass) {
                 try {
                     fetchSearchMetadataFlat(context, cleanUrl, socksUrl, routeName = baselineStrat.engine, strategyId = baselineStrat.id)?.let { meta ->
-                        AppLogger.i(TAG, "SC_FLAT_SEARCH_SUCCESS title=\"${meta.title}\"")
+                        AppLogger.i(TAG, "SC_FLAT_SEARCH_SUCCESS result=available")
                         com.gxbriel.soundo.network.RouteCacheManager.recordSuccess(context, baselineStrat.id)
                         return@withContext meta
                     }
@@ -311,9 +311,9 @@ object SoundCloudProvider {
                     return@withContext meta
                 } catch (t: Throwable) {
                     val errKind = classifyError(t, socksUrl)
-                    AppLogger.w(TAG, "Baseline strategy '${baselineStrat.id}' failed (ErrorKind=$errKind): ${t.message}")
+                    AppLogger.w(TAG, "Baseline strategy '${DownloadDiagnostics.safeLabel(baselineStrat.id)}' failed kind=$errKind failure=${DownloadDiagnostics.failureSummary(t)}")
                     if (errKind == "MUSIC_SERVICE_HTTP_ERROR" || isContentError(t)) {
-                        AppLogger.e(TAG, "Aborting DPI search due to content error ($errKind): ${t.message}")
+                        AppLogger.e(TAG, "Aborting route search due to content error kind=$errKind failure=${DownloadDiagnostics.failureSummary(t)}")
                         throw t
                     }
                 }
@@ -348,7 +348,7 @@ object SoundCloudProvider {
 
         val reqId = "flat_" + java.util.UUID.randomUUID().toString().take(8)
         val searchQuery = cleanUrl.replace(Regex("^scsearch:", RegexOption.IGNORE_CASE), "scsearch1:")
-        AppLogger.i(TAG, "SC_FLAT_SEARCH_REQUEST id=$reqId query=\"$searchQuery\" proxy=$proxyUrl route=$routeName strategy=$strategyId")
+        AppLogger.i(TAG, "SC_FLAT_SEARCH_REQUEST id=$reqId proxyConfigured=${!proxyUrl.isNullOrBlank()} route=${DownloadDiagnostics.safeLabel(routeName)} strategy=${DownloadDiagnostics.safeLabel(strategyId)}")
         val request = YoutubeDLRequest(searchQuery).apply {
             addOption("--flat-playlist")
             addOption("--dump-single-json")
@@ -402,10 +402,10 @@ object SoundCloudProvider {
                 webpageUrl = webpageUrl,
             )
             metadataCache[cleanUrl] = CachedMetadata(baseMetadata, System.currentTimeMillis())
-            AppLogger.i(TAG, "SC_FLAT_SEARCH_RESULT id=$reqId title=\"${baseMetadata.title}\" thumbnail=\"${baseMetadata.thumbnailUrl}\"")
+            AppLogger.i(TAG, "SC_FLAT_SEARCH_RESULT id=$reqId thumbnailPresent=${!baseMetadata.thumbnailUrl.isNullOrBlank()}")
             baseMetadata
         }.onFailure {
-            AppLogger.w(TAG, "SC_FLAT_SEARCH_FALLBACK id=$reqId reason=${it.message}")
+            AppLogger.w(TAG, "SC_FLAT_SEARCH_FALLBACK id=$reqId failure=${DownloadDiagnostics.failureSummary(it)}")
         }.getOrNull()
     }
 
@@ -427,19 +427,16 @@ object SoundCloudProvider {
 
             val (pass, details) = performSocksPrecheck(proxyUrl)
             if (!pass) {
-                AppLogger.e(TAG, "SC_PROXY_PRECHECK FAIL route=$routeName details=$details")
-                throw SoundCloudException(SoundCloudError.Extraction("LOCAL_PROXY_NOT_READY: Proxy $proxyUrl failed readiness precheck ($details)"))
+                AppLogger.e(TAG, "SC_PROXY_PRECHECK FAIL route=${DownloadDiagnostics.safeLabel(routeName)} proxyHost=${DownloadDiagnostics.safeHost(proxyUrl)} details=${DownloadDiagnostics.safeLabel(details)}")
+                throw SoundCloudException(SoundCloudError.Extraction("LOCAL_PROXY_NOT_READY: ${DownloadDiagnostics.safeLabel(details)}"))
             }
-            AppLogger.i(TAG, "SC_PROXY_PRECHECK PASS route=$routeName details=$details")
+            AppLogger.i(TAG, "SC_PROXY_PRECHECK PASS route=${DownloadDiagnostics.safeLabel(routeName)} proxyHost=${DownloadDiagnostics.safeHost(proxyUrl)} details=${DownloadDiagnostics.safeLabel(details)}")
         }
 
         val request = YoutubeDLRequest(cleanUrl).apply {
             addOption("--no-playlist")
             addOption("--force-ipv4")
             addOption("--socket-timeout", timeoutSeconds)
-            addOption("--geo-bypass")
-            addOption("--geo-bypass-country", "US")
-            addOption("--add-header", "X-Forwarded-For:12.21.34.56")
             addOption("--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
             addOption("--add-header", "Referer:https://soundcloud.com/")
             addOption("--add-header", "Accept-Language:en-US,en;q=0.9")
@@ -456,14 +453,13 @@ object SoundCloudProvider {
                         context = context,
                         cleanUrl = cleanUrl,
                         proxyUrl = proxyUrl,
-                        useGeoSpoofing = true,
-                        useStaticXff = true
+                        routeName = routeName
                     )
                 }
             }
-            AppLogger.i(TAG, "SC_METADATA_START route=$routeName strategy=$strategyId url=$cleanUrl proxy=${proxyUrl.orEmpty()}")
-            AppLogger.i(TAG, "SC_PIPELINE_HTTP_CLIENT client=YTDLP host=api-v2.soundcloud.com path=/resolve proxy=${proxyUrl.orEmpty()}")
-            AppLogger.i(TAG, "YTDLP_START route=$routeName strategy=$strategyId url=$cleanUrl proxy=${proxyUrl.orEmpty()}")
+            AppLogger.i(TAG, "SC_METADATA_START route=${DownloadDiagnostics.safeLabel(routeName)} strategy=${DownloadDiagnostics.safeLabel(strategyId)} host=${DownloadDiagnostics.safeHost(cleanUrl)} proxyConfigured=${!proxyUrl.isNullOrBlank()}")
+            AppLogger.i(TAG, "SC_PIPELINE_HTTP_CLIENT client=YTDLP host=api-v2.soundcloud.com path=/resolve proxyConfigured=${!proxyUrl.isNullOrBlank()}")
+            AppLogger.i(TAG, "YTDLP_START route=${DownloadDiagnostics.safeLabel(routeName)} strategy=${DownloadDiagnostics.safeLabel(strategyId)} host=${DownloadDiagnostics.safeHost(cleanUrl)} proxyConfigured=${!proxyUrl.isNullOrBlank()}")
             val videoInfo: VideoInfo = YtDlpRuntimeManager.getInfo(context, request)
 
             val parsedFormats = videoInfo.formats?.mapIndexed { index, fmt ->
@@ -504,59 +500,40 @@ object SoundCloudProvider {
 
             AppLogger.i(
                 TAG,
-                "SC_METADATA_SUCCESS route=$routeName trackId=${metadata.id} title=\"${metadata.title}\" transcodings=${videoInfo.formats?.size ?: 0}"
+                "SC_METADATA_SUCCESS route=${DownloadDiagnostics.safeLabel(routeName)} transcodings=${videoInfo.formats?.size ?: 0}"
             )
             AppLogger.i(TAG, "SC_PIPELINE_HTTP_SUCCESS code=200 duration=${System.currentTimeMillis() - httpStartMs} bytes=${videoInfo.formats?.size ?: 0}")
             AppLogger.i(TAG, "SC_PIPELINE_STREAM_READY download_url_present=${!metadata.webpageUrl.isNullOrBlank() || !metadata.normalizedUrl.isNullOrBlank()}")
-            AppLogger.i(TAG, "SC_RESOLVE_RESPONSE status=200 route=$routeName url=$cleanUrl")
+            AppLogger.i(TAG, "SC_RESOLVE_RESPONSE status=200 route=${DownloadDiagnostics.safeLabel(routeName)} host=${DownloadDiagnostics.safeHost(cleanUrl)}")
             metadataCache[cleanUrl] = CachedMetadata(metadata, System.currentTimeMillis())
             metadata
         } catch (t: Throwable) {
             val errMessage = t.message ?: "Unknown extraction error"
-            AppLogger.w(TAG, "SC_PIPELINE_HTTP_ERROR exception=${t.javaClass.name} message=${t.message.orEmpty()} duration=${System.currentTimeMillis() - httpStartMs}")
-            AppLogger.e(TAG, "Failed to fetch metadata from music service: $errMessage", t)
+            val statuses = DownloadDiagnostics.httpStatuses(t).joinToString(",")
+            AppLogger.w(TAG, "SC_PIPELINE_HTTP_ERROR exception=${t.javaClass.simpleName} httpStatuses=$statuses duration=${System.currentTimeMillis() - httpStartMs}")
+            AppLogger.e(TAG, "Failed to fetch metadata from music service: ${DownloadDiagnostics.failureSummary(t)}")
             AppLogger.i(
                 TAG,
-                "YTDLP_FAILURE_CLASSIFICATION: type=${classifyYtDlpFailure(t)} status=${extractHttpStatus(t)} stage=metadata route=${routeName} url=$cleanUrl"
+                "YTDLP_FAILURE_CLASSIFICATION: type=${classifyYtDlpFailure(t)} httpStatuses=$statuses stage=metadata route=${DownloadDiagnostics.safeLabel(routeName)} host=${DownloadDiagnostics.safeHost(cleanUrl)}"
             )
-            AppLogger.i(TAG, "SC_RESOLVE_RESPONSE status=failed route=$routeName url=$cleanUrl reason=$errMessage")
+            AppLogger.i(TAG, "SC_RESOLVE_RESPONSE status=failed route=${DownloadDiagnostics.safeLabel(routeName)} host=${DownloadDiagnostics.safeHost(cleanUrl)} failure=${DownloadDiagnostics.failureSummary(t)}")
             throw SoundCloudException(SoundCloudError.Extraction(errMessage))
         }
-    }
-
-    private fun redactYtDlpSecrets(raw: String): String {
-        return raw.replace(
-            Regex("""(?i)client_id=[A-Za-z0-9]{16,}"""),
-            "client_id=<redacted>"
-        )
     }
 
     private suspend fun runMetadataDiagnosticTrace(
         context: Context,
         cleanUrl: String,
         proxyUrl: String?,
-        useGeoSpoofing: Boolean,
-        useStaticXff: Boolean
+        routeName: String
     ): YoutubeDLResponse {
         val request = YoutubeDLRequest(cleanUrl).apply {
             addOption("--skip-download")
             addOption("--no-playlist")
             addOption("--force-ipv4")
             addOption("--socket-timeout", "20")
-            addOption("--verbose")
             addOption("--dump-single-json")
-            addOption("--print-traffic")
-
-            if (useGeoSpoofing) {
-                addOption("--geo-bypass")
-                addOption("--geo-bypass-country", "US")
-            } else {
-                addOption("--no-geo-bypass")
-            }
-
-            if (useStaticXff) {
-                addOption("--add-header", "X-Forwarded-For:12.21.34.56")
-            }
+            addOption("--no-geo-bypass")
 
             addOption("--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
             addOption("--add-header", "Referer:https://soundcloud.com/")
@@ -567,16 +544,15 @@ object SoundCloudProvider {
             }
         }
 
-        val response = YtDlpRuntimeManager.executeDiagnostic(context, request)
-        val safeOutput = redactYtDlpSecrets(response.out)
-
-        AppLogger.i(
-            TAG,
-            "YTDLP_DIAG_RESULT exit=${response.exitCode} proxy=${proxyUrl.orEmpty()} geo=$useGeoSpoofing staticXff=$useStaticXff url=$cleanUrl"
+        val response = YtDlpRuntimeManager.executeDiagnostic(
+            context = context,
+            request = request,
+            route = routeName,
+            proxy = proxyUrl,
+            extractor = "soundcloud",
+            finalUrl = cleanUrl,
         )
-        safeOutput.chunked(3000).forEachIndexed { index, chunk ->
-            AppLogger.i(TAG, "YTDLP_RAW[$index] $chunk")
-        }
+        AppLogger.i(TAG, "YTDLP_DIAG_RESULT exit=${response.exitCode} httpStatuses=${DownloadDiagnostics.httpStatuses(response.out).joinToString(",")} host=${DownloadDiagnostics.safeHost(cleanUrl)} proxyConfigured=${!proxyUrl.isNullOrBlank()}")
 
         return response
     }
@@ -592,8 +568,7 @@ object SoundCloudProvider {
                 context = context,
                 cleanUrl = cleanUrl,
                 proxyUrl = null,
-                useGeoSpoofing = false,
-                useStaticXff = false
+                routeName = "DIRECT"
             )
         }
         runCatching {
@@ -601,17 +576,7 @@ object SoundCloudProvider {
                 context = context,
                 cleanUrl = cleanUrl,
                 proxyUrl = proxyUrl,
-                useGeoSpoofing = false,
-                useStaticXff = false
-            )
-        }
-        runCatching {
-            runMetadataDiagnosticTrace(
-                context = context,
-                cleanUrl = cleanUrl,
-                proxyUrl = proxyUrl,
-                useGeoSpoofing = true,
-                useStaticXff = true
+                routeName = "PROXY"
             )
         }
     }
@@ -621,7 +586,7 @@ object SoundCloudProvider {
             if (!BuildConfig.DEBUG && !ENABLE_SC_DIRECT_DIAGNOSTIC) return@withContext
             val cleanUrl = SoundCloudUrlNormalizer.normalize(url)
 
-            AppLogger.i(TAG, "SC_DIAG_PLAYLIST_RESOLVE_START url=$cleanUrl")
+            AppLogger.i(TAG, "SC_DIAG_PLAYLIST_RESOLVE_START host=${DownloadDiagnostics.safeHost(cleanUrl)}")
             val playlistStart = System.currentTimeMillis()
             val playlistResult = runCatching {
                 PlaylistDownloadOrchestrator.resolveQueue(context, cleanUrl)
@@ -629,12 +594,12 @@ object SoundCloudProvider {
             playlistResult.onSuccess { queue ->
                 AppLogger.i(
                     TAG,
-                    "SC_DIAG_PLAYLIST_RESOLVE_RESULT status=SUCCESS tracks=${queue.items.size} artwork=${queue.artworkUrl.orEmpty()} title=\"${queue.title}\" author=\"${queue.author.orEmpty()}\" duration_ms=${System.currentTimeMillis() - playlistStart}"
+                    "SC_DIAG_PLAYLIST_RESOLVE_RESULT status=SUCCESS tracks=${queue.items.size} artworkHost=${DownloadDiagnostics.safeHost(queue.artworkUrl)} titlePresent=${queue.title.isNotBlank()} authorPresent=${!queue.author.isNullOrBlank()} duration_ms=${System.currentTimeMillis() - playlistStart}"
                 )
             }.onFailure { error ->
                 AppLogger.i(
                     TAG,
-                    "SC_DIAG_PLAYLIST_RESOLVE_RESULT status=FAILED tracks=0 artwork= error=${error.message.orEmpty()} duration_ms=${System.currentTimeMillis() - playlistStart}"
+                    "SC_DIAG_PLAYLIST_RESOLVE_RESULT status=FAILED tracks=0 artwork=false failure=${DownloadDiagnostics.failureSummary(error)} duration_ms=${System.currentTimeMillis() - playlistStart}"
                 )
             }
 
@@ -642,7 +607,7 @@ object SoundCloudProvider {
 
             val baselineRoute = NetworkRouteManager.activateRouteForDownload(context)
             val baselineStart = System.currentTimeMillis()
-            AppLogger.i(TAG, "SC_DIAGNOSTIC_START route=${baselineRoute.strategyId} proxy=enabled url=$firstTrackUrl")
+            AppLogger.i(TAG, "SC_DIAGNOSTIC_START route=${DownloadDiagnostics.safeLabel(baselineRoute.strategyId)} proxyConfigured=${!baselineRoute.proxyUrl.isNullOrBlank()} host=${DownloadDiagnostics.safeHost(firstTrackUrl)}")
             val baselineResult = runCatching {
                 fetchMetadata(
                     context = context,
@@ -654,11 +619,11 @@ object SoundCloudProvider {
             }
             AppLogger.i(
                 TAG,
-                "SC_DIAGNOSTIC_RESULT route=${baselineRoute.strategyId} status=${if (baselineResult.isSuccess) "SUCCESS" else "FAILED"} duration_ms=${System.currentTimeMillis() - baselineStart} error=${baselineResult.exceptionOrNull()?.message.orEmpty()}"
+                "SC_DIAGNOSTIC_RESULT route=${DownloadDiagnostics.safeLabel(baselineRoute.strategyId)} status=${if (baselineResult.isSuccess) "SUCCESS" else "FAILED"} duration_ms=${System.currentTimeMillis() - baselineStart} failure=${baselineResult.exceptionOrNull()?.let { DownloadDiagnostics.failureSummary(it) }.orEmpty()}"
             )
 
             val directStart = System.currentTimeMillis()
-            AppLogger.i(TAG, "SC_DIAGNOSTIC_START route=DIRECT proxy=disabled url=$firstTrackUrl")
+            AppLogger.i(TAG, "SC_DIAGNOSTIC_START route=DIRECT proxyConfigured=false host=${DownloadDiagnostics.safeHost(firstTrackUrl)}")
             val directResult = runCatching {
                 val clientId = SoundCloudClientIdProvider.create(context).getClientId()
                 val resolveResponse = executeDirectResolve(firstTrackUrl, clientId)
@@ -668,7 +633,7 @@ object SoundCloudProvider {
             }
             AppLogger.i(
                 TAG,
-                "SC_DIAGNOSTIC_RESULT route=DIRECT status=${if (directResult.isSuccess) "SUCCESS" else "FAILED"} http_code=${directResult.getOrNull()?.second ?: -1} duration_ms=${System.currentTimeMillis() - directStart} error=${directResult.exceptionOrNull()?.message.orEmpty()}"
+                "SC_DIAGNOSTIC_RESULT route=DIRECT status=${if (directResult.isSuccess) "SUCCESS" else "FAILED"} http_code=${directResult.getOrNull()?.second ?: directResult.exceptionOrNull()?.let { DownloadDiagnostics.httpStatuses(it).firstOrNull() } ?: -1} duration_ms=${System.currentTimeMillis() - directStart} failure=${directResult.exceptionOrNull()?.let { DownloadDiagnostics.failureSummary(it) }.orEmpty()}"
             )
             AppLogger.i(
                 TAG,
@@ -676,7 +641,7 @@ object SoundCloudProvider {
             )
 
             val ytdlpStart = System.currentTimeMillis()
-            AppLogger.i(TAG, "SC_YTDLP_START url=$firstTrackUrl")
+            AppLogger.i(TAG, "SC_YTDLP_START host=${DownloadDiagnostics.safeHost(firstTrackUrl)}")
             val ytdlpResult = runCatching {
                 fetchMetadata(
                     context = context,
@@ -688,11 +653,11 @@ object SoundCloudProvider {
             }
             if (ytdlpResult.isSuccess) {
                 ytdlpResult.getOrNull()?.let { metadata ->
-                    AppLogger.i(TAG, "SC_YTDLP_METADATA_SUCCESS trackId=${metadata.id} title=\"${metadata.title}\" duration_ms=${System.currentTimeMillis() - ytdlpStart}")
+                    AppLogger.i(TAG, "SC_YTDLP_METADATA_SUCCESS duration_ms=${System.currentTimeMillis() - ytdlpStart} formats=${metadata.formats.size}")
                     AppLogger.i(TAG, "SC_YTDLP_FORMAT_SUCCESS formats=${metadata.formats.size}")
                 } ?: AppLogger.w(TAG, "SC_YTDLP_EMPTY_RESULT duration_ms=${System.currentTimeMillis() - ytdlpStart}")
             } else {
-                AppLogger.i(TAG, "SC_YTDLP_FAILED reason=${ytdlpResult.exceptionOrNull()?.message.orEmpty()} duration_ms=${System.currentTimeMillis() - ytdlpStart}")
+                AppLogger.i(TAG, "SC_YTDLP_FAILED failure=${ytdlpResult.exceptionOrNull()?.let { DownloadDiagnostics.failureSummary(it) }.orEmpty()} duration_ms=${System.currentTimeMillis() - ytdlpStart}")
             }
         }
     }
@@ -725,12 +690,11 @@ object SoundCloudProvider {
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", "https://soundcloud.com/")
                 .header("Accept-Language", "en-US,en;q=0.9")
-                .header("X-Forwarded-For", "12.21.34.56")
                 .build(),
         ).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code} ${body.take(180)}")
+                throw IllegalStateException("HTTP ${response.code}")
             }
             JSONObject(body)
         }
@@ -749,12 +713,11 @@ object SoundCloudProvider {
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", "https://soundcloud.com/")
                 .header("Accept-Language", "en-US,en;q=0.9")
-                .header("X-Forwarded-For", "12.21.34.56")
                 .build(),
         ).execute().use { response ->
-            val body = response.body?.string().orEmpty()
+            response.body?.close()
             if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code} ${body.take(180)}")
+                throw IllegalStateException("HTTP ${response.code}")
             }
             response.code
         }
@@ -762,7 +725,7 @@ object SoundCloudProvider {
 
     private fun logDirectRequest(host: String, proxy: String?, route: String, timeoutMs: Long) {
         val resolvedIp = runCatching { InetAddress.getAllByName(host).firstOrNull()?.hostAddress }.getOrNull().orEmpty()
-        AppLogger.i(TAG, "SC_DIAGNOSTIC_REQUEST host=$host resolved_ip=$resolvedIp proxy=${proxy.orEmpty()} route=$route timeout=$timeoutMs")
+            AppLogger.i(TAG, "SC_DIAGNOSTIC_REQUEST host=${DownloadDiagnostics.safeLabel(host)} resolvedIpPresent=${resolvedIp.isNotBlank()} proxyConfigured=${!proxy.isNullOrBlank()} route=${DownloadDiagnostics.safeLabel(route)} timeout=$timeoutMs")
     }
 
     private suspend fun runPlaylistDiagnostic(
@@ -790,8 +753,7 @@ object SoundCloudProvider {
                 addOption("--skip-download")
                 addOption("--force-ipv4")
                 addOption("--socket-timeout", "20")
-                addOption("--geo-bypass")
-                addOption("--geo-bypass-country", "US")
+                addOption("--no-geo-bypass")
                 addOption("--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                 addOption("--add-header", "Referer:https://soundcloud.com/")
                 addOption("--add-header", "Accept-Language:en-US,en;q=0.9")
@@ -827,10 +789,10 @@ object SoundCloudProvider {
                     )
                 )
             }
-            AppLogger.i(TAG, "SC_PLAYLIST_DIAG route=$route status=SUCCESS entries=${entries.size} duration_ms=${System.currentTimeMillis() - startMs} error=")
+            AppLogger.i(TAG, "SC_PLAYLIST_DIAG route=${DownloadDiagnostics.safeLabel(route)} status=SUCCESS entries=${entries.size} duration_ms=${System.currentTimeMillis() - startMs} error=")
             playlistTitle to entries
         }.onFailure { error ->
-            AppLogger.i(TAG, "SC_PLAYLIST_DIAG route=$route status=FAILED entries=0 duration_ms=${System.currentTimeMillis() - startMs} error=${error.message.orEmpty()}")
+            AppLogger.i(TAG, "SC_PLAYLIST_DIAG route=${DownloadDiagnostics.safeLabel(route)} status=FAILED entries=0 duration_ms=${System.currentTimeMillis() - startMs} failure=${DownloadDiagnostics.failureSummary(error)}")
         }
     }
 
@@ -851,16 +813,6 @@ object SoundCloudProvider {
         }
     }
 
-    private fun extractHttpStatus(t: Throwable): String {
-        val msg = ((t.message ?: "") + " " + (t.cause?.message ?: "")).lowercase()
-        return when {
-            msg.contains("404") -> "404"
-            msg.contains("403") -> "403"
-            msg.contains("429") -> "429"
-            else -> "unknown"
-        }
-    }
-
     private fun logRouteAttempt(
         strategyId: String,
         proxyUrl: String?,
@@ -872,7 +824,7 @@ object SoundCloudProvider {
     ) {
         AppLogger.i(
             TAG,
-            "SC_ROUTE_ATTEMPT strategy=$strategyId proxy=${proxyUrl.orEmpty()} url=$cleanUrl result=${if (success) "SUCCESS" else "FAILED"} " +
+            "SC_ROUTE_ATTEMPT strategy=${DownloadDiagnostics.safeLabel(strategyId)} proxyConfigured=${!proxyUrl.isNullOrBlank()} host=${DownloadDiagnostics.safeHost(cleanUrl)} result=${if (success) "SUCCESS" else "FAILED"} " +
                 "errorType=${failureType?.name ?: "NONE"} stage=$stage timeMs=${durationMs ?: "n/a"}"
         )
     }
@@ -916,7 +868,7 @@ object SoundCloudProvider {
         ) {
             throw nativeException
         }
-        AppLogger.w(TAG, "SC_NATIVE_DOWNLOAD_FAILED fallback=ytdlp reason=${nativeException?.message}", nativeException)
+        nativeException?.let { AppLogger.w(TAG, "SC_NATIVE_DOWNLOAD_FAILED fallback=ytdlp failure=${DownloadDiagnostics.failureSummary(it)}") }
 
         // 2. yt-dlp Fallback Pipeline
         val cacheDir = File(context.cacheDir, "downloads").apply { mkdirs() }
@@ -926,9 +878,9 @@ object SoundCloudProvider {
         val tempOutput = File(sessionDir, "audio.%(ext)s")
         try {
 
-        AppLogger.i(TAG, "Starting fallback yt-dlp download for '${metadata.title}' (proxy=$activeProxy)")
-        AppLogger.i(TAG, "SC_DOWNLOAD_START file=${tempOutput.absolutePath} trackId=${metadata.id} title=\"${metadata.title}\"")
-        AppLogger.i(TAG, "SC_PIPELINE_HTTP_CLIENT client=YTDLP host=api-v2.soundcloud.com path=/download proxy=${activeProxy.orEmpty()}")
+        AppLogger.i(TAG, "Starting fallback yt-dlp download proxyConfigured=${!activeProxy.isNullOrBlank()}")
+        AppLogger.i(TAG, "SC_DOWNLOAD_START tempFileCreated=${tempOutput.parentFile?.exists() == true}")
+        AppLogger.i(TAG, "SC_PIPELINE_HTTP_CLIENT client=YTDLP host=api-v2.soundcloud.com path=/download proxyConfigured=${!activeProxy.isNullOrBlank()}")
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.PREPARING, statusText = "Подготовка загрузки (резерв)..."))
 
         val targetUrl = metadata.webpageUrl ?: metadata.normalizedUrl
@@ -943,7 +895,7 @@ object SoundCloudProvider {
             val explicit = requested?.takeIf { it.matches(Regex("[A-Za-z0-9_.-]+")) && !it.startsWith("sc_") }
             val fullAudio = "bestaudio[format_id!*=preview][format_id!*=snip]"
             val fmt = if (explicit != null) "$explicit[format_id!*=preview][format_id!*=snip]/$fullAudio" else fullAudio
-            AppLogger.i(TAG, "SC_FORMAT_SELECTED url=$targetUrl format=$fmt trackId=${metadata.id}")
+            AppLogger.i(TAG, "SC_FORMAT_SELECTED format=${DownloadDiagnostics.safeLabel(fmt)}")
             addOption("-f", fmt)
 
             when (options.audioOutputFormat) {
@@ -972,7 +924,7 @@ object SoundCloudProvider {
                 addOption("--proxy", activeProxy)
             }
         }
-        AppLogger.i(TAG, "YTDLP_PROXY_CONFIG scope=downloadTrack proxy=\"${activeProxy.orEmpty()}\" active=${!activeProxy.isNullOrBlank()}")
+        AppLogger.i(TAG, "YTDLP_PROXY_CONFIG scope=downloadTrack configured=${!activeProxy.isNullOrBlank()}")
 
         try {
             onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.DOWNLOADING, percent = 0, statusText = "Загрузка аудио..."))
@@ -1058,13 +1010,13 @@ object SoundCloudProvider {
 
             targetFile.delete()
 
-            AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS file=${saveResult.uri} trackId=${metadata.id}")
+        AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS saved=true")
             AppLogger.i(TAG, "SC_PIPELINE_DOWNLOAD_RESULT SUCCESS reason=none")
             onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.COMPLETED, percent = 100, statusText = "Готово! Сохранено: ${saveResult.displayName}"))
             saveResult
         } catch (t: Throwable) {
-            AppLogger.e(TAG, "SC_DOWNLOAD_FAILED reason=${t.message}", t)
-            AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED reason=${t.message.orEmpty()}")
+            AppLogger.e(TAG, "SC_DOWNLOAD_FAILED failure=${DownloadDiagnostics.failureSummary(t)}")
+            AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED failure=${DownloadDiagnostics.failureSummary(t)}")
             if (t is kotlinx.coroutines.CancellationException) throw t
             throw if (t is SoundCloudException) t else SoundCloudException(SoundCloudError.Download(t.message ?: "Download failed"))
         }

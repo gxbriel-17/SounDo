@@ -3,6 +3,7 @@ package com.gxbriel.soundo.backend.hitmo
 import android.content.Context
 import android.net.Uri
 import com.gxbriel.soundo.backend.AppLogger
+import com.gxbriel.soundo.backend.DownloadDiagnostics
 import com.gxbriel.soundo.backend.AudioCodecInspector
 import com.gxbriel.soundo.backend.DownloadPhase
 import com.gxbriel.soundo.backend.DownloadProgress
@@ -153,7 +154,7 @@ object HitmoProvider {
                     return@withContext result
                 }
             } catch (t: Throwable) {
-                AppLogger.w(TAG, "Hitmo search error on host=$host: ${t.message}")
+                AppLogger.w(TAG, "Hitmo search error host=${DownloadDiagnostics.safeLabel(host)} failure=${DownloadDiagnostics.failureSummary(t)}")
                 onProviderFailure()
             }
         }
@@ -167,11 +168,11 @@ object HitmoProvider {
         forceRefresh: Boolean = false,
     ): SoundCloudMetadata = withContext(Dispatchers.IO) {
         val cleanUrl = url.trim()
-        AppLogger.i(TAG, "Hitmo metadata resolve start url=$cleanUrl")
+        AppLogger.i(TAG, "HITMO_METADATA_RESOLVE_START host=${DownloadDiagnostics.safeHost(cleanUrl)}")
 
         // 1. Check memory cache
         if (!forceRefresh) metadataCache.get(cleanUrl)?.let { cached ->
-            AppLogger.i(TAG, "Hitmo metadata cache hit for $cleanUrl")
+            AppLogger.i(TAG, "HITMO_METADATA_CACHE_HIT host=${DownloadDiagnostics.safeHost(cleanUrl)}")
             return@withContext cached.toSoundCloudMetadata()
         }
 
@@ -237,7 +238,10 @@ object HitmoProvider {
         onProgress: (DownloadProgress) -> Unit,
     ): DownloadResult = withContext(Dispatchers.IO) {
         val downloadStartMs = System.currentTimeMillis()
-        AppLogger.i(TAG, "Hitmo download requested title=\"${metadata.title}\" url=${metadata.normalizedUrl}")
+        AppLogger.i(
+            TAG,
+            "HITMO_DOWNLOAD_REQUESTED host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)}",
+        )
 
         onProgress(
             DownloadProgress(
@@ -365,22 +369,32 @@ object HitmoProvider {
 
         val response = downloadHttpClient.newCall(request).execute()
         response.use {
-        if (response.code != 200) return false
+        val responseHost = DownloadDiagnostics.safeHost(url)
+        if (response.code != 200) {
+            AppLogger.w(TAG, "HITMO_HTTP status=${response.code} host=$responseHost stage=download")
+            return false
+        }
 
         val body = response.body ?: run {
+            AppLogger.w(TAG, "HITMO_HTTP status=${response.code} host=$responseHost contentType=missing_body")
             response.close()
             return false
         }
 
         val contentType = body.contentType()?.toString()?.lowercase().orEmpty()
+        val contentLength = body.contentLength()
+        AppLogger.i(
+            TAG,
+            "HITMO_HTTP status=${response.code} host=$responseHost contentType=${DownloadDiagnostics.safeLabel(contentType.substringBefore(';'))} expectedBytes=$contentLength",
+        )
         // Reject HTML error pages
         if (contentType.contains("text/html") || contentType.contains("text/plain")) {
-            AppLogger.w(TAG, "Hitmo returned HTML/text instead of audio: $contentType")
+            AppLogger.w(TAG, "HITMO_HTTP_REJECT reason=non_audio_content_type")
             response.close()
             return false
         }
 
-        val totalBytes = body.contentLength()
+        val totalBytes = contentLength
         var downloadedBytes = 0L
         var lastProgressUpdateMs = 0L
         var lastBytes = 0L

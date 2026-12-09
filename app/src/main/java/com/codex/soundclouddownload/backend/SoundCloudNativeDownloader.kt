@@ -52,7 +52,7 @@ object SoundCloudNativeDownloader {
 
         AppLogger.i(
             TAG,
-            "SC_NATIVE_TRANSCODING_SELECT trackId=${track.id} preset=${transcoding.preset} protocol=${transcoding.format.protocol} mime=${transcoding.format.mimeType} quality=${transcoding.quality}"
+            "SC_NATIVE_TRANSCODING_SELECT preset=${DownloadDiagnostics.safeLabel(transcoding.preset)} protocol=${DownloadDiagnostics.safeLabel(transcoding.format.protocol)} mime=${DownloadDiagnostics.safeLabel(transcoding.format.mimeType)} quality=${transcoding.quality}"
         )
 
         // 3. Resolve final media stream URL
@@ -65,7 +65,7 @@ object SoundCloudNativeDownloader {
             priority = priority,
         )
         val resolveElapsed = System.currentTimeMillis() - resolveStartMs
-        AppLogger.i(TAG, "SC_NATIVE_TRANSCODING_RESOLVE latencyMs=$resolveElapsed url=${finalStreamUrl.take(80)}...")
+        AppLogger.i(TAG, "SC_NATIVE_TRANSCODING_RESOLVE latencyMs=$resolveElapsed host=${DownloadDiagnostics.safeHost(finalStreamUrl)}")
 
         // 4. Download media stream to cache directory
         val cacheDir = File(context.cacheDir, "downloads").apply { mkdirs() }
@@ -75,7 +75,7 @@ object SoundCloudNativeDownloader {
         val client = buildMediaHttpClient(proxyUrl)
         val isHls = transcoding.format.protocol.equals("hls", ignoreCase = true) || finalStreamUrl.contains(".m3u8")
 
-        AppLogger.i(TAG, "SC_MEDIA_DOWNLOAD_START isHls=$isHls trackId=${metadata.id} title=\"${metadata.title}\"")
+        AppLogger.i(TAG, "SC_MEDIA_DOWNLOAD_START isHls=$isHls host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)}")
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.DOWNLOADING, percent = 0, statusText = "Загрузка аудиопотока..."))
 
         val hlsDurationMs = if (isHls) {
@@ -98,7 +98,7 @@ object SoundCloudNativeDownloader {
         }
 
         val totalDownloadMs = System.currentTimeMillis() - downloadStartMs
-        AppLogger.i(TAG, "SC_DOWNLOAD_COMPLETE trackId=${metadata.id} bytes=${tempFile.length()} totalMs=$totalDownloadMs")
+        AppLogger.i(TAG, "SC_DOWNLOAD_COMPLETE bytes=${tempFile.length()} totalMs=$totalDownloadMs")
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.SAVING, percent = 99, statusText = "Сохранение аудиофайла..."))
 
         // 5. Codec inspection and MediaStore persistence
@@ -144,7 +144,7 @@ object SoundCloudNativeDownloader {
         ).toDownloadResult(trackId = metadata.id)
 
         tempFile.delete()
-        AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS file=${saveResult.uri} trackId=${metadata.id}")
+        AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS saved=true")
         AppLogger.i(TAG, "SC_PIPELINE_DOWNLOAD_RESULT SUCCESS reason=none")
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.COMPLETED, percent = 100, statusText = "Готово! Сохранено: ${saveResult.displayName}"))
         return@withContext saveResult

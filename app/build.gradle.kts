@@ -11,7 +11,14 @@ import java.net.URI
 import java.net.URL
 import java.net.HttpURLConnection
 import java.io.File
+import java.security.MessageDigest
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
+
+val bundledYtDlpVersion = "2026.08.19"
+val bundledYtDlpSha256 = "1fa6733c37ea6fb51c99ad8fe785e7b7e5f3246c9b980230329d4fb72ed8d4d6"
+val ytdlpAndroidArtifactVersion = "0.18.1"
 
 val localProperties = Properties().apply {
     val localPropertiesFile = rootProject.file("local.properties")
@@ -50,6 +57,9 @@ android {
             .get()
             .equals("true", ignoreCase = true)
         buildConfigField("Boolean", "YTDLP_DEBUG", ytDlpDebug.toString())
+        buildConfigField("String", "YTDLP_BUNDLED_VERSION", "\"$bundledYtDlpVersion\"")
+        buildConfigField("String", "YTDLP_BUNDLED_SHA256", "\"$bundledYtDlpSha256\"")
+        buildConfigField("String", "YTDLP_ANDROID_ARTIFACT_VERSION", "\"$ytdlpAndroidArtifactVersion\"")
         val soundCloudClientId = providers.gradleProperty("soundcloudClientId")
             .orElse(providers.environmentVariable("SOUNDCLOUD_CLIENT_ID"))
             .orElse(localProperties.getProperty("SOUNDCLOUD_CLIENT_ID").orEmpty())
@@ -212,8 +222,8 @@ dependencies {
     implementation("androidx.media3:media3-common:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
 
-    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:library:$ytdlpAndroidArtifactVersion")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdlpAndroidArtifactVersion")
 
     implementation("com.yandex.android:mobileads:8.7.1")
     implementation("io.appmetrica.analytics:analytics:8.3.0")
@@ -243,41 +253,55 @@ dependencies {
 tasks.register("downloadBundledYtDlp") {
     val rawDir = file("src/main/res/raw")
     val outputFile = file("src/main/res/raw/ytdlp")
-    outputs.file(outputFile)
-    doLast {
-        rawDir.mkdirs()
-        println("Preparing bundled yt-dlp 2026.08.19 for APK assets...")
-        val urls = listOf(
-            "https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp",
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
-        )
-        var success = false
-        for (urlStr in urls) {
-            try {
-                val uri = URI(urlStr)
-                val conn = uri.toURL().openConnection() as HttpURLConnection
-                conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-                conn.connectTimeout = 15000
-                conn.readTimeout = 30000
-                conn.connect()
-                val finalUrl = conn.url
-                finalUrl.openStream().use { input ->
-                    outputFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                if (outputFile.length() > 1000000L) {
-                    println("Successfully downloaded bundled yt-dlp (${outputFile.length()} bytes)")
-                    success = true
-                    break
-                }
-            } catch (e: Exception) {
-                println("Notice: Download from $urlStr failed (${e.message}), trying fallback...")
+    fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
             }
         }
-        if (!success && !outputFile.exists()) {
-            println("Warning: Could not download external yt-dlp binary, using fallback.")
+        return digest.digest().joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    }
+    outputs.file(outputFile)
+    outputs.upToDateWhen { false }
+    doLast {
+        rawDir.mkdirs()
+        if (outputFile.exists() && sha256(outputFile).equals(bundledYtDlpSha256, ignoreCase = true)) {
+            println("Verified bundled yt-dlp $bundledYtDlpVersion SHA-256=${bundledYtDlpSha256.uppercase()}")
+            return@doLast
+        }
+
+        val tempFile = file("${outputFile.absolutePath}.download")
+        try {
+            val uri = URI("https://github.com/yt-dlp/yt-dlp/releases/download/$bundledYtDlpVersion/yt-dlp")
+            val connection = uri.toURL().openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = true
+                connection.setRequestProperty("User-Agent", "Mozilla/5.0")
+                connection.connectTimeout = 15000
+                connection.readTimeout = 30000
+                val status = connection.responseCode
+                if (status !in 200..299) throw GradleException("Pinned yt-dlp download failed with HTTP $status")
+                connection.inputStream.use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                }
+            } finally {
+                connection.disconnect()
+            }
+
+            val actualSha256 = sha256(tempFile)
+            if (!actualSha256.equals(bundledYtDlpSha256, ignoreCase = true)) {
+                throw GradleException("Pinned yt-dlp checksum mismatch: expected=$bundledYtDlpSha256 actual=$actualSha256")
+            }
+            Files.move(tempFile.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            println("Downloaded and verified yt-dlp $bundledYtDlpVersion SHA-256=${actualSha256.uppercase()}")
+        } catch (e: Exception) {
+            throw GradleException("Unable to provide verified yt-dlp $bundledYtDlpVersion (sha256=$bundledYtDlpSha256)", e)
+        } finally {
+            tempFile.delete()
         }
     }
 }
