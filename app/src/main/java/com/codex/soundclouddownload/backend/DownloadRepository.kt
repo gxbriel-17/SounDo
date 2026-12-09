@@ -13,6 +13,7 @@ import com.gxbriel.soundo.network.StrategyHistoryStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 import androidx.compose.runtime.Immutable
 
@@ -55,7 +60,8 @@ object DownloadRepository {
     private var searchJob: Job? = null
     private var searchGeneration = 0L
     private val quickQueue = ArrayDeque<TrackSearchResult>()
-    private var quickWorkerRunning = false
+    private val quickQueueMutex = Mutex()
+    private var quickWorkerJob: Job? = null
 
     fun enqueueQuickDownload(context: Context, result: TrackSearchResult) {
         scope.launch {
@@ -63,35 +69,53 @@ object DownloadRepository {
         }
     }
 
-    private fun enqueueQuickDownloadAllowed(context: Context, result: TrackSearchResult) {
-        val current = _searchState.value.downloadStates[result.canonicalUrl]
-        if (current == QuickDownloadStatus.QUEUED || current == QuickDownloadStatus.DOWNLOADING || current == QuickDownloadStatus.DONE) return
-        quickQueue.addLast(result)
-        _searchState.update {
-            it.copy(
-                quickQueue = it.quickQueue + result,
-                downloadStates = it.downloadStates + (result.canonicalUrl to QuickDownloadStatus.QUEUED),
-            )
+    private suspend fun enqueueQuickDownloadAllowed(context: Context, result: TrackSearchResult) {
+        quickQueueMutex.withLock {
+            val current = _searchState.value.downloadStates[result.canonicalUrl]
+            if (current == QuickDownloadStatus.QUEUED ||
+                current == QuickDownloadStatus.DOWNLOADING ||
+                current == QuickDownloadStatus.DONE
+            ) return
+
+            quickQueue.addLast(result)
+            _searchState.update {
+                it.copy(
+                    quickQueue = it.quickQueue + result,
+                    downloadStates = it.downloadStates + (result.canonicalUrl to QuickDownloadStatus.QUEUED),
+                )
+            }
+            if (quickWorkerJob?.isActive != true) startQuickWorkerLocked(context)
         }
-        if (!quickWorkerRunning) scope.launch { processQuickQueue(context) }
+    }
+
+    /** Must be called while holding [quickQueueMutex]. */
+    private fun startQuickWorkerLocked(context: Context) {
+        val worker = scope.launch(start = CoroutineStart.LAZY) { processQuickQueue(context) }
+        quickWorkerJob = worker
+        worker.start()
     }
 
     private suspend fun processQuickQueue(context: Context) {
-        quickWorkerRunning = true
+        val worker = currentCoroutineContext()[Job] ?: return
         try {
-            while (quickQueue.isNotEmpty()) {
-                val result = quickQueue.removeFirst()
-                _searchState.update {
-                    it.copy(
-                        quickQueue = it.quickQueue.filterNot { item -> item.canonicalUrl == result.canonicalUrl },
-                        downloadStates = it.downloadStates + (result.canonicalUrl to QuickDownloadStatus.DOWNLOADING),
-                    )
+            while (true) {
+                val result = quickQueueMutex.withLock {
+                    if (quickQueue.isEmpty()) return@withLock null
+                    quickQueue.removeFirst().also { next ->
+                        _searchState.update {
+                            it.copy(
+                                quickQueue = it.quickQueue.filterNot { item -> item.canonicalUrl == next.canonicalUrl },
+                                downloadStates = it.downloadStates + (next.canonicalUrl to QuickDownloadStatus.DOWNLOADING),
+                            )
+                        }
+                    }
                 }
+                if (result == null) return
                 try {
                     val isRutube = RutubeProvider.isRutubeUrl(result.canonicalUrl)
                     val isHitmo = result.source == SearchSource.HITMO ||
                         com.gxbriel.soundo.backend.hitmo.HitmoProvider.isHitmoUrl(result.canonicalUrl)
-                    val resolvedMetadata: SoundCloudMetadata = if (isRutube) {
+                    val metadata: SoundCloudMetadata = if (isRutube) {
                         RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                     } else if (isHitmo) {
                         com.gxbriel.soundo.backend.hitmo.HitmoProvider.fetchMetadata(context, result.canonicalUrl)
@@ -111,9 +135,6 @@ object DownloadRepository {
                         ).first
                     }
 
-                    val metadata = resolvedMetadata.copy(
-                        durationSeconds = maxOf(resolvedMetadata.durationSeconds, ((result.durationMs ?: 0L) / 1000L).toInt()),
-                    )
                     // Duplicate check
                     val duplicate = withContext(Dispatchers.IO) {
                         LibraryRepository.findDownloadedResult(context, metadata)
@@ -167,11 +188,26 @@ object DownloadRepository {
                         DownloadService.endWork(context)
                     }
                 } catch (t: Throwable) {
+                    if (t is CancellationException) {
+                        _searchState.update {
+                            it.copy(downloadStates = it.downloadStates + (result.canonicalUrl to QuickDownloadStatus.ERROR))
+                        }
+                        throw t
+                    }
                     AppLogger.e(TAG, "QUICK_DOWNLOAD_FAILED host=${DownloadDiagnostics.safeHost(result.canonicalUrl)} failure=${DownloadDiagnostics.failureSummary(t)}")
                     _searchState.update { it.copy(downloadStates = it.downloadStates + (result.canonicalUrl to QuickDownloadStatus.ERROR)) }
                 }
             }
-        } finally { quickWorkerRunning = false }
+        } finally {
+            withContext(NonCancellable) {
+                quickQueueMutex.withLock {
+                    if (quickWorkerJob === worker) {
+                        quickWorkerJob = null
+                        if (quickQueue.isNotEmpty()) startQuickWorkerLocked(context)
+                    }
+                }
+            }
+        }
     }
 
     fun updateInput(value: String) {
