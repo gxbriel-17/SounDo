@@ -7,6 +7,9 @@ import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
 import android.graphics.RuntimeShader
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.animation.AnimatedContent
@@ -2156,6 +2159,7 @@ private fun rememberThrottledAuroraDrifts(
     frameIntervalNanos: Long,
 ): AuroraDriftStates {
     val currentFrameIntervalNanos = rememberUpdatedState(frameIntervalNanos)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val drifts = remember {
         AuroraDriftStates(
             first = mutableFloatStateOf(0f),
@@ -2163,32 +2167,41 @@ private fun rememberThrottledAuroraDrifts(
             third = mutableFloatStateOf(0f),
         )
     }
-    LaunchedEffect(Unit) {
-        var startNanos = 0L
-        var lastUpdateNanos = 0L
-        withFrameNanos { frameNanos ->
-            startNanos = frameNanos
-            lastUpdateNanos = frameNanos
-        }
-        while (true) {
+    LaunchedEffect(lifecycle) {
+        var elapsedNanos = 0L
+
+        suspend fun runVisibleFrameClock() {
+            var lastFrameNanos = 0L
+            var lastUpdateNanos = 0L
             withFrameNanos { frameNanos ->
-                if (frameNanos - lastUpdateNanos >= currentFrameIntervalNanos.value) {
-                    lastUpdateNanos = frameNanos
-                    val elapsedNanos = frameNanos - startNanos
-                    drifts.first.floatValue = auroraDriftAt(
-                        elapsedNanos,
-                        AURORA_DRIFT_FAST_LEG_MS,
-                    )
-                    drifts.second.floatValue = auroraDriftAt(
-                        elapsedNanos,
-                        AURORA_DRIFT_MEDIUM_LEG_MS,
-                    )
-                    drifts.third.floatValue = auroraDriftAt(
-                        elapsedNanos,
-                        AURORA_DRIFT_SLOW_LEG_MS,
-                    )
+                lastFrameNanos = frameNanos
+                lastUpdateNanos = frameNanos
+            }
+            while (true) {
+                withFrameNanos { frameNanos ->
+                    elapsedNanos += frameNanos - lastFrameNanos
+                    lastFrameNanos = frameNanos
+                    if (frameNanos - lastUpdateNanos >= currentFrameIntervalNanos.value) {
+                        lastUpdateNanos = frameNanos
+                        drifts.first.floatValue = auroraDriftAt(
+                            elapsedNanos,
+                            AURORA_DRIFT_FAST_LEG_MS,
+                        )
+                        drifts.second.floatValue = auroraDriftAt(
+                            elapsedNanos,
+                            AURORA_DRIFT_MEDIUM_LEG_MS,
+                        )
+                        drifts.third.floatValue = auroraDriftAt(
+                            elapsedNanos,
+                            AURORA_DRIFT_SLOW_LEG_MS,
+                        )
+                    }
                 }
             }
+        }
+
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            runVisibleFrameClock()
         }
     }
     return drifts
