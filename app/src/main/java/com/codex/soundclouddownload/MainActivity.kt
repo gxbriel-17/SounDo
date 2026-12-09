@@ -178,6 +178,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -3638,7 +3639,8 @@ private fun PlaylistDetailScreen(
     onRemoveTrack: ((TrackEntity) -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)? = null,
 ) {
-    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    val currentTrackFlow = remember { PlayerRepository.currentTrackState }
+    val currentTrackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -3851,7 +3853,8 @@ private fun ArtistDetailScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val playbackState by PlayerRepository.currentTrackState.collectAsState()
+    val currentTrackFlow = remember { PlayerRepository.currentTrackState }
+    val playbackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
     val density = LocalDensity.current
     val targetSizePx = remember(density) { with(density) { 140.dp.roundToPx() } }
     val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
@@ -3868,7 +3871,7 @@ private fun ArtistDetailScreen(
         onBack()
     }
 
-    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    val currentTrackState = playbackState
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -4097,7 +4100,12 @@ private fun UnifiedPlayerHost(
     bottomChromeHeightPx: Float,
     onPresentationChange: (PlayerPresentationState) -> Unit,
 ) {
-    val playerState by PlayerRepository.hostState.collectAsState()
+    val playerChromeFlow = remember {
+        PlayerRepository.hostState.distinctUntilChangedBy { state ->
+            state.copy(positionMs = 0L, durationMs = 0L)
+        }
+    }
+    val playerState by playerChromeFlow.collectAsState(PlayerRepository.hostState.value)
     val track = playerState.currentTrack ?: return
     val context = LocalContext.current
     val density = LocalDensity.current
