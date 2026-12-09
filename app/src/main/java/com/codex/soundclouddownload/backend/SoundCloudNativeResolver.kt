@@ -81,11 +81,13 @@ object SoundCloudNativeResolver {
                         }
 
                         if (response.code == 429) {
+                            AppLogger.w(TAG, "SC_NATIVE_HTTP status=${response.code} stage=resolve")
                             SoundCloudApiV2RequestGovernor.get().onHttp429(response.header("Retry-After"))
                             throw SoundCloudException(SoundCloudError.SoundCloudUnreachable("HTTP 429 Rate Limit"))
                         }
 
                         if (!response.isSuccessful) {
+                            AppLogger.w(TAG, "SC_NATIVE_HTTP status=${response.code} stage=resolve")
                             throw SoundCloudException(SoundCloudError.SoundCloudUnreachable("API resolve failed: HTTP ${response.code}"))
                         }
 
@@ -164,11 +166,13 @@ object SoundCloudNativeResolver {
                         }
 
                         if (response.code == 429) {
+                            AppLogger.w(TAG, "SC_NATIVE_HTTP status=${response.code} stage=transcoding")
                             SoundCloudApiV2RequestGovernor.get().onHttp429(response.header("Retry-After"))
                             throw SoundCloudException(SoundCloudError.SoundCloudUnreachable("HTTP 429 Rate Limit"))
                         }
 
                         if (!response.isSuccessful) {
+                            AppLogger.w(TAG, "SC_NATIVE_HTTP status=${response.code} stage=transcoding")
                             throw SoundCloudException(SoundCloudError.SoundCloudUnreachable("Transcoding resolve failed: HTTP ${response.code}"))
                         }
 
