@@ -72,6 +72,12 @@ internal object LocalWaveformGenerator {
                 ?: 0L
             if (durationUs <= 0L || durationUs > MAX_DURATION_US) return@withContext null
 
+            if (mime.equals("audio/mpeg", ignoreCase = true)) {
+                NativeWaveformDecoder.tryDecodeMp3(context, audioUri, durationUs / 1_000L)?.let {
+                    return@withContext it
+                }
+            }
+
             extractor.selectTrack(audioTrackIndex)
             decoder = MediaCodec.createDecoderByType(mime)
             decoder.configure(inputFormat, null, null, 0)
