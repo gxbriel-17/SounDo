@@ -40,4 +40,11 @@ class DownloadIntegrityTest {
         assertTrue(SoundCloudTranscodingSelector.isSnippet(preview))
         assertNull(SoundCloudTranscodingSelector.selectBest(SoundCloudMedia(listOf(preview, truncated)), 180_000))
     }
+    @Test fun duplicateRequiresVerifiedMatchingDuration() {
+        assertFalse(DownloadIntegrity.canReuse("audio/mpeg", 30_000, 180_000, 1_200_000))
+        assertFalse(DownloadIntegrity.canReuse("audio/mpeg", 180_000, 0, 1_200_000))
+        assertFalse(DownloadIntegrity.canReuse(null, 180_000, 180_000, 1_200_000))
+        assertFalse(DownloadIntegrity.canReuse("audio/mpeg", 240_000, 180_000, 1_200_000))
+        assertTrue(DownloadIntegrity.canReuse("audio/mpeg", 179_500, 180_000, 1_200_000))
+    }
 }
