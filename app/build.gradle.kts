@@ -196,7 +196,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.tracing:tracing-ktx:1.2.0")
     implementation("androidx.compose.runtime:runtime-tracing:1.0.0-beta01")
     implementation("androidx.room:room-runtime:2.6.1")
