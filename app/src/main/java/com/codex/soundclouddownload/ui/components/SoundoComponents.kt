@@ -2105,9 +2105,7 @@ fun SoundoAnimatedAuroraBackground(
     // at 60 samples/second leaves GPU headroom on high-refresh displays without limiting UI input.
     val displayRefreshRate = LocalView.current.display?.refreshRate ?: 60f
     val auroraFrameIntervalNanos = (1_000_000_000f / displayRefreshRate.coerceIn(1f, 60f)).toLong()
-    val drift1 = rememberThrottledAuroraDrift(8_500, auroraFrameIntervalNanos)
-    val drift2 = rememberThrottledAuroraDrift(11_500, auroraFrameIntervalNanos)
-    val drift3 = rememberThrottledAuroraDrift(14_000, auroraFrameIntervalNanos)
+    val drifts = rememberThrottledAuroraDrifts(auroraFrameIntervalNanos)
 
     BoxWithConstraints(modifier = modifier.clipToBounds()) {
         // The aurora is an intentionally soft background, so a half-resolution texture is
@@ -2126,9 +2124,7 @@ fun SoundoAnimatedAuroraBackground(
                 blobPrimary = blobPrimary,
                 blobWarm = blobWarm,
                 blobDeep = blobDeep,
-                drift1 = drift1,
-                drift2 = drift2,
-                drift3 = drift3,
+                drifts = drifts,
             )
         } else {
             SoundoAnimatedAuroraLegacy(
@@ -2137,44 +2133,76 @@ fun SoundoAnimatedAuroraBackground(
                 blobPrimary = blobPrimary,
                 blobWarm = blobWarm,
                 blobDeep = blobDeep,
-                drift1 = drift1,
-                drift2 = drift2,
-                drift3 = drift3,
+                drifts = drifts,
             )
         }
     }
 }
 
+@Stable
+private data class AuroraDriftStates(
+    val first: MutableFloatState,
+    val second: MutableFloatState,
+    val third: MutableFloatState,
+)
+
+// The three ping-pong periods (10s, 15s, and 30s) share an exact 30-second loop.
+private const val AURORA_DRIFT_FAST_LEG_MS = 5_000
+private const val AURORA_DRIFT_MEDIUM_LEG_MS = 7_500
+private const val AURORA_DRIFT_SLOW_LEG_MS = 15_000
+
 @Composable
-private fun rememberThrottledAuroraDrift(
-    durationMillis: Int,
+private fun rememberThrottledAuroraDrifts(
     frameIntervalNanos: Long,
-): State<Float> = produceState(
-    initialValue = 0f,
-    key1 = durationMillis,
-    key2 = frameIntervalNanos,
-) {
-    val durationNanos = durationMillis * 1_000_000L
-    var startNanos = 0L
-    var lastUpdateNanos = 0L
-    withFrameNanos { frameNanos ->
-        startNanos = frameNanos
-        lastUpdateNanos = frameNanos
+): AuroraDriftStates {
+    val currentFrameIntervalNanos = rememberUpdatedState(frameIntervalNanos)
+    val drifts = remember {
+        AuroraDriftStates(
+            first = mutableFloatStateOf(0f),
+            second = mutableFloatStateOf(0f),
+            third = mutableFloatStateOf(0f),
+        )
     }
-    while (true) {
+    LaunchedEffect(Unit) {
+        var startNanos = 0L
+        var lastUpdateNanos = 0L
         withFrameNanos { frameNanos ->
-            if (frameNanos - lastUpdateNanos >= frameIntervalNanos) {
-                lastUpdateNanos = frameNanos
-                val cyclePosition = (frameNanos - startNanos) % (durationNanos * 2)
-                val linearFraction = if (cyclePosition <= durationNanos) {
-                    cyclePosition.toFloat() / durationNanos
-                } else {
-                    1f - (cyclePosition - durationNanos).toFloat() / durationNanos
+            startNanos = frameNanos
+            lastUpdateNanos = frameNanos
+        }
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (frameNanos - lastUpdateNanos >= currentFrameIntervalNanos.value) {
+                    lastUpdateNanos = frameNanos
+                    val elapsedNanos = frameNanos - startNanos
+                    drifts.first.floatValue = auroraDriftAt(
+                        elapsedNanos,
+                        AURORA_DRIFT_FAST_LEG_MS,
+                    )
+                    drifts.second.floatValue = auroraDriftAt(
+                        elapsedNanos,
+                        AURORA_DRIFT_MEDIUM_LEG_MS,
+                    )
+                    drifts.third.floatValue = auroraDriftAt(
+                        elapsedNanos,
+                        AURORA_DRIFT_SLOW_LEG_MS,
+                    )
                 }
-                value = FastOutSlowInEasing.transform(linearFraction)
             }
         }
     }
+    return drifts
+}
+
+private fun auroraDriftAt(elapsedNanos: Long, durationMillis: Int): Float {
+    val durationNanos = durationMillis * 1_000_000L
+    val cyclePosition = elapsedNanos % (durationNanos * 2)
+    val linearFraction = if (cyclePosition <= durationNanos) {
+        cyclePosition.toFloat() / durationNanos
+    } else {
+        1f - (cyclePosition - durationNanos).toFloat() / durationNanos
+    }
+    return FastOutSlowInEasing.transform(linearFraction)
 }
 
 private const val AURORA_AGSL_SHADER = """
@@ -2210,9 +2238,7 @@ private fun SoundoAnimatedAuroraAgsl(
     blobPrimary: Color,
     blobWarm: Color,
     blobDeep: Color,
-    drift1: State<Float>,
-    drift2: State<Float>,
-    drift3: State<Float>,
+    drifts: AuroraDriftStates,
     modifier: Modifier = Modifier,
 ) {
     val shader = remember { RuntimeShader(AURORA_AGSL_SHADER) }
@@ -2240,9 +2266,9 @@ private fun SoundoAnimatedAuroraAgsl(
                     val b1 = currentBlobPrimary
                     val b2 = currentBlobWarm
                     val b3 = currentBlobDeep
-                    val d1 = drift1.value
-                    val d2 = drift2.value
-                    val d3 = drift3.value
+                    val d1 = drifts.first.floatValue
+                    val d2 = drifts.second.floatValue
+                    val d3 = drifts.third.floatValue
                     shader.setFloatUniform(
                         "uCenters12",
                         w * (0.86f - 0.52f * d1),
@@ -2274,9 +2300,7 @@ private fun SoundoAnimatedAuroraLegacy(
     blobPrimary: Color,
     blobWarm: Color,
     blobDeep: Color,
-    drift1: State<Float>,
-    drift2: State<Float>,
-    drift3: State<Float>,
+    drifts: AuroraDriftStates,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -2318,9 +2342,9 @@ private fun SoundoAnimatedAuroraLegacy(
                     radius = r3,
                 )
                 onDrawBehind {
-                    val d1 = drift1.value
-                    val d2 = drift2.value
-                    val d3 = drift3.value
+                    val d1 = drifts.first.floatValue
+                    val d2 = drifts.second.floatValue
+                    val d3 = drifts.third.floatValue
                     withTransform({ translate(left = w * (0.86f - 0.52f * d1), top = h * (0.10f + 0.28f * d2)) }) {
                         drawCircle(brush = brush1, radius = r1, center = Offset.Zero)
                     }
