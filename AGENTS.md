@@ -113,4 +113,11 @@ git rev-parse origin/master
 - Не менять данные пользователя, хранилище, Room migrations, package name, signing, рекламную бизнес-логику и публикацию без согласованного scope.
 - Не удалять файлы или переписывать большие участки ради «cleanup» без аудита и согласования. Сначала проверять текущую реализацию: не делать повторно уже реализованное.
 
+
+### 6.1. Обязательная активация performance skills
+
+- При любой задаче по плавности, Compose UI, графике, Aurora, навигации, startup, памяти, profiling, R8 или performance regression **сначала прочитать и применить** [проектный skill](.agents/skills/soundo-performance/SKILL.md), даже если runtime не обнаружил его автоматически. Это дополнение к Quality Kit V4, а не замена.
+- Для Compose использовать полный официальный `jetpack-compose-performance` с релевантными references; для анализа лагов/трасс — `android-profiler` с соответствующим workflow; остальные Android skills по scope. Проверить наличие/версию на текущем ПК, следовать provenance в docs/performance/README.md. Если skill недоступен, сообщить и не выдавать его за применённый.
+- В каждом performance PR/issue фиксировать реально прочитанные skills/references, гипотезу, сравнимые метрики до/после и ограничения. Без этого не заявлять performance gate пройденным. Device freeze, согласование визуала, ownership и защита данных остаются неизменными.
+
 Главное: **fetch → безопасная синхронизация → отдельная задача/ветка → проверки → PR → merge → sync на каждом доступном ПК**.
