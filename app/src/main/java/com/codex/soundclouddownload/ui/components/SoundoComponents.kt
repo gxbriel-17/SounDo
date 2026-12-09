@@ -1415,7 +1415,7 @@ fun SoundoTrackResultCard(
                 }
 
                 // в”Ђв”Ђ Format Selector (only if not downloaded) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-                if (downloadedResult == null && formats.isNotEmpty()) {
+                if (downloadedResult == null && !isDownloading && formats.isNotEmpty()) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
