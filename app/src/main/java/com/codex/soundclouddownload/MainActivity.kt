@@ -178,7 +178,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -4101,8 +4101,19 @@ private fun UnifiedPlayerHost(
     onPresentationChange: (PlayerPresentationState) -> Unit,
 ) {
     val playerChromeFlow = remember {
-        PlayerRepository.hostState.distinctUntilChangedBy { state ->
-            state.copy(positionMs = 0L, durationMs = 0L)
+        PlayerRepository.hostState.distinctUntilChanged { previous, next ->
+            previous.currentTrack == next.currentTrack &&
+                previous.isPlaying == next.isPlaying &&
+                previous.durationMs == next.durationMs &&
+                previous.queueSize == next.queueSize &&
+                previous.currentIndex == next.currentIndex &&
+                previous.queue === next.queue &&
+                previous.shuffleEnabled == next.shuffleEnabled &&
+                previous.repeatMode == next.repeatMode &&
+                previous.playbackSpeed == next.playbackSpeed &&
+                previous.sleepTimerMinutes == next.sleepTimerMinutes &&
+                previous.sleepTimerRemainingSeconds == next.sleepTimerRemainingSeconds &&
+                previous.sleepTimerEndOfTrack == next.sleepTimerEndOfTrack
         }
     }
     val playerState by playerChromeFlow.collectAsState(PlayerRepository.hostState.value)
