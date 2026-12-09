@@ -246,6 +246,7 @@ object PlaylistDownloadOrchestrator {
                     context = context,
                     sourceUrl = item.url,
                     includeMediaStoreFallback = false,
+                    expectedDurationMs = (item.durationSeconds ?: 0).toLong() * 1000L,
                 )
                 AppLogger.i(TAG, "SC_DUPLICATE_CHECK id=${item.url} exists=${existing != null}")
                 if (existing != null) {
@@ -276,9 +277,14 @@ object PlaylistDownloadOrchestrator {
                     TAG,
                     "SC_PIPELINE_TRACK_RESOLVE_START track_id=${item.url} url=${item.url} resolver=MusicProvider route=${route.strategyId} proxy=${route.proxyUrl.orEmpty()}"
                 )
-                val metadata = executeWithRetry(item.url) {
-                    metadataFor(context, mutableItems[index], route.strategyId, route.proxyUrl).metadata
+                val resolved = executeWithRetry(item.url) {
+                    metadataFor(context, mutableItems[index], route.strategyId, route.proxyUrl)
                 }
+                route = resolved.route
+                // Keep the known playlist duration as a lower bound for validation.
+                val metadata = resolved.metadata.copy(
+                    durationSeconds = maxOf(resolved.metadata.durationSeconds, item.durationSeconds ?: 0),
+                )
                 AppLogger.i(TAG, "SC_TRACK_RESOLVED id=${metadata.id} title=\"${metadata.title}\"")
 
                 val duplicate = LibraryRepository.findDownloadedResult(context, metadata)
