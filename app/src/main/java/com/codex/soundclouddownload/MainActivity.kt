@@ -402,6 +402,7 @@ class MainActivity : AppCompatActivity() {
     androidx.compose.material3.ExperimentalMaterial3Api::class,
 )
 private val LocalIsTabActiveState = compositionLocalOf<State<Boolean>?> { null }
+private const val POST_TAB_TRANSITION_WORK_DELAY_MS = 650L
 
 /** Retain the last value while a tab is hidden, and collect again when it becomes active. */
 @Composable
@@ -494,6 +495,8 @@ private fun SoundoApp() {
     MaterialTheme(colorScheme = activeColorScheme) {
         SoundoSystemBars()
         var selectedTab by rememberSaveable { mutableStateOf(AppTab.Download) }
+        var mainBannerReady by rememberSaveable { mutableStateOf(false) }
+        var hasVisitedLibraryBanner by rememberSaveable { mutableStateOf(false) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
         var showProDialog by rememberSaveable { mutableStateOf(false) }
         val proStatus by com.gxbriel.soundo.pro.ProEntitlementRepository.status.collectAsState()
@@ -645,8 +648,14 @@ private fun SoundoApp() {
         }
 
         LaunchedEffect(selectedTab) {
-            if (selectedTab == AppTab.Library) {
-                delay(260)
+            if (selectedTab == AppTab.Download && !mainBannerReady) {
+                delay(POST_TAB_TRANSITION_WORK_DELAY_MS)
+                mainBannerReady = true
+            } else if (selectedTab == AppTab.Library) {
+                // Keep ad decoding and MediaStore reconciliation out of the navigation frames.
+                // Cancel the work if the user leaves before the tab has settled.
+                delay(POST_TAB_TRANSITION_WORK_DELAY_MS)
+                hasVisitedLibraryBanner = true
                 LibraryRepository.syncFromStorageAsync(context)
             }
         }
@@ -667,10 +676,6 @@ private fun SoundoApp() {
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
                 modifier = Modifier.fillMaxSize(),
             )
-            var hasVisitedLibraryBanner by rememberSaveable { mutableStateOf(false) }
-            if (selectedTab == AppTab.Library) {
-                hasVisitedLibraryBanner = true
-            }
             Scaffold(
                 modifier = Modifier.graphicsLayer {
                     compositingStrategy = CompositingStrategy.Offscreen
@@ -694,17 +699,25 @@ private fun SoundoApp() {
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
                             if (proInitialized && !isProActive) {
-                                AdBannerHost(
-                                    placement = AdPlacement.MainBanner,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    active = selectedTab == AppTab.Download,
-                                )
-                                if (hasVisitedLibraryBanner) {
-                                    AdBannerHost(
-                                        placement = AdPlacement.LibraryBanner,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        active = selectedTab == AppTab.Library,
-                                    )
+                                if (AdManager.enabled) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp),
+                                    ) {
+                                        AdBannerHost(
+                                            placement = AdPlacement.MainBanner,
+                                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                                            active = selectedTab == AppTab.Download,
+                                            loadEnabled = mainBannerReady,
+                                        )
+                                        AdBannerHost(
+                                            placement = AdPlacement.LibraryBanner,
+                                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                                            active = selectedTab == AppTab.Library,
+                                            loadEnabled = hasVisitedLibraryBanner,
+                                        )
+                                    }
                                 }
                             }
                         }
