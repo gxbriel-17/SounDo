@@ -625,6 +625,7 @@ private fun SoundoApp() {
 
         LaunchedEffect(selectedTab) {
             if (selectedTab == AppTab.Library) {
+                delay(260)
                 LibraryRepository.syncFromStorageAsync(context)
             }
         }
@@ -645,6 +646,10 @@ private fun SoundoApp() {
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
                 modifier = Modifier.fillMaxSize(),
             )
+            var hasVisitedLibraryBanner by rememberSaveable { mutableStateOf(false) }
+            if (selectedTab == AppTab.Library) {
+                hasVisitedLibraryBanner = true
+            }
             Scaffold(
                 modifier = Modifier.graphicsLayer {
                     compositingStrategy = CompositingStrategy.Offscreen
@@ -667,17 +672,17 @@ private fun SoundoApp() {
                                 onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
-                            if (proInitialized && !isProActive) when (selectedTab) {
-                                AppTab.Download -> {
-                                    AdBannerHost(
-                                        placement = AdPlacement.MainBanner,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                AppTab.Library -> {
+                            if (proInitialized && !isProActive) {
+                                AdBannerHost(
+                                    placement = AdPlacement.MainBanner,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    active = selectedTab == AppTab.Download,
+                                )
+                                if (hasVisitedLibraryBanner) {
                                     AdBannerHost(
                                         placement = AdPlacement.LibraryBanner,
                                         modifier = Modifier.fillMaxWidth(),
+                                        active = selectedTab == AppTab.Library,
                                     )
                                 }
                             }
@@ -2403,9 +2408,30 @@ private fun LibraryScreen(
         playlistTracks = LibraryRepository.playlistTracks(context, playlist.id)
     }
 
-    val filteredTracks = remember(trackModels, query, tab, sortOrder) {
-        trace("SounDo:LibraryFilterSort") {
-            if (tab == LibraryTab.Tracks) {
+    val filteredTracks by androidx.compose.runtime.produceState(
+        initialValue = if (tab == LibraryTab.Tracks && trackModels.size <= 30) {
+            val base = trackModels.filter {
+                query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
+            }
+            when (sortOrder) {
+                TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
+                TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
+                TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+                TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+                TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
+            }
+        } else emptyList(),
+        trackModels,
+        query,
+        tab,
+        sortOrder,
+    ) {
+        if (tab != LibraryTab.Tracks) {
+            value = emptyList()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            trace("SounDo:LibraryFilterSort") {
                 val base = trackModels.filter {
                     query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
                 }
@@ -2416,17 +2442,23 @@ private fun LibraryScreen(
                     TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
                     TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
                 }
-            } else {
-                emptyList()
             }
         }
     }
 
-    val playableTracks = remember(filteredTracks, tab) {
-        if (tab == LibraryTab.Tracks) {
+    val playableTracks by androidx.compose.runtime.produceState(
+        initialValue = if (tab == LibraryTab.Tracks && filteredTracks.size <= 30) {
             filteredTracks.map { it.toPlayableTrack() }
-        } else {
-            emptyList()
+        } else emptyList(),
+        filteredTracks,
+        tab,
+    ) {
+        if (tab != LibraryTab.Tracks) {
+            value = emptyList()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            filteredTracks.map { it.toPlayableTrack() }
         }
     }
 
@@ -2456,10 +2488,11 @@ private fun LibraryScreen(
         }
     }
 
-    val allArtists = remember(trackModels, tab, selectedArtistName) {
-        if (tab == LibraryTab.Artists || selectedArtistName != null) {
+    val unknownArtistLabel = stringResource(R.string.unknown_artist)
+    val allArtists by androidx.compose.runtime.produceState(
+        initialValue = if ((tab == LibraryTab.Artists || selectedArtistName != null) && trackModels.size <= 30) {
             trackModels
-                .groupBy { it.artist.ifBlank { context.getString(R.string.unknown_artist) } }
+                .groupBy { it.artist.ifBlank { unknownArtistLabel } }
                 .map { (artistName, tracks) ->
                     ArtistUiModel(
                         name = artistName,
@@ -2468,8 +2501,27 @@ private fun LibraryScreen(
                     )
                 }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-        } else {
-            emptyList()
+        } else emptyList(),
+        trackModels,
+        tab,
+        selectedArtistName,
+        unknownArtistLabel,
+    ) {
+        if (tab != LibraryTab.Artists && selectedArtistName == null) {
+            value = emptyList()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            trackModels
+                .groupBy { it.artist.ifBlank { unknownArtistLabel } }
+                .map { (artistName, tracks) ->
+                    ArtistUiModel(
+                        name = artistName,
+                        tracks = tracks,
+                        artworkUrl = tracks.firstOrNull { !it.artworkSource.isNullOrBlank() }?.artworkSource,
+                    )
+                }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
     }
 
