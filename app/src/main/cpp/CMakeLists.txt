@@ -84,3 +84,17 @@ target_link_libraries(
     ${log-lib}
     ZLIB::ZLIB
 )
+
+# 4. Native fast waveform decoder (dr_mp3, MIT-0 / Public Domain)
+add_library(
+    soundo_waveform
+    SHARED
+    soundo_waveform_jni.c
+)
+
+target_compile_options(soundo_waveform PRIVATE -std=gnu99 -O3)
+target_link_libraries(
+    soundo_waveform
+    ${log-lib}
+    m
+)

@@ -4008,6 +4008,14 @@ private fun UnifiedPlayerHost(
     val density = LocalDensity.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(track.id, track.uri) {
+        com.gxbriel.soundo.waveform.WaveformRepository.prewarmLocalWaveform(
+            context = context,
+            trackId = track.id,
+            audioUri = track.uri,
+            durationMs = track.durationMs,
+        )
+    }
     val artworkImageLoader = rememberSoundoArtworkImageLoader(track.artworkUrl ?: track.artworkUri?.toString())
     val atmosphere = com.gxbriel.soundo.ui.theme.rememberArtworkAtmosphere(
         context = context,
