@@ -29,7 +29,7 @@ python tools/android-quality/quality4.py verify C:/project/app.apk --config conf
 | `profiles APK` | упакованный baseline.prof | не подтверждает установку/эффект |
 | `verify APK` | подпись, сертификат, ZIP + ELF 16 KB, size, manifest | Android SDK; `--pr` не финальная проверка |
 | `bundle AAB` | bundletool validate + ZIP анализ | bundletool / `--bundletool-jar` |
-| `device-plan APK` | frozen-by-default config, isolated package, task allowlist, and project-required approval bound to APK SHA/serial | advisory; no ADB execution |
+| `device-plan APK` | project freeze, isolated package, task allowlist, optional serial/hash provenance | advisory only; no ADB execution or authorization |
 | `performance JSON` | Macrobenchmark budgets + relative/absolute regressions | raw aggregate JSON + context |
 | `frames CSV` | jank, P95/P99, overrun, presentation interval FPS | normalized unique app frames, не raw Perfetto |
 | `perfetto-export TRACE` | экспорт raw FrameTimeline rows selected process | external trace_processor_shell; ручная нормализация |

@@ -10,8 +10,7 @@
     ":benchmark:assembleBenchmarkBenchmark"
   ],
   "apk_path": "app/build/outputs/apk/benchmark/app-benchmark.apk",
-  "device_frozen": true,
-  "require_device_approval": true,
+  "device_frozen": false,
   "allowed_test_packages": [
     "com.gxbriel.soundo.benchmark",
     "com.gxbriel.soundo.benchmark.test"

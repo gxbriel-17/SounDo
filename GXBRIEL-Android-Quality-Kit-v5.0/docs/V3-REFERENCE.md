@@ -9,7 +9,7 @@ python tools/android-quality/quality.py analyze 'C:/path/app.apk' --out reports/
 python tools/android-quality/quality.py verify 'C:/path/app.apk' --config config/android-quality.json --pr --out reports/static.json
 python tools/android-quality/quality.py compare old.apk new.apk --max-growth-bytes 1048576
 python tools/android-quality/quality.py performance benchmark.json --config config/performance.example.json --baseline previous.json --out reports/performance.json
-python tools/android-quality/quality.py device-plan benchmark.apk --config config/android-quality.json --approval config/approval.example.json
+python tools/android-quality/quality.py device-plan benchmark.apk --config config/android-quality.json --device-context config/device-context.example.json
 python tools/android-quality/quality.py evidence evidence.json
 ```
 
