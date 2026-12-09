@@ -34,7 +34,7 @@ internal object LocalWaveformGenerator {
     private val decoderDispatcher: CoroutineDispatcher by lazy {
         Executors.newSingleThreadExecutor { runnable ->
             Thread({
-                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + Process.THREAD_PRIORITY_LESS_FAVORABLE)
                 runnable.run()
             }, "SounDo-Waveform").apply { isDaemon = true }
         }.asCoroutineDispatcher()
@@ -77,75 +77,105 @@ internal object LocalWaveformGenerator {
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
+            val totalStartedAtMs = SystemClock.elapsedRealtime()
             val accumulator = WaveformPcmAccumulator(durationUs, WaveformPcmAccumulator.CANONICAL_BUCKETS)
             val info = MediaCodec.BufferInfo()
             val decodeStartedAtMs = SystemClock.elapsedRealtime()
+            val setupMs = decodeStartedAtMs - totalStartedAtMs
             var inputEnded = false
             var outputEnded = false
             var sampleRate = inputFormat.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE)
             var channelCount = inputFormat.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, DEFAULT_CHANNEL_COUNT).coerceAtLeast(1)
             var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+            var inputBuffersFed = 0
+            var outputBuffersDrained = 0
+            var tryAgainCount = 0
+            var pcmAccumNs = 0L
 
             while (!outputEnded) {
                 currentCoroutineContext().ensureActive()
                 if (SystemClock.elapsedRealtime() - decodeStartedAtMs > MAX_DECODE_TIME_MS) return@withContext null
 
-                if (!inputEnded) {
-                    val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
-                    if (inputIndex >= 0) {
-                        val inputBuffer = decoder.getInputBuffer(inputIndex)
-                        if (inputBuffer == null) {
+                var fedInput = false
+                while (!inputEnded) {
+                    val inputIndex = decoder.dequeueInputBuffer(0L)
+                    if (inputIndex < 0) break
+                    fedInput = true
+                    val inputBuffer = decoder.getInputBuffer(inputIndex)
+                    if (inputBuffer == null) {
+                        decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputEnded = true
+                    } else {
+                        inputBuffer.clear()
+                        val sampleSize = extractor.readSampleData(inputBuffer, 0)
+                        if (sampleSize < 0) {
                             decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEnded = true
                         } else {
-                            inputBuffer.clear()
-                            val sampleSize = extractor.readSampleData(inputBuffer, 0)
-                            if (sampleSize < 0) {
-                                decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                inputEnded = true
-                            } else {
-                                val presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
-                                decoder.queueInputBuffer(inputIndex, 0, sampleSize, presentationTimeUs, 0)
-                                extractor.advance()
-                            }
+                            val presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                            decoder.queueInputBuffer(inputIndex, 0, sampleSize, presentationTimeUs, 0)
+                            extractor.advance()
+                            inputBuffersFed++
                         }
                     }
                 }
 
-                when (val outputIndex = decoder.dequeueOutputBuffer(info, DEQUEUE_TIMEOUT_US)) {
-                    MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
-                    MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val outputFormat = decoder.outputFormat
-                        sampleRate = outputFormat.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, sampleRate).coerceAtLeast(1)
-                        channelCount = outputFormat.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, channelCount).coerceAtLeast(1)
-                        pcmEncoding = outputFormat.intOrDefault(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                    }
-                    else -> if (outputIndex >= 0) {
-                        try {
-                            if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
-                                decoder.getOutputBuffer(outputIndex)?.let { outputBuffer ->
-                                    outputBuffer.position(info.offset)
-                                    outputBuffer.limit(info.offset + info.size)
-                                    accumulator.processBuffer(
-                                        buffer = outputBuffer,
-                                        byteCount = info.size,
-                                        ptsUs = info.presentationTimeUs.coerceAtLeast(0L),
-                                        sampleRate = sampleRate,
-                                        channelCount = channelCount,
-                                        pcmEncoding = pcmEncoding,
-                                    )
+                var drainedAny = false
+                while (!outputEnded) {
+                    val waitUs = if (fedInput || drainedAny) 0L else DEQUEUE_TIMEOUT_US
+                    when (val outputIndex = decoder.dequeueOutputBuffer(info, waitUs)) {
+                        MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!fedInput && !drainedAny) tryAgainCount++
+                            break
+                        }
+                        MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            drainedAny = true
+                            val outputFormat = decoder.outputFormat
+                            sampleRate = outputFormat.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, sampleRate).coerceAtLeast(1)
+                            channelCount = outputFormat.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, channelCount).coerceAtLeast(1)
+                            pcmEncoding = outputFormat.intOrDefault(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                        }
+                        else -> if (outputIndex >= 0) {
+                            drainedAny = true
+                            try {
+                                if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                                    decoder.getOutputBuffer(outputIndex)?.let { outputBuffer ->
+                                        val accumStartNs = System.nanoTime()
+                                        outputBuffer.position(info.offset)
+                                        outputBuffer.limit(info.offset + info.size)
+                                        accumulator.processBuffer(
+                                            buffer = outputBuffer,
+                                            byteCount = info.size,
+                                            ptsUs = info.presentationTimeUs.coerceAtLeast(0L),
+                                            sampleRate = sampleRate,
+                                            channelCount = channelCount,
+                                            pcmEncoding = pcmEncoding,
+                                        )
+                                        pcmAccumNs += System.nanoTime() - accumStartNs
+                                    }
                                 }
+                                outputBuffersDrained++
+                                outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            } finally {
+                                decoder.releaseOutputBuffer(outputIndex, false)
                             }
-                            outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                        } finally {
-                            decoder.releaseOutputBuffer(outputIndex, false)
+                        } else {
+                            break
                         }
                     }
                 }
             }
 
             if (!outputEnded) return@withContext null
-            accumulator.toProfile((durationUs / 1_000L).coerceAtLeast(1L))
+            val profile = accumulator.toProfile((durationUs / 1_000L).coerceAtLeast(1L))
+            val totalDecodeMs = SystemClock.elapsedRealtime() - decodeStartedAtMs
+            android.util.Log.i(
+                TAG,
+                "Decoded waveform: durMs=${durationUs / 1000}, setupMs=$setupMs, decodeMs=$totalDecodeMs, " +
+                    "pcmMs=${pcmAccumNs / 1_000_000}, in=$inputBuffersFed, out=$outputBuffersDrained, " +
+                    "tryAgain=$tryAgainCount, sr=$sampleRate, ch=$channelCount, enc=$pcmEncoding",
+            )
+            profile
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -258,5 +288,5 @@ internal object LocalWaveformGenerator {
     private fun MediaFormat.intOrDefault(key: String, default: Int): Int =
         if (containsKey(key)) runCatching { getInteger(key) }.getOrDefault(default) else default
 
-    private const val DEQUEUE_TIMEOUT_US = 10_000L
+    private const val DEQUEUE_TIMEOUT_US = 2_000L
 }
