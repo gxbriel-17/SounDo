@@ -3,6 +3,7 @@ package com.gxbriel.soundo.backend
 import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.net.Uri
 import java.io.File
 
 data class CodecValidationResult(
@@ -17,10 +18,16 @@ data class CodecValidationResult(
 object AudioCodecInspector {
     private const val TAG = "AudioCodecInspector"
 
-    fun inspectAudioFile(context: Context, file: File): CodecValidationResult {
+    fun inspectAudioFile(context: Context, file: File): CodecValidationResult =
+        inspectAudio(file.extension) { it.setDataSource(file.absolutePath) }
+
+    fun inspectAudioUri(context: Context, uri: Uri): CodecValidationResult =
+        inspectAudio("") { it.setDataSource(context, uri, null) }
+
+    private fun inspectAudio(extension: String, setSource: (MediaExtractor) -> Unit): CodecValidationResult {
         val extractor = MediaExtractor()
         return try {
-            extractor.setDataSource(file.absolutePath)
+            setSource(extractor)
             var mimeType: String? = null
             var durationUs: Long = 0L
             var bitrate: Long = 0L
@@ -50,7 +57,7 @@ object AudioCodecInspector {
             }
 
             val isRealMp3 = mimeType == "audio/mpeg"
-            val needsTranscoding = file.extension.equals("mp3", ignoreCase = true) && !isRealMp3
+            val needsTranscoding = extension.equals("mp3", ignoreCase = true) && !isRealMp3
 
             CodecValidationResult(
                 actualMimeType = mimeType,
@@ -61,7 +68,7 @@ object AudioCodecInspector {
                 needsTranscoding = needsTranscoding
             )
         } catch (e: Exception) {
-            AppLogger.e(TAG, "MediaExtractor inspection failed for ${file.name}: ${e.message}", e)
+            AppLogger.e(TAG, "MediaExtractor inspection failed: ${e.javaClass.simpleName}")
             CodecValidationResult(
                 actualMimeType = null,
                 formatName = "Unknown",
