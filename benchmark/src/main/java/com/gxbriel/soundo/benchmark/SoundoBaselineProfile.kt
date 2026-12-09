@@ -31,7 +31,7 @@ class SoundoBaselineProfile {
             pressHome()
             startActivityAndWait()
             device.waitForIdle(UI_TIMEOUT_MS)
-            device.denyAudioPermissionDialogIfShown()
+            device.denyRuntimePermissionDialogsIfShown()
             check(device.wait(Until.hasObject(By.pkg(TARGET_PACKAGE)), UI_TIMEOUT_MS))
             clickNavigationItem(russian = "Библиотека", english = "Library")
             clickNavigationItem(russian = "Главная", english = "Home")

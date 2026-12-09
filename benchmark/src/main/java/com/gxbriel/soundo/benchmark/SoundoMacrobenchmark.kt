@@ -76,7 +76,7 @@ class SoundoMacrobenchmark {
     ) {
         val launchStartedAt = SystemClock.elapsedRealtimeNanos()
         startActivityAndWait()
-        device.denyAudioPermissionDialogIfShown()
+        device.denyRuntimePermissionDialogsIfShown()
         val searchCapsule = checkNotNull(findSearchCapsule()) { "Search capsule not found after cold startup" }
         searchCapsule.click()
         device.waitForIdle(UI_TIMEOUT_MS)
@@ -108,7 +108,7 @@ class SoundoMacrobenchmark {
             pressHome()
             device.denyPersonalAudioAccess()
             startActivityAndWait()
-            device.denyAudioPermissionDialogIfShown()
+            device.denyRuntimePermissionDialogsIfShown()
             waitForApp()
         },
     ) {
@@ -134,7 +134,7 @@ class SoundoMacrobenchmark {
             device.executeShellCommand("am force-stop $TARGET_PACKAGE")
             device.denyPersonalAudioAccess()
             startActivityAndWait()
-            device.denyAudioPermissionDialogIfShown()
+            device.denyRuntimePermissionDialogsIfShown()
             waitForApp()
         },
     ) {
@@ -171,7 +171,7 @@ class SoundoMacrobenchmark {
             pressHome()
             device.denyPersonalAudioAccess()
             startActivityAndWait()
-            device.denyAudioPermissionDialogIfShown()
+            device.denyRuntimePermissionDialogsIfShown()
             waitForApp()
         },
     ) {
