@@ -173,8 +173,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -360,6 +362,37 @@ private data class ArtistUiModel(
     val artworkUrl: String?,
 )
 
+private fun filterAndSortLibraryTracks(
+    tracks: List<TrackUiModel>,
+    query: String,
+    sortOrder: TrackSortOrder,
+): List<TrackUiModel> {
+    val base = tracks.filter {
+        query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
+    }
+    return when (sortOrder) {
+        TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
+        TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
+        TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+        TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+        TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
+    }
+}
+
+private fun groupLibraryArtists(
+    tracks: List<TrackUiModel>,
+    unknownArtistLabel: String,
+): List<ArtistUiModel> = tracks
+    .groupBy { it.artist.ifBlank { unknownArtistLabel } }
+    .map { (artistName, artistTracks) ->
+        ArtistUiModel(
+            name = artistName,
+            tracks = artistTracks,
+            artworkUrl = artistTracks.firstOrNull { !it.artworkSource.isNullOrBlank() }?.artworkSource,
+        )
+    }
+    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
 class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
@@ -404,15 +437,21 @@ class MainActivity : AppCompatActivity() {
 private val LocalIsTabActiveState = compositionLocalOf<State<Boolean>?> { null }
 private const val POST_TAB_TRANSITION_WORK_DELAY_MS = 650L
 
-/** Retain the last value while a tab is hidden, and collect again when it becomes active. */
+/** Retain the last value while hidden without invalidating the whole screen on tab changes. */
 @Composable
 private fun <T> Flow<T>.collectAsTabActiveState(initial: T): State<T> {
+    val source = this
     val activeState = LocalIsTabActiveState.current
-    val isActive = activeState?.value ?: true
-    val valueState = remember(this) { mutableStateOf(initial) }
-    LaunchedEffect(this, isActive) {
-        if (isActive) {
-            collect { valueState.value = it }
+    val valueState = remember(source) { mutableStateOf(initial) }
+    LaunchedEffect(source, activeState) {
+        if (activeState == null) {
+            source.collect { valueState.value = it }
+        } else {
+            snapshotFlow { activeState.value }.collectLatest { isActive ->
+                if (isActive) {
+                    source.collect { valueState.value = it }
+                }
+            }
         }
     }
     return valueState
@@ -2469,19 +2508,15 @@ private fun LibraryScreen(
         playlistTracks = LibraryRepository.playlistTracks(context, playlist.id)
     }
 
+    val initiallyFilteredTracks = remember(trackModels, query, tab, sortOrder) {
+        if (tab == LibraryTab.Tracks && trackModels.size <= 30) {
+            filterAndSortLibraryTracks(trackModels, query, sortOrder)
+        } else {
+            emptyList()
+        }
+    }
     val filteredTracks by androidx.compose.runtime.produceState(
-        initialValue = if (tab == LibraryTab.Tracks && trackModels.size <= 30) {
-            val base = trackModels.filter {
-                query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
-            }
-            when (sortOrder) {
-                TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
-                TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
-                TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-                TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
-                TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
-            }
-        } else emptyList(),
+        initialValue = initiallyFilteredTracks,
         trackModels,
         query,
         tab,
@@ -2491,31 +2526,35 @@ private fun LibraryScreen(
             value = emptyList()
             return@produceState
         }
+        if (trackModels.size <= 30) {
+            value = initiallyFilteredTracks
+            return@produceState
+        }
         value = withContext(Dispatchers.Default) {
             trace("SounDo:LibraryFilterSort") {
-                val base = trackModels.filter {
-                    query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
-                }
-                when (sortOrder) {
-                    TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
-                    TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
-                    TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-                    TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
-                    TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
-                }
+                filterAndSortLibraryTracks(trackModels, query, sortOrder)
             }
         }
     }
 
-    val playableTracks by androidx.compose.runtime.produceState(
-        initialValue = if (tab == LibraryTab.Tracks && filteredTracks.size <= 30) {
+    val initiallyPlayableTracks = remember(filteredTracks, tab) {
+        if (tab == LibraryTab.Tracks && filteredTracks.size <= 30) {
             filteredTracks.map { it.toPlayableTrack() }
-        } else emptyList(),
+        } else {
+            emptyList()
+        }
+    }
+    val playableTracks by androidx.compose.runtime.produceState(
+        initialValue = initiallyPlayableTracks,
         filteredTracks,
         tab,
     ) {
         if (tab != LibraryTab.Tracks) {
             value = emptyList()
+            return@produceState
+        }
+        if (filteredTracks.size <= 30) {
+            value = initiallyPlayableTracks
             return@produceState
         }
         value = withContext(Dispatchers.Default) {
@@ -2550,19 +2589,15 @@ private fun LibraryScreen(
     }
 
     val unknownArtistLabel = stringResource(R.string.unknown_artist)
+    val initiallyGroupedArtists = remember(trackModels, tab, selectedArtistName, unknownArtistLabel) {
+        if ((tab == LibraryTab.Artists || selectedArtistName != null) && trackModels.size <= 30) {
+            groupLibraryArtists(trackModels, unknownArtistLabel)
+        } else {
+            emptyList()
+        }
+    }
     val allArtists by androidx.compose.runtime.produceState(
-        initialValue = if ((tab == LibraryTab.Artists || selectedArtistName != null) && trackModels.size <= 30) {
-            trackModels
-                .groupBy { it.artist.ifBlank { unknownArtistLabel } }
-                .map { (artistName, tracks) ->
-                    ArtistUiModel(
-                        name = artistName,
-                        tracks = tracks,
-                        artworkUrl = tracks.firstOrNull { !it.artworkSource.isNullOrBlank() }?.artworkSource,
-                    )
-                }
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-        } else emptyList(),
+        initialValue = initiallyGroupedArtists,
         trackModels,
         tab,
         selectedArtistName,
@@ -2572,17 +2607,12 @@ private fun LibraryScreen(
             value = emptyList()
             return@produceState
         }
+        if (trackModels.size <= 30) {
+            value = initiallyGroupedArtists
+            return@produceState
+        }
         value = withContext(Dispatchers.Default) {
-            trackModels
-                .groupBy { it.artist.ifBlank { unknownArtistLabel } }
-                .map { (artistName, tracks) ->
-                    ArtistUiModel(
-                        name = artistName,
-                        tracks = tracks,
-                        artworkUrl = tracks.firstOrNull { !it.artworkSource.isNullOrBlank() }?.artworkSource,
-                    )
-                }
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            groupLibraryArtists(trackModels, unknownArtistLabel)
         }
     }
 
