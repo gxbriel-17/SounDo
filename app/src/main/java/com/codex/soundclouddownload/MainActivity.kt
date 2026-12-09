@@ -110,6 +110,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
@@ -2379,6 +2381,7 @@ private fun LibraryScreen(
     val playlists by LibraryRepository.observePlaylists(context).collectAsState(initial = emptyList())
     val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
+    var isPlaylistsGrid by rememberSaveable { mutableStateOf(false) }
     var sortOrder by rememberSaveable { mutableStateOf(TrackSortOrder.DATE_DESC) }
     var showSortMenu by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -2841,56 +2844,89 @@ private fun LibraryScreen(
                                 style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
                                 color = SoundoColors.textSecondary,
                             )
-                            Box {
-                                Surface(
-                                    onClick = { showSortMenu = true },
-                                    shape = RoundedCornerShape(50),
-                                    color = SoundoColors.surfaceStrong,
-                                    border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (filteredTracks.isNotEmpty()) {
+                                    Surface(
+                                        onClick = {
+                                            PlayerRepository.playQueue(context, playableTracksRef.value, shuffle = true)
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        color = SoundoColors.surfaceStrong,
+                                        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SwapVert,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = SoundoColors.primary,
-                                        )
-                                        Text(
-                                            text = stringResource(sortOrder.titleRes),
-                                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
-                                            color = SoundoColors.textPrimary,
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowDropDown,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = SoundoColors.textSecondary,
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Shuffle,
+                                                contentDescription = stringResource(R.string.shuffle),
+                                                modifier = Modifier.size(16.dp),
+                                                tint = SoundoColors.primary,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.shuffle),
+                                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                                color = SoundoColors.textPrimary,
+                                            )
+                                        }
                                     }
                                 }
-                                DropdownMenu(
-                                    expanded = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false },
-                                ) {
-                                    TrackSortOrder.entries.forEach { order ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = stringResource(order.titleRes),
-                                                    style = SoundoTypography.bodySmall,
-                                                    color = if (order == sortOrder) SoundoColors.primary else SoundoColors.textPrimary,
-                                                    fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
-                                                )
-                                            },
-                                            onClick = {
-                                                sortOrder = order
-                                                showSortMenu = false
-                                            },
-                                        )
+                                Box {
+                                    Surface(
+                                        onClick = { showSortMenu = true },
+                                        shape = RoundedCornerShape(50),
+                                        color = SoundoColors.surfaceStrong,
+                                        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SwapVert,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = SoundoColors.primary,
+                                            )
+                                            Text(
+                                                text = stringResource(sortOrder.titleRes),
+                                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                                color = SoundoColors.textPrimary,
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowDropDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = SoundoColors.textSecondary,
+                                            )
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSortMenu,
+                                        onDismissRequest = { showSortMenu = false },
+                                    ) {
+                                        TrackSortOrder.entries.forEach { order ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = stringResource(order.titleRes),
+                                                        style = SoundoTypography.bodySmall,
+                                                        color = if (order == sortOrder) SoundoColors.primary else SoundoColors.textPrimary,
+                                                        fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    sortOrder = order
+                                                    showSortMenu = false
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2932,14 +2968,38 @@ private fun LibraryScreen(
                                 style = SoundoTypography.sectionTitle,
                                 color = SoundoColors.textPrimary,
                             )
-                            TextButton(onClick = {
-                                newPlaylistTitle = ""
-                                newPlaylistCoverUri = null
-                                showCreatePlaylistDialog = true
-                            }) {
-                                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp), tint = SoundoColors.primary)
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.create_action), style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.primary)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    onClick = { isPlaylistsGrid = !isPlaylistsGrid },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SoundoColors.surfaceStrong,
+                                    border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                                    modifier = Modifier.testTag("playlists_view_toggle"),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(34.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaylistsGrid) Icons.Rounded.FormatListBulleted else Icons.Rounded.GridView,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = SoundoColors.textPrimary,
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = {
+                                    newPlaylistTitle = ""
+                                    newPlaylistCoverUri = null
+                                    showCreatePlaylistDialog = true
+                                }) {
+                                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp), tint = SoundoColors.primary)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.create_action), style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.primary)
+                                }
                             }
                         }
                     }
@@ -2949,6 +3009,24 @@ private fun LibraryScreen(
                                 title = stringResource(R.string.playlist_empty_title),
                                 subtitle = stringResource(R.string.playlist_empty_subtitle),
                             )
+                        }
+                    } else if (isPlaylistsGrid) {
+                        items(filteredPlaylists.chunked(2), key = { row -> row.joinToString("_") { it.id } }, contentType = { "playlist_grid_row" }) { rowPlaylists ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+                            ) {
+                                rowPlaylists.forEach { playlist ->
+                                    PlaylistGridCard(
+                                        playlist = playlist,
+                                        onClick = { selectedPlaylist = playlist },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (rowPlaylists.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
                         }
                     } else {
                         items(filteredPlaylists, key = { it.id }, contentType = { "playlist" }) { playlist ->
@@ -3118,7 +3196,7 @@ private fun LibraryScreen(
                     Icon(
                         if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         null,
-                        tint = if (isFav) Color(0xFFFF4081) else SoundoColors.textPrimary,
+                        tint = if (isFav) SoundoColors.primary else SoundoColors.textPrimary,
                     )
                 },
                 onClick = {
@@ -3510,11 +3588,11 @@ private fun PlaylistCard(playlist: PlaylistEntity, onClick: () -> Unit) {
                 modifier = Modifier
                     .size(72.dp)
                     .clip(RoundedCornerShape(SoundoRadius.small))
-                    .background(if (playlist.id == FAVORITES_PLAYLIST_ID) Color(0xFFFF4081).copy(alpha = 0.15f) else SoundoColors.surfaceElevated),
+                    .background(if (playlist.id == FAVORITES_PLAYLIST_ID) SoundoColors.primary.copy(alpha = 0.14f) else SoundoColors.surfaceElevated),
                 contentAlignment = Alignment.Center,
             ) {
                 if (playlist.id == FAVORITES_PLAYLIST_ID) {
-                    Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFF4081), modifier = Modifier.size(36.dp))
+                    Icon(Icons.Rounded.Favorite, null, tint = SoundoColors.primary, modifier = Modifier.size(36.dp))
                 } else {
                     val cover = playlist.localCoverUri ?: playlist.coverUrl
                     if (!cover.isNullOrBlank()) {
@@ -3529,6 +3607,68 @@ private fun PlaylistCard(playlist: PlaylistEntity, onClick: () -> Unit) {
                 Text(pluralStringResource(R.plurals.track_count, playlist.succeeded.coerceAtLeast(playlist.trackCount), playlist.succeeded.coerceAtLeast(playlist.trackCount)), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
                 Text(dateLine(playlist.updatedAtMs), style = SoundoTypography.meta, color = SoundoColors.textMuted)
             }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistGridCard(
+    playlist: PlaylistEntity,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(SoundoRadius.medium),
+        color = SoundoColors.surface,
+    ) {
+        Column(
+            modifier = Modifier.padding(SoundoSpacing.m),
+            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(SoundoRadius.small))
+                    .background(if (playlist.id == FAVORITES_PLAYLIST_ID) SoundoColors.primary.copy(alpha = 0.14f) else SoundoColors.surfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (playlist.id == FAVORITES_PLAYLIST_ID) {
+                    Icon(Icons.Rounded.Favorite, null, tint = SoundoColors.primary, modifier = Modifier.size(48.dp))
+                } else {
+                    val cover = playlist.localCoverUri ?: playlist.coverUrl
+                    if (!cover.isNullOrBlank()) {
+                        AsyncImage(
+                            model = cover,
+                            contentDescription = stringResource(R.string.cover),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    } else {
+                        Icon(Icons.Rounded.LibraryMusic, null, tint = SoundoColors.primary, modifier = Modifier.size(42.dp))
+                    }
+                }
+            }
+            Text(
+                text = playlist.title,
+                style = SoundoTypography.cardTitle,
+                color = SoundoColors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = pluralStringResource(
+                    R.plurals.track_count,
+                    playlist.succeeded.coerceAtLeast(playlist.trackCount),
+                    playlist.succeeded.coerceAtLeast(playlist.trackCount),
+                ),
+                style = SoundoTypography.bodySmall,
+                color = SoundoColors.textSecondary,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -3576,11 +3716,11 @@ private fun PlaylistDetailScreen(
                         .fillMaxWidth(0.62f)
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(SoundoRadius.artwork))
-                        .background(if (playlist.id == FAVORITES_PLAYLIST_ID) Color(0xFFFF4081).copy(alpha = 0.15f) else SoundoColors.surfaceElevated),
+                        .background(if (playlist.id == FAVORITES_PLAYLIST_ID) SoundoColors.primary.copy(alpha = 0.14f) else SoundoColors.surfaceElevated),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (playlist.id == FAVORITES_PLAYLIST_ID) {
-                        Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFF4081), modifier = Modifier.size(64.dp))
+                        Icon(Icons.Rounded.Favorite, null, tint = SoundoColors.primary, modifier = Modifier.size(64.dp))
                     } else if (!cover.isNullOrBlank()) {
                         AsyncImage(model = cover, contentDescription = stringResource(R.string.cover), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     } else {
