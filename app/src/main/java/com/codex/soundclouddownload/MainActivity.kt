@@ -175,6 +175,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -920,7 +921,7 @@ private object DownloadScreenState {
     var playlistItems by mutableStateOf<List<TrackQueueItem>>(emptyList())
     var searchResults by mutableStateOf<List<TrackSearchResult>>(emptyList())
     var selectedFormat by mutableIntStateOf(0)
-    var progress by mutableStateOf(DownloadProgress())
+    val progress = MutableStateFlow(DownloadProgress())
     var isResolving by mutableStateOf(false)
     var isDownloading by mutableStateOf(false)
     var isPaused by mutableStateOf(false)
@@ -952,7 +953,8 @@ private fun DownloadScreen(
     var playlistItems by DownloadScreenState::playlistItems
     var searchResults by DownloadScreenState::searchResults
     var selectedFormat by DownloadScreenState::selectedFormat
-    var progress by DownloadScreenState::progress
+    val progressFlow = remember { DownloadScreenState.progress }
+    val progress by progressFlow.collectAsTabActiveState(DownloadProgress())
     var isResolving by DownloadScreenState::isResolving
     var isDownloading by DownloadScreenState::isDownloading
     var isPaused by DownloadScreenState::isPaused
@@ -1575,7 +1577,7 @@ private fun DownloadScreen(
                                     context = context,
                                     queue = queue,
                                     onQueueUpdate = { playlistItems = it },
-                                    onProgress = { progress = it },
+                                    onProgress = { DownloadScreenState.progress.value = it },
                                 )
                                 AppLogger.i("UI", "PLAYLIST_UI_COMPLETE saved=${result.succeeded} failed=${result.failed}")
                             } catch (t: Throwable) {
@@ -1614,7 +1616,7 @@ private fun DownloadScreen(
                                     context = context,
                                     queue = queue,
                                     onQueueUpdate = { playlistItems = it },
-                                    onProgress = { progress = it },
+                                    onProgress = { DownloadScreenState.progress.value = it },
                                 )
                             } finally {
                                 isDownloading = false
@@ -1656,7 +1658,7 @@ private fun DownloadScreen(
                                     context = context,
                                     metadata = meta,
                                     options = DownloadRequestOptions(audioFormatId = selectedOption?.formatExpression ?: selectedOption?.id),
-                                    onProgress = { progress = it },
+                                    onProgress = { DownloadScreenState.progress.value = it },
                                 )
                                 downloadedResult = result
                                 SoundoHaptics.success(view)
