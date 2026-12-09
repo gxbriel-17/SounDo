@@ -40,9 +40,15 @@ object SoundCloudNativeDownloader {
             ?: SoundCloudTrackRegistry.get(metadata.normalizedUrl)
             ?: SoundCloudNativeResolver.resolveTrack(context, metadata.originalUrl, proxyUrl)
 
-        // 2. Select best or matching transcoding
-        val transcoding = SoundCloudTranscodingSelector.selectMatching(track.media, options.audioFormatId)
-            ?: throw SoundCloudException(SoundCloudError.Extraction("No valid transcoding found for track ${metadata.id}"))
+        // A preview/blocked entitlement is not a full download candidate.
+        if (track.access.equals("preview", true) || track.access.equals("blocked", true)) {
+            throw SoundCloudException(SoundCloudError.TrackNotStreamable("Полная версия трека недоступна"))
+        }
+        val expectedDurationMs = maxOf(metadata.durationSeconds.toLong() * 1000L, track.durationMs ?: 0L)
+        val requested = metadata.formats.firstOrNull { it.id == options.audioFormatId }?.formatExpression
+            ?: options.audioFormatId
+        val transcoding = SoundCloudTranscodingSelector.selectMatching(track.media, requested, expectedDurationMs)
+            ?: throw SoundCloudException(SoundCloudError.FormatUnavailable("Полный аудиоформат недоступен"))
 
         AppLogger.i(
             TAG,
@@ -63,7 +69,8 @@ object SoundCloudNativeDownloader {
 
         // 4. Download media stream to cache directory
         val cacheDir = File(context.cacheDir, "downloads").apply { mkdirs() }
-        val tempFile = File(cacheDir, "native_track_${metadata.id}_${System.currentTimeMillis()}.tmp")
+        val tempFile = File.createTempFile("native_track_", ".tmp", cacheDir)
+        try {
 
         val client = buildMediaHttpClient(proxyUrl)
         val isHls = transcoding.format.protocol.equals("hls", ignoreCase = true) || finalStreamUrl.contains(".m3u8")
@@ -96,26 +103,16 @@ object SoundCloudNativeDownloader {
 
         // 5. Codec inspection and MediaStore persistence
         val inspection = AudioCodecInspector.inspectAudioFile(context, tempFile)
-        val expectedDurationMs = metadata.durationSeconds.toLong() * 1000L
-        val effectiveDurationMs = if (isHls && hlsDurationMs > 0L) {
-            hlsDurationMs
-        } else if (inspection.durationMs > 0L) {
-            inspection.durationMs
-        } else {
-            expectedDurationMs
+        val effectiveDurationMs = inspection.durationMs
+        if (isHls && DownloadIntegrity.isTooShort(hlsDurationMs, expectedDurationMs)) {
+            throw SoundCloudException(SoundCloudError.Extraction("Неполный HLS-плейлист"))
         }
 
         AppLogger.i(
             TAG,
             "SC_DURATION_CHECK source=native expectedMs=$expectedDurationMs actualMs=${inspection.durationMs} effectiveMs=$effectiveDurationMs bytes=${tempFile.length()}",
         )
-        if (AudioCodecInspector.isSuspiciouslyShort(effectiveDurationMs, expectedDurationMs, tempFile.length())) {
-            throw SoundCloudException(
-                SoundCloudError.Extraction(
-                    "Resolved audio stream is unexpectedly short: actual=${effectiveDurationMs}ms expected=$expectedDurationMs",
-                ),
-            )
-        }
+        AudioCodecInspector.requireCompleteAudio(inspection, expectedDurationMs, tempFile.length())
         val actualExt = when (inspection.actualMimeType) {
             "audio/mpeg" -> "mp3"
             "audio/mp4a-latm", "audio/mp4" -> "m4a"
@@ -151,6 +148,9 @@ object SoundCloudNativeDownloader {
         AppLogger.i(TAG, "SC_PIPELINE_DOWNLOAD_RESULT SUCCESS reason=none")
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.COMPLETED, percent = 100, statusText = "Готово! Сохранено: ${saveResult.displayName}"))
         return@withContext saveResult
+        } finally {
+            tempFile.delete()
+        }
     }
 
     private fun downloadProgressiveStream(
@@ -173,6 +173,8 @@ object SoundCloudNativeDownloader {
             throw IOException("Media download failed: HTTP ${response.code}")
         }
 
+        response.use {
+        if (response.code != 200) throw IOException("Incomplete media response: HTTP ${response.code}")
         val body = response.body ?: throw IOException("Empty media response body")
         val totalBytes = body.contentLength().takeIf { it > 0L }
 
@@ -213,7 +215,11 @@ object SoundCloudNativeDownloader {
                         )
                     }
                 }
+                if (totalRead <= 0L || (totalBytes != null && totalRead != totalBytes)) {
+                    throw IOException("Incomplete progressive audio response")
+                }
             }
+        }
         }
     }
 
@@ -235,6 +241,17 @@ object SoundCloudNativeDownloader {
             if (!response.isSuccessful) throw IOException("HLS playlist fetch failed: HTTP ${response.code}")
             response.body?.string().orEmpty()
         }
+
+        // Only concatenate simple, complete VOD media playlists. Unsupported manifests fail closed.
+        if (!playlistContent.trimStart().startsWith("#EXTM3U") ||
+            playlistContent.lineSequence().none { it.trim() == "#EXT-X-ENDLIST" } ||
+            playlistContent.lineSequence().any { line ->
+                val tag = line.trim()
+                tag.startsWith("#EXT-X-STREAM-INF") || tag.startsWith("#EXT-X-BYTERANGE") ||
+                    tag.startsWith("#EXT-X-KEY:") || tag.startsWith("#EXT-X-DISCONTINUITY") ||
+                    (tag.startsWith("#EXT-X-MAP:") && tag.contains("BYTERANGE", true))
+            } || playlistContent.lineSequence().count { it.trim().startsWith("#EXT-X-MAP:") } > 1
+        ) throw IOException("Unsupported or incomplete HLS media playlist")
 
         // 2. Extract the fMP4 initialization segment, media segment URLs, and total segment duration.
         // EXT-X-MAP is required for fMP4; without it the concatenated file has
@@ -266,7 +283,8 @@ object SoundCloudNativeDownloader {
             }
         }
 
-        if (segmentUrls.isEmpty()) {
+        if (segmentUrls.isEmpty() || !totalExtinfSeconds.isFinite() || totalExtinfSeconds <= 0.0 ||
+            playlistContent.lineSequence().count { it.trim().startsWith("#EXTINF:") } != segmentUrls.size) {
             throw IOException("No segments found in HLS playlist")
         }
 
@@ -289,8 +307,11 @@ object SoundCloudNativeDownloader {
                     .build()
 
                 client.newCall(segRequest).execute().use { segResp ->
-                    if (!segResp.isSuccessful) throw IOException("Segment $index download failed: HTTP ${segResp.code}")
-                    val segStream = segResp.body?.byteStream() ?: throw IOException("Empty segment body")
+                    if (segResp.code != 200) throw IOException("Segment $index download failed: HTTP ${segResp.code}")
+                    val segBody = segResp.body ?: throw IOException("Empty segment body")
+                    val expectedBytes = segBody.contentLength()
+                    val segStream = segBody.byteStream()
+                    var segmentRead = 0L
 
                     var segBytes: Int
                     while (segStream.read(buffer).also { segBytes = it } != -1) {
@@ -301,6 +322,10 @@ object SoundCloudNativeDownloader {
                         }
                         outputStream.write(buffer, 0, segBytes)
                         totalBytesWritten += segBytes
+                        segmentRead += segBytes
+                    }
+                    if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
+                        throw IOException("Incomplete HLS segment $index")
                     }
                 }
 
