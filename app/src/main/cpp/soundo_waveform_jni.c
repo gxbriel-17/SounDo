@@ -4,6 +4,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <math.h>
+#include <errno.h>
+#include <limits.h>
+#include <sys/stat.h>
 #include <android/log.h>
 
 #define DR_MP3_IMPLEMENTATION
@@ -17,15 +20,33 @@
 typedef struct {
     int fd;
     int64_t size;
+    JNIEnv* env;
+    jobject shouldStop;
+    jmethodID stopMethod;
+    int aborted;
 } FdReader;
+
+/* Called only on the owning JNI thread. Abort also during the headerless count pass. */
+static int reader_stopped(FdReader* reader) {
+    if (reader->aborted) return 1;
+    jboolean stop = (*reader->env)->CallBooleanMethod(reader->env, reader->shouldStop, reader->stopMethod);
+    if ((*reader->env)->ExceptionCheck(reader->env) || stop == JNI_TRUE) reader->aborted = 1;
+    return reader->aborted;
+}
 
 static size_t fd_read_cb(void* pUserData, void* pBufferOut, size_t bytesToRead) {
     FdReader* reader = (FdReader*)pUserData;
+    if (reader_stopped(reader)) return 0;
+    off_t pos = lseek(reader->fd, 0, SEEK_CUR);
+    if (pos < 0 || (int64_t)pos > reader->size) { reader->aborted = 1; return 0; }
+    int64_t remaining = reader->size - (int64_t)pos;
+    if ((uint64_t)bytesToRead > (uint64_t)remaining) bytesToRead = (size_t)remaining;
     uint8_t* dst = (uint8_t*)pBufferOut;
     size_t total = 0;
     while (total < bytesToRead) {
         ssize_t n = read(reader->fd, dst + total, bytesToRead - total);
-        if (n <= 0) break;
+        if (n < 0 && errno == EINTR) { if (reader_stopped(reader)) break; continue; }
+        if (n <= 0) { reader->aborted = 1; break; }
         total += (size_t)n;
     }
     return total;
@@ -33,15 +54,21 @@ static size_t fd_read_cb(void* pUserData, void* pBufferOut, size_t bytesToRead) 
 
 static drmp3_bool32 fd_seek_cb(void* pUserData, int offset, drmp3_seek_origin origin) {
     FdReader* reader = (FdReader*)pUserData;
-    int whence = SEEK_SET;
-    if (origin == DRMP3_SEEK_CUR) whence = SEEK_CUR;
-    else if (origin == DRMP3_SEEK_END) whence = SEEK_END;
-    off_t res = lseek(reader->fd, (off_t)offset, whence);
-    return (res != (off_t)-1) ? DRMP3_TRUE : DRMP3_FALSE;
+    if (reader_stopped(reader)) return DRMP3_FALSE;
+    int64_t base = 0;
+    if (origin == DRMP3_SEEK_CUR) {
+        off_t pos = lseek(reader->fd, 0, SEEK_CUR);
+        if (pos < 0) return DRMP3_FALSE;
+        base = (int64_t)pos;
+    } else if (origin == DRMP3_SEEK_END) base = reader->size;
+    int64_t target = base + (int64_t)offset;
+    if (target < 0 || target > reader->size) return DRMP3_FALSE;
+    return lseek(reader->fd, (off_t)target, SEEK_SET) == (off_t)target ? DRMP3_TRUE : DRMP3_FALSE;
 }
 
 static drmp3_bool32 fd_tell_cb(void* pUserData, drmp3_int64* pCursor) {
     FdReader* reader = (FdReader*)pUserData;
+    if (reader_stopped(reader)) return DRMP3_FALSE;
     off_t res = lseek(reader->fd, 0, SEEK_CUR);
     if (res == (off_t)-1) return DRMP3_FALSE;
     *pCursor = (drmp3_int64)res;
@@ -54,11 +81,12 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
     jclass clazz,
     jint fd,
     jlong fallbackDurationMs,
+    jobject shouldStop,
     jfloatArray outPeaks,
     jdoubleArray outSumSq,
     jlongArray outSampleCounts
 ) {
-    if (fd < 0 || !outPeaks || !outSumSq || !outSampleCounts) return -1L;
+    if (fd < 0 || !shouldStop || !outPeaks || !outSumSq || !outSampleCounts) return -1L;
     if ((*env)->GetArrayLength(env, outPeaks) != CANONICAL_BUCKETS ||
         (*env)->GetArrayLength(env, outSumSq) != CANONICAL_BUCKETS ||
         (*env)->GetArrayLength(env, outSampleCounts) != CANONICAL_BUCKETS) {
@@ -69,9 +97,15 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
         return -1L;
     }
 
-    FdReader reader;
-    reader.fd = fd;
-    reader.size = 0;
+    struct stat st;
+    /* Reject pipes, special files and offsets outside dr_mp3's int seek contract. */
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > INT_MAX) return -1L;
+    jclass supplierClass = (*env)->FindClass(env, "java/util/function/BooleanSupplier");
+    if (!supplierClass) return -1L;
+    jmethodID stopMethod = (*env)->GetMethodID(env, supplierClass, "getAsBoolean", "()Z");
+    if (!stopMethod) return -1L;
+    FdReader reader = {fd, (int64_t)st.st_size, env, shouldStop, stopMethod, 0};
+    if (reader_stopped(&reader)) return -1L;
 
     drmp3 mp3;
     if (!drmp3_init(&mp3, fd_read_cb, fd_seek_cb, fd_tell_cb, NULL, &reader, NULL)) {
@@ -80,22 +114,29 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
 
     drmp3_uint32 sampleRate = mp3.sampleRate;
     drmp3_uint32 channels = mp3.channels;
-    if (sampleRate == 0 || channels == 0 || channels > 8) {
+    if (sampleRate == 0 || sampleRate > 48000 || channels == 0 || channels > 2 || reader_stopped(&reader)) {
         drmp3_uninit(&mp3);
         return -1L;
     }
 
     drmp3_uint64 totalPcmFrames = drmp3_get_pcm_frame_count(&mp3);
-    if (totalPcmFrames == 0 && fallbackDurationMs > 0) {
-        totalPcmFrames = (drmp3_uint64)((double)fallbackDurationMs * (double)sampleRate / 1000.0);
-    }
-    if (totalPcmFrames == 0) {
+    /* A guessed duration is not a valid exact peak profile. The count API can scan the whole stream. */
+    if (reader_stopped(&reader) || totalPcmFrames == 0 || totalPcmFrames > (drmp3_uint64)sampleRate * 10800u) {
         drmp3_uninit(&mp3);
         return -1L;
     }
 
     // Rewind to frame 0 after get_pcm_frame_count
-    drmp3_seek_to_pcm_frame(&mp3, 0);
+    if (!drmp3_seek_to_pcm_frame(&mp3, 0) || reader_stopped(&reader)) {
+        drmp3_uninit(&mp3);
+        return -1L;
+    }
+    const jlong actualDurationMs = (jlong)(totalPcmFrames * 1000u / sampleRate);
+    if (fallbackDurationMs <= 0 || actualDurationMs <= 0 ||
+        llabs(actualDurationMs - fallbackDurationMs) > 250L) {
+        drmp3_uninit(&mp3);
+        return -1L;
+    }
 
     size_t pcmBufSamples = (size_t)DECODE_CHUNK_FRAMES * (size_t)channels;
     drmp3_int16* pcmBuf = (drmp3_int16*)malloc(pcmBufSamples * sizeof(drmp3_int16));
@@ -115,9 +156,10 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
     drmp3_uint64 frameCursor = 0;
     drmp3_uint64 validFrames = 0;
 
-    while (frameCursor < totalPcmFrames) {
+    while (frameCursor < totalPcmFrames && !reader_stopped(&reader)) {
         drmp3_uint64 framesRead = drmp3_read_pcm_frames_s16(&mp3, DECODE_CHUNK_FRAMES, pcmBuf);
         if (framesRead == 0) break;
+        if (framesRead > totalPcmFrames - frameCursor) { reader.aborted = 1; break; }
 
         drmp3_uint64 f = 0;
         while (f < framesRead && frameCursor + f < totalPcmFrames) {
@@ -158,10 +200,14 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
         frameCursor += framesRead;
     }
 
+    /* Reject premature EOS, callback failure and inconsistent advertised counts. */
+    int complete = !reader_stopped(&reader) && frameCursor == totalPcmFrames && validFrames == totalPcmFrames;
+    if (complete && drmp3_read_pcm_frames_s16(&mp3, 1, pcmBuf) != 0) complete = 0;
+    if (reader_stopped(&reader)) complete = 0;
     free(pcmBuf);
     drmp3_uninit(&mp3);
 
-    if (validFrames == 0) {
+    if (!complete) {
         return -1L;
     }
 
@@ -169,6 +215,5 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
     (*env)->SetDoubleArrayRegion(env, outSumSq, 0, CANONICAL_BUCKETS, sumSq);
     (*env)->SetLongArrayRegion(env, outSampleCounts, 0, CANONICAL_BUCKETS, (const jlong*)sampleCounts);
 
-    jlong actualDurationMs = (jlong)((double)totalPcmFrames * 1000.0 / (double)sampleRate);
-    return actualDurationMs > 0 ? actualDurationMs : 1L;
+    return actualDurationMs;
 }
