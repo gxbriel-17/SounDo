@@ -781,12 +781,40 @@ object PlayerRepository {
             while (true) {
                 val player = controller
                 if (player != null) {
-                    runCatching { updateState(player) }
+                    runCatching { updateProgress(player) }
                     delay(if (isPlaybackActive(player)) 250 else 1000)
                 } else {
                     delay(1000)
                 }
             }
+        }
+    }
+
+    private fun updateProgress(player: Player) {
+        runCatching {
+            val index = if (player.mediaItemCount > 0) player.currentMediaItemIndex else -1
+            val track = queue.getOrNull(index)
+            val rawPositionMs = player.currentPosition.coerceAtLeast(0L)
+            if (isPlaybackActive(player)) {
+                persistPlaybackPosition(player, positionMs = rawPositionMs)
+            }
+            val projection = projectPlayerPosition(
+                rawPositionMs = rawPositionMs,
+                pendingTargetMs = pendingSeekTargetMs,
+                pendingUntilMs = pendingSeekUntilMs,
+                nowMs = SystemClock.elapsedRealtime(),
+            )
+            pendingSeekTargetMs = projection.pendingTargetMs
+            val next = PlayerProgressState(
+                positionMs = projection.positionMs,
+                durationMs = runCatching { player.duration.takeIf { it > 0 } }.getOrNull() ?: track?.durationMs ?: 0L,
+                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
+            )
+            if (_playerProgressState.value != next) {
+                _playerProgressState.value = next
+            }
+        }.onFailure {
+            AppLogger.w(TAG, "updateProgress failed safely: ${it.message}")
         }
     }
 
@@ -813,19 +841,14 @@ object PlayerRepository {
                     positionMs = posMs,
                 )
             }
-            val rawPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
-            val nowMs = android.os.SystemClock.elapsedRealtime()
-            val effectivePosMs = if (pendingSeekTargetMs >= 0L && nowMs < pendingSeekUntilMs) {
-                if (kotlin.math.abs(rawPosMs - pendingSeekTargetMs) <= 1_000L) {
-                    pendingSeekTargetMs = -1L
-                    rawPosMs
-                } else {
-                    pendingSeekTargetMs
-                }
-            } else {
-                pendingSeekTargetMs = -1L
-                rawPosMs
-            }
+            val projection = projectPlayerPosition(
+                rawPositionMs = posMs,
+                pendingTargetMs = pendingSeekTargetMs,
+                pendingUntilMs = pendingSeekUntilMs,
+                nowMs = SystemClock.elapsedRealtime(),
+            )
+            pendingSeekTargetMs = projection.pendingTargetMs
+            val effectivePosMs = projection.positionMs
             val durMs = runCatching { player.duration.takeIf { it > 0 } }.getOrNull() ?: track?.durationMs ?: 0L
             val bufMs = runCatching { player.bufferedPosition.coerceAtLeast(0L) }.getOrDefault(0L)
 
