@@ -1,7 +1,9 @@
 package com.gxbriel.soundo.backend
 
 import android.content.Context
+import android.system.Os
 import android.util.Log
+import com.gxbriel.soundo.BuildConfig
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -39,12 +41,18 @@ object YtDlpRuntimeManager {
     private var initialized = false
 
     @Volatile
-    var activeVersion: String = "2026.08.19"
+    var activeVersion: String = "UNKNOWN"
         private set
 
     @Volatile
-    var bundledVersion: String = "2026.08.19"
+    var bundledVersion: String = "UNKNOWN"
         private set
+
+    @Volatile
+    private var activeSha256: String = "UNKNOWN"
+
+    @Volatile
+    private var ffmpegInitialized: Boolean = false
 
     suspend fun ensureInitialized(context: Context) {
         if (initialized && state == RuntimeState.READY) return
@@ -94,10 +102,12 @@ object YtDlpRuntimeManager {
         extractor: String? = null,
         finalUrl: String? = null
     ): YoutubeDLResponse {
-        Log.i(
-            TAG,
-            "YT_DLP_DIAGNOSTIC version=$activeVersion route=${route.orEmpty()} proxy=${proxy.orEmpty()} extractor=${extractor.orEmpty()} finalUrl=${finalUrl.orEmpty()}"
-        )
+        val diagnostic = "YT_DLP_DIAGNOSTIC version=${DownloadDiagnostics.safeLabel(activeVersion)} " +
+            "sha256=$activeSha256 ffmpegInitialized=$ffmpegInitialized " +
+            "route=${DownloadDiagnostics.safeLabel(route)} proxyConfigured=${!proxy.isNullOrBlank()} " +
+            "extractor=${DownloadDiagnostics.safeLabel(extractor)} host=${DownloadDiagnostics.safeHost(finalUrl)}"
+        Log.i(TAG, diagnostic)
+        AppLogger.i(TAG, diagnostic)
         return execute(
             context = context,
             request = request,
@@ -117,41 +127,66 @@ object YtDlpRuntimeManager {
     private fun initInternal(appContext: Context) {
         state = RuntimeState.INITIALIZING
         initialized = false
+        activeSha256 = "UNKNOWN"
+        ffmpegInitialized = false
         Log.i(TAG, "Initializing YoutubeDL & FFmpeg runtimes...")
 
+        var ffmpegInitAttempted = false
         try {
             YoutubeDL.getInstance().init(appContext)
+            ffmpegInitAttempted = true
             FFmpeg.getInstance().init(appContext)
+            ffmpegInitialized = true
+            val ffmpegStatus = "SC_FFMPEG_INIT status=ok artifactVersion=${BuildConfig.YTDLP_ANDROID_ARTIFACT_VERSION}"
+            Log.i(TAG, ffmpegStatus)
+            AppLogger.i(TAG, ffmpegStatus)
 
             val baseDir = File(appContext.noBackupFilesDir, "youtubedl-android")
             val ytdlpDir = File(baseDir, "yt-dlp")
             val ytdlpBinary = File(ytdlpDir, "yt-dlp")
+            if (!ytdlpDir.exists() && !ytdlpDir.mkdirs()) {
+                throw IllegalStateException("Unable to create the bundled yt-dlp directory")
+            }
+            val rawResId = appContext.resources.getIdentifier("ytdlp", "raw", appContext.packageName)
+            if (rawResId == 0) throw IllegalStateException("Pinned yt-dlp asset is missing")
+            val tempFile = File.createTempFile("yt-dlp_", ".tmp", ytdlpDir)
             try {
-                val rawResId = appContext.resources.getIdentifier("ytdlp", "raw", appContext.packageName)
-                if (rawResId != 0) {
-                    appContext.resources.openRawResource(rawResId).use { input ->
-                        ytdlpDir.mkdirs()
-                        val tempFile = File(ytdlpDir, "yt-dlp.tmp")
-                        tempFile.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                        if (tempFile.length() > 500000L) {
-                            tempFile.setExecutable(true, false)
-                            if (ytdlpBinary.exists()) ytdlpBinary.delete()
-                            tempFile.renameTo(ytdlpBinary)
-                            Log.i(TAG, "Deployed bundled yt-dlp (${ytdlpBinary.length()} bytes)")
-                        } else {
-                            tempFile.delete()
-                        }
-                    }
+                appContext.resources.openRawResource(rawResId).use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Notice on bundled yt-dlp deployment: ${e.message}")
+                if (tempFile.length() <= 500000L || !tempFile.setExecutable(true, false)) {
+                    throw IllegalStateException("Pinned yt-dlp asset could not be deployed")
+                }
+                val stagedSha256 = DownloadDiagnostics.sha256(tempFile)
+                    ?: throw IllegalStateException("Unable to hash the staged yt-dlp runtime")
+                if (!stagedSha256.equals(BuildConfig.YTDLP_BUNDLED_SHA256, ignoreCase = true)) {
+                    throw IllegalStateException("Pinned yt-dlp asset checksum mismatch")
+                }
+                Os.rename(tempFile.absolutePath, ytdlpBinary.absolutePath)
+            } finally {
+                tempFile.delete()
             }
 
-            val ver = queryExactYtDlpVersionInternal(appContext) ?: "2026.08.19"
+            val runtimeSha256 = DownloadDiagnostics.sha256(ytdlpBinary)
+                ?: throw IllegalStateException("Unable to hash the deployed yt-dlp runtime")
+            if (!runtimeSha256.equals(BuildConfig.YTDLP_BUNDLED_SHA256, ignoreCase = true)) {
+                throw IllegalStateException("Pinned yt-dlp runtime checksum mismatch")
+            }
+            activeSha256 = runtimeSha256
+            Log.i(TAG, "SC_YTDLP_CHECKSUM status=verified sha256=$runtimeSha256 bytes=${ytdlpBinary.length()}")
+            AppLogger.i(TAG, "SC_YTDLP_CHECKSUM status=verified sha256=$runtimeSha256 bytes=${ytdlpBinary.length()}")
+
+            val ver = queryExactYtDlpVersionInternal(appContext) ?: "UNKNOWN"
+            if (ver != "UNKNOWN" && ver != BuildConfig.YTDLP_BUNDLED_VERSION) {
+                throw IllegalStateException("Pinned yt-dlp runtime version mismatch")
+            }
             bundledVersion = ver
             activeVersion = ver
+
+            val runtimeStatus = "SC_YTDLP_RUNTIME actualVersion=$ver expectedVersion=${BuildConfig.YTDLP_BUNDLED_VERSION} " +
+                "sha256=$runtimeSha256 versionVerified=${ver != "UNKNOWN"} checksumVerified=true"
+            Log.i(TAG, runtimeStatus)
+            AppLogger.i(TAG, runtimeStatus)
 
             state = RuntimeState.READY
             initialized = true
@@ -162,7 +197,15 @@ object YtDlpRuntimeManager {
         } catch (t: Throwable) {
             initialized = false
             state = RuntimeState.FAILED
-            Log.e(TAG, "Runtime initialization failed: ${t.message}", t)
+            if (ffmpegInitAttempted && !ffmpegInitialized) {
+                val ffmpegFailure = "SC_FFMPEG_INIT status=failed error=${t.javaClass.simpleName}"
+                Log.e(TAG, ffmpegFailure)
+                AppLogger.e(TAG, ffmpegFailure)
+            }
+            val failure = "Runtime initialization failed error=${t.javaClass.simpleName} " +
+                "httpStatuses=${DownloadDiagnostics.httpStatuses(t).joinToString(",")}"
+            Log.e(TAG, failure)
+            AppLogger.e(TAG, failure)
             throw t
         }
     }
@@ -216,11 +259,11 @@ object YtDlpRuntimeManager {
         val executedVer = runCatching {
             val req = YoutubeDLRequest("").apply { addOption("--version") }
             val res = YoutubeDL.getInstance().execute(req)
-            res.out.trim().lines().firstOrNull { it.isNotBlank() }
+            if (res.exitCode == 0) res.out.trim().lines().firstOrNull { it.matches(Regex("[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}.*")) } else null
         }.getOrNull()
         if (!executedVer.isNullOrBlank()) return executedVer
-        val libVer = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
-        if (!libVer.isNullOrBlank() && libVer != "UNKNOWN") return libVer
+        // Stored library preference is not evidence of the executable version.
+        Log.w(TAG, "Unable to verify running yt-dlp version")
         return null
     }
 }

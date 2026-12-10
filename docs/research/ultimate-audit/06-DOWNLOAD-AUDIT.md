@@ -13,13 +13,13 @@
 
 ## yt-dlp reproducibility — consolidated into #109
 
-PR #99 introduced exact version `2026.08.19`, upstream GitHub release asset SHA-256 `1fa6733c…d4d6`, no mutable `latest` fallback, temporary download + digest check + atomic move, and runtime verification/logging. These changes are now in [consolidation PR #109](https://github.com/gxbriel-17/SounDo/pull/109), code head `3b664f5bb619a5164b943a6a5a393030e454315c`; #99 and #100 are closed as superseded. The consolidated head passed 189 unit tests, benchmark build and one synthetic decoder instrumentation test on the authorized API 34 GSI. Gradle again verified the expected yt-dlp SHA. These results do not prove provider end-to-end downloads; keep #98 open. Compare the published release manifest digest when deliberately rotating the pinned version.
+PR #99 introduced exact version `2026.08.19`, upstream GitHub release asset SHA-256 `1fa6733c…d4d6`, no mutable `latest` fallback, temporary download + digest check + atomic move, and runtime verification/logging. #99 and #100 were closed as superseded, not merged; therefore their fixes were not shipped by those PRs. Selected changes are carried by [consolidation PR #109](https://github.com/gxbriel-17/SounDo/pull/109). Its original checks (189 unit tests, benchmark build and one synthetic decoder instrumentation test on API 34) predate the current master. After merging #110/#106 into its feature branch, `:app:compileDebugKotlin` and `:app:testDebugUnitTest` pass locally; the updated benchmark build and CI remain to finish before #109 can merge. Gradle verified the expected yt-dlp SHA during the local build. These checks do not prove provider end-to-end downloads; keep #98 open. Compare the published release manifest digest when deliberately rotating the pinned version.
 
 ## Additional exact code risks / work already in progress
 
 * `PlaylistDownloadOrchestrator.metadataFor` calls an in-flight metadata Job's `.join()` before its own `METADATA_TIMEOUT_MS` block (`#67`); underlying prefetch currently has a 30s timeout, so this is not proven infinite, but the waiter's deadline does not bound the join. Wrap the wait in the same explicit remaining deadline and test cancellation/session replacement.
 * `sessionRouteOrFallback` currently returns the passed route unchanged. The method name suggests recovery but no alternate is selected. Verify intended semantics with #67; do not add unproven network retries.
-* PR #109 is the single open draft for this consolidation; #99/#100 are closed as superseded. The merge retained safe #100 regression coverage and excluded weaker integrity/cancellation/logging/storage changes. Keep #98 open until authorized full-length provider E2E fixtures pass.
+* PR #109 is the open consolidation PR; #99/#100 are closed as superseded, not merged. The branch retains selected integrity fixes and safe #100 regression coverage while excluding weaker integrity/cancellation/logging/storage changes. Keep #98 open until authorized full-length provider E2E fixtures pass. Treat fixes as candidates, not shipped behavior, until #109 merges.
 
 ## Proven upstream patterns
 

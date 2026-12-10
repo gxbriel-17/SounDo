@@ -83,7 +83,10 @@ object SoundCloudTrackRegistry {
     }
 
     fun toSoundCloudMetadata(track: SoundCloudSearchTrack): SoundCloudMetadata {
-        val formats = buildFormatOptions(track.media?.transcodings.orEmpty())
+        val formats = if (track.access.equals("preview", true) || track.access.equals("blocked", true)) emptyList()
+        else buildFormatOptions(track.media?.transcodings.orEmpty().filter {
+            SoundCloudTranscodingSelector.isFullCandidate(it, track.durationMs ?: 0L)
+        })
 
         val displayArtist = track.uploader?.username
             ?.ifBlank { track.publisherMetadata?.artist }
@@ -115,7 +118,9 @@ object SoundCloudTrackRegistry {
     }
 
     private fun buildFormatOptions(transcodings: List<SoundCloudTranscoding>): List<AudioFormatOption> {
-        val sorted = transcodings.sortedByDescending { SoundCloudTranscodingSelector.scoreTranscoding(it) }
+        val sorted = transcodings
+            .filterNot(SoundCloudTranscodingSelector::isSnippet)
+            .sortedByDescending { SoundCloudTranscodingSelector.scoreTranscoding(it) }
         return sorted.mapIndexed { index, tc ->
             val isProg = tc.format.protocol.equals("progressive", ignoreCase = true)
             val ext = if (tc.format.mimeType.contains("mp4", ignoreCase = true)) "m4a"
