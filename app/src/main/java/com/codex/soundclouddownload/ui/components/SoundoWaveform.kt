@@ -9,7 +9,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.dp
 import com.gxbriel.soundo.ui.theme.SoundoColors
 
@@ -50,18 +53,37 @@ internal fun SoundoWaveform(
                 val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
                 val maxHeight = size.height * 0.66f
                 val centerY = size.height * 0.39f
-                val minHeight = (maxHeight * 0.12f).coerceAtLeast(3f)
-                val xs = FloatArray(count) { i -> i * slotWidth + (slotWidth - barWidth) / 2f }
-                val ys = FloatArray(count)
-                val heights = FloatArray(count)
-                val reflectionYs = FloatArray(count)
-                val reflectionHeights = FloatArray(count)
+                val minHeight = (maxHeight * 0.01f).coerceAtLeast(1.dp.toPx())
+                val mainPath = Path()
+                val reflectionPath = Path()
                 for (i in 0 until count) {
-                    val height = (peaks[i].coerceIn(0f, 1f) * maxHeight).coerceAtLeast(minHeight)
-                    heights[i] = height
-                    ys[i] = centerY - height / 2f
-                    reflectionYs[i] = centerY + height / 2f + size.height * 0.035f
-                    reflectionHeights[i] = (height * 0.25f).coerceAtMost(size.height - reflectionYs[i]).coerceAtLeast(0f)
+                    val x = i * slotWidth + (slotWidth - barWidth) / 2f
+                    val raw = peaks[i].coerceIn(0f, 1f)
+                    val normalized = if (raw > 0f) raw.coerceAtLeast(0.01f) else 0.01f
+                    val height = (normalized * maxHeight).coerceAtLeast(minHeight)
+                    val y = centerY - height / 2f
+                    mainPath.addRoundRect(
+                        RoundRect(
+                            left = x,
+                            top = y,
+                            right = x + barWidth,
+                            bottom = y + height,
+                            cornerRadius = corner,
+                        ),
+                    )
+                    val reflY = centerY + height / 2f + size.height * 0.035f
+                    val reflH = (height * 0.25f).coerceAtMost(size.height - reflY).coerceAtLeast(0f)
+                    if (reflH > 0f) {
+                        reflectionPath.addRoundRect(
+                            RoundRect(
+                                left = x,
+                                top = reflY,
+                                right = x + barWidth,
+                                bottom = reflY + reflH,
+                                cornerRadius = corner,
+                            ),
+                        )
+                    }
                 }
                 val playedReflection = playedColor.copy(alpha = 0.16f)
                 val unplayedReflection = unplayedColor.copy(alpha = 0.16f)
@@ -70,25 +92,15 @@ internal fun SoundoWaveform(
 
                 onDrawBehind {
                     val progress = progressFraction.value.coerceIn(0f, 1f)
-                    val activeCount = progress * count
-                    for (i in 0 until count) {
-                        val played = i < activeCount
-                        drawRoundRect(
-                            color = if (played) playedColor else unplayedColor,
-                            topLeft = Offset(xs[i], ys[i]),
-                            size = Size(barWidth, heights[i]),
-                            cornerRadius = corner,
-                        )
-                        if (reflectionHeights[i] > 0f) {
-                            drawRoundRect(
-                                color = if (played) playedReflection else unplayedReflection,
-                                topLeft = Offset(xs[i], reflectionYs[i]),
-                                size = Size(barWidth, reflectionHeights[i]),
-                                cornerRadius = corner,
-                            )
+                    val cursorX = size.width * progress
+                    drawPath(mainPath, unplayedColor)
+                    drawPath(reflectionPath, unplayedReflection)
+                    if (cursorX > 0f) {
+                        clipRect(right = cursorX) {
+                            drawPath(mainPath, playedColor)
+                            drawPath(reflectionPath, playedReflection)
                         }
                     }
-                    val cursorX = size.width * progress
                     drawLine(
                         color = cursorColor,
                         start = Offset(cursorX, size.height * 0.05f),

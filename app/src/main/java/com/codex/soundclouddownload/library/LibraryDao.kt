@@ -34,8 +34,8 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
-    @Query("DELETE FROM tracks WHERE id NOT IN (:ids) AND updatedAt < :scanStartedAtMs")
-    suspend fun deleteTracksNotInScan(ids: List<String>, scanStartedAtMs: Long): Int
+    @Query("DELETE FROM tracks WHERE id IN (:ids) AND updatedAt < :scanStartedAtMs")
+    suspend fun deleteTracksByIdsBeforeScan(ids: List<String>, scanStartedAtMs: Long): Int
 
     @Query("DELETE FROM tracks WHERE updatedAt < :scanStartedAtMs")
     suspend fun deleteTracksNotInEmptyScan(scanStartedAtMs: Long): Int
@@ -51,8 +51,21 @@ interface LibraryDao {
             latestUpdateById[track.id]?.let { it < scanStartedAtMs } ?: true
         }
         if (safeTracks.isNotEmpty()) upsertTracks(safeTracks)
-        return if (trackIds.isEmpty()) deleteTracksNotInEmptyScan(scanStartedAtMs)
-        else deleteTracksNotInScan(trackIds, scanStartedAtMs)
+        if (trackIds.isEmpty()) return deleteTracksNotInEmptyScan(scanStartedAtMs)
+
+        val scannedIdSet = trackIds.toHashSet()
+        val staleIds = latestUpdateById.entries
+            .asSequence()
+            .filter { (id, updatedAt) -> updatedAt < scanStartedAtMs && id !in scannedIdSet }
+            .map { it.key }
+            .toList()
+        if (staleIds.isEmpty()) return 0
+
+        var deleted = 0
+        for (batch in staleIds.chunked(500)) {
+            deleted += deleteTracksByIdsBeforeScan(batch, scanStartedAtMs)
+        }
+        return deleted
     }
 
     @Query("DELETE FROM tracks WHERE id = :trackId")

@@ -7,11 +7,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
@@ -46,6 +48,9 @@ object WaveformRepository {
         fetcher = { _, _ -> null },
     )
     private val localGenerationSemaphore = Semaphore(permits = 1)
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var prewarmJob: Job? = null
     private val client = OkHttpClient.Builder()
         .connectTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -98,28 +103,73 @@ object WaveformRepository {
         return localCache.peek(localCacheKey(trackId, audioUri, peakCount))
     }
 
-    /** Generate peaks from a local file on a low-priority decoder thread; results live for this process only. */
+    fun prewarmLocalWaveform(
+        context: Context,
+        trackId: String,
+        audioUri: Uri,
+        durationMs: Long = 0L,
+        peakCount: Int = WaveformPcmAccumulator.DISPLAY_BARS,
+    ) {
+        if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return
+        val key = localCacheKey(trackId, audioUri, peakCount)
+        if (localCache.peek(key) != null) return
+        val appContext = context.applicationContext
+        prewarmJob?.cancel()
+        prewarmJob = persistScope.launch {
+            loadOrGenerateLocalWaveform(
+                context = appContext,
+                trackId = trackId,
+                audioUri = audioUri,
+                durationMs = durationMs,
+                peakCount = peakCount,
+            )
+        }
+    }
+
+    /** Generate or load persistent SWF2 peaks from a local file on a low-priority decoder thread. */
     suspend fun loadOrGenerateLocalWaveform(
         context: Context,
         trackId: String,
         audioUri: Uri,
         durationMs: Long = 0L,
-        peakCount: Int = WaveformData.DEFAULT_PEAK_COUNT,
+        peakCount: Int = WaveformPcmAccumulator.DISPLAY_BARS,
     ): FloatArray? = withContext(Dispatchers.IO) {
         if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return@withContext null
+        val appContext = context.applicationContext
         val key = localCacheKey(trackId, audioUri, peakCount)
         localCache.peek(key)?.let { return@withContext it }
+
+        val digest = WaveformDiskCache.computeMediaRevisionDigest(appContext, audioUri, durationMs)
+        if (digest != null) {
+            WaveformDiskCache.read(appContext.cacheDir, digest)?.let { cachedProfile ->
+                val peaks = cachedProfile.toDisplayPeaks(peakCount)
+                localCache.put(key, peaks)
+                return@withContext peaks
+            }
+        }
 
         localGenerationSemaphore.acquire()
         try {
             localCache.peek(key)?.let { return@withContext it }
-            val peaks = LocalWaveformGenerator.generate(
-                context.applicationContext,
+            if (digest != null) {
+                WaveformDiskCache.read(appContext.cacheDir, digest)?.let { cachedProfile ->
+                    val peaks = cachedProfile.toDisplayPeaks(peakCount)
+                    localCache.put(key, peaks)
+                    return@withContext peaks
+                }
+            }
+            val profile = LocalWaveformGenerator.generateProfile(
+                appContext,
                 audioUri,
                 durationMs,
-                peakCount,
             ) ?: return@withContext null
+            val peaks = profile.toDisplayPeaks(peakCount)
             localCache.put(key, peaks)
+            if (digest != null) {
+                persistScope.launch {
+                    WaveformDiskCache.write(appContext.cacheDir, digest, profile)
+                }
+            }
             peaks
         } finally {
             localGenerationSemaphore.release()

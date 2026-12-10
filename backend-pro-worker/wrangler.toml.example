@@ -1,0 +1,12 @@
+name = "soundo-pro-yookassa"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "soundo-pro"
+database_id = "REPLACE_AFTER_OWNER_APPROVES_HOSTING"
+migrations_dir = "migrations"
+
+# Do not set a paid plan or add billing. This is a local deployment template only.

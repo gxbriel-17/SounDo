@@ -163,30 +163,26 @@ fun SoundoPlayerControls(
     }
 
     Column(modifier.fillMaxSize().statusBarsPadding().testTag("expanded_player"), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(
+        Box(
             Modifier.fillMaxWidth().height(SoundoPlayerHeaderHeight).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = {
-                SoundoHaptics.gestureEnd(view)
-                onCollapse()
-            }, modifier = Modifier.testTag("player_collapse")) {
+            IconButton(
+                onClick = {
+                    SoundoHaptics.gestureEnd(view)
+                    onCollapse()
+                },
+                modifier = Modifier.align(Alignment.Center).testTag("player_collapse"),
+            ) {
                 Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_collapse), tint = SoundoColors.textPrimary)
             }
-            Text(
-                stringResource(R.string.player_now_playing),
-                modifier = Modifier.weight(1f),
-                style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
-                color = SoundoColors.textSecondary,
-            )
             if (state.queueSize > 0 && state.currentIndex >= 0) {
                 Text(
                     stringResource(R.string.player_queue_position, state.currentIndex + 1, state.queueSize),
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
                     style = SoundoTypography.caption,
                     color = SoundoColors.textMuted,
                 )
             }
-
         }
 
         // The one persistent artwork is drawn above this slot by UnifiedPlayerHost.
@@ -204,7 +200,10 @@ fun SoundoPlayerControls(
             ) {
                 Column {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).height(metadataHeight)) {
+                        Column(
+                            Modifier.weight(1f).heightIn(min = metadataHeight),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Text(
                                 text = track.title,
                                 modifier = Modifier.testTag("player_title"),
@@ -242,22 +241,18 @@ fun SoundoPlayerControls(
                 Column(Modifier.padding(top = 8.dp)) {
                     key(track.id) {
                         val context = LocalContext.current
-                        var waveformPeaks by remember(track.id, track.uri, track.waveformUrl) {
-                            val remoteCached = WaveformRepository.getCachedSync(track.id, track.waveformUrl)
-                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri)
-                            mutableStateOf((remoteCached ?: localCached)?.let(WaveformPeaks::copyOf))
+                        var waveformPeaks by remember(track.id, track.uri) {
+                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri, peakCount = 256)
+                            mutableStateOf(localCached?.let(WaveformPeaks::copyOf))
                         }
-                        LaunchedEffect(track.id, track.uri, track.waveformUrl) {
+                        LaunchedEffect(track.id, track.uri) {
                             if (waveformPeaks == null) {
-                                // Prefer cheap precomputed CDN peaks when available; fall back to local decode.
-                                val remotePeaks = if (WaveformRepository.isAllowedUrl(track.waveformUrl)) {
-                                    WaveformRepository.load(track.id, track.waveformUrl)
-                                } else null
-                                val peaks = remotePeaks ?: WaveformRepository.loadOrGenerateLocalWaveform(
+                                val peaks = WaveformRepository.loadOrGenerateLocalWaveform(
                                     context = context,
                                     trackId = track.id,
                                     audioUri = track.uri,
                                     durationMs = track.durationMs,
+                                    peakCount = 256,
                                 )
                                 waveformPeaks = peaks?.let(WaveformPeaks::copyOf)
                             }
@@ -390,35 +385,39 @@ private fun SoundoPlayerTimeline(
     val displayedPosition = if (dragging) (dragRatio * duration).toLong() else position
     val seekLabel = stringResource(R.string.player_seek)
 
+    val currentDuration by rememberUpdatedState(duration)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+
     if (waveformPeaks != null && !waveformPeaks.isEmpty) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(72.dp)
                 .semantics {
                     contentDescription = seekLabel
                     progressBarRangeInfo = ProgressBarRangeInfo(displayedRatio, 0f..1f)
-                    if (duration > 0L) {
+                    if (currentDuration > 0L) {
                         setProgress { target ->
                             val clamped = target.coerceIn(0f, 1f)
-                            onSeek((clamped * duration).toLong().coerceIn(0L, duration))
+                            currentOnSeek((clamped * currentDuration).toLong().coerceIn(0L, currentDuration))
                             true
                         }
                     }
                 }
                 .testTag("player_seek")
-                .pointerInput(duration) {
-                    if (duration <= 0L) return@pointerInput
+                .pointerInput(Unit) {
                     detectTapGestures { offset ->
+                        val dur = currentDuration
+                        if (dur <= 0L) return@detectTapGestures
                         val tapRatio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         SoundoHaptics.gestureEnd(view)
-                        onSeek((tapRatio * duration).toLong().coerceIn(0L, duration))
+                        currentOnSeek((tapRatio * dur).toLong().coerceIn(0L, dur))
                     }
                 }
-                .pointerInput(duration) {
-                    if (duration <= 0L) return@pointerInput
+                .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
+                            if (currentDuration <= 0L) return@detectHorizontalDragGestures
                             dragging = true
                             val r = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                             dragRatio = r
@@ -427,6 +426,7 @@ private fun SoundoPlayerTimeline(
                             SoundoHaptics.tick(view)
                         },
                         onHorizontalDrag = { change, _ ->
+                            if (!dragging) return@detectHorizontalDragGestures
                             change.consume()
                             val now = SystemClock.uptimeMillis()
                             val r = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -438,9 +438,10 @@ private fun SoundoPlayerTimeline(
                             }
                         },
                         onDragEnd = {
-                            if (dragging) {
+                            val dur = currentDuration
+                            if (dragging && dur > 0L) {
                                 SoundoHaptics.gestureEnd(view)
-                                onSeek((dragRatio * duration).toLong().coerceIn(0L, duration))
+                                currentOnSeek((dragRatio * dur).toLong().coerceIn(0L, dur))
                             }
                             dragging = false
                         },

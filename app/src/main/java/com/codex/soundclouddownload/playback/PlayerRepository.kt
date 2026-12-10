@@ -14,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.SettingsRepository
+import com.gxbriel.soundo.StartupTrace
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -135,6 +136,7 @@ object PlayerRepository {
                 }
             })
             .buildAsync()
+        val connectTraceCookie = StartupTrace.beginAsync("SounDo:Media3.ConnectAndRestore")
         future.addListener(
             {
                 scope.launch {
@@ -163,6 +165,7 @@ object PlayerRepository {
                         AppLogger.e(TAG, "PLAYER_CONTROLLER_CONNECT_FAILED", e)
                     } finally {
                         connecting = false
+                        StartupTrace.endAsync("SounDo:Media3.ConnectAndRestore", connectTraceCookie)
                     }
                 }
             },
@@ -351,9 +354,16 @@ object PlayerRepository {
         _playerProgressState.value = PlayerProgressState()
     }
 
+    @Volatile
+    private var pendingSeekTargetMs: Long = -1L
+    @Volatile
+    private var pendingSeekUntilMs: Long = 0L
+
     fun seekTo(positionMs: Long) {
         val targetPos = positionMs.coerceAtLeast(0L)
         val player = controller ?: return
+        pendingSeekTargetMs = targetPos
+        pendingSeekUntilMs = android.os.SystemClock.elapsedRealtime() + 600L
         player.seekTo(targetPos)
         _state.update { it.copy(positionMs = targetPos) }
         _playerProgressState.update { it.copy(positionMs = targetPos) }
@@ -803,6 +813,19 @@ object PlayerRepository {
                     positionMs = posMs,
                 )
             }
+            val rawPosMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            val effectivePosMs = if (pendingSeekTargetMs >= 0L && nowMs < pendingSeekUntilMs) {
+                if (kotlin.math.abs(rawPosMs - pendingSeekTargetMs) <= 1_000L) {
+                    pendingSeekTargetMs = -1L
+                    rawPosMs
+                } else {
+                    pendingSeekTargetMs
+                }
+            } else {
+                pendingSeekTargetMs = -1L
+                rawPosMs
+            }
             val durMs = runCatching { player.duration.takeIf { it > 0 } }.getOrNull() ?: track?.durationMs ?: 0L
             val bufMs = runCatching { player.bufferedPosition.coerceAtLeast(0L) }.getOrDefault(0L)
 
@@ -815,7 +838,7 @@ object PlayerRepository {
             }
 
             val nextProgressState = PlayerProgressState(
-                positionMs = posMs,
+                positionMs = effectivePosMs,
                 durationMs = durMs,
                 bufferedPositionMs = bufMs,
             )
@@ -826,7 +849,7 @@ object PlayerRepository {
             _state.value = PlayerUiState(
                 currentTrack = track,
                 isPlaying = isPlaying,
-                positionMs = posMs,
+                positionMs = effectivePosMs,
                 durationMs = durMs,
                 queueSize = queue.size,
                 currentIndex = index,

@@ -146,6 +146,9 @@ object StorageManager {
                 throw SoundCloudException(SoundCloudError.StorageError("Ошибка сохранения аудио: ${e.message}"))
             }
         } else {
+            if (context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                throw SoundCloudException(SoundCloudError.StorageError("Для сохранения музыки требуется разрешение на запись во внешнее хранилище"))
+            }
             val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
             val scDir = File(musicDir, SOUNDCLOUD_DIR).apply { mkdirs() }
             val destFile = uniqueFile(scDir, cleanName)

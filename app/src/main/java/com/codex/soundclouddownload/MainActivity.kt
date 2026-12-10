@@ -1,4 +1,4 @@
-﻿package com.gxbriel.soundo
+package com.gxbriel.soundo
 
 import android.Manifest
 import android.app.Activity
@@ -7,16 +7,19 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -26,7 +29,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -37,6 +42,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -79,6 +85,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import ru.yoomoney.sdk.kassa.payments.Checkout
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.Amount
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentParameters
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.SavePaymentMethod
+import java.math.BigDecimal
+import java.util.Currency
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -95,6 +110,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
@@ -144,9 +161,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -167,6 +188,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -175,6 +197,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -182,6 +205,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -195,6 +219,9 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.runtime.withFrameNanos
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.gxbriel.soundo.R
@@ -233,6 +260,9 @@ import com.gxbriel.soundo.library.toPlayableTrack
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.NetworkFingerprint
 import com.gxbriel.soundo.network.SoundCloudCalibrationManager
+import com.gxbriel.soundo.permissions.PermissionCapability
+import com.gxbriel.soundo.permissions.PermissionCoordinator
+import com.gxbriel.soundo.permissions.PermissionDecision
 import com.gxbriel.soundo.network.SoundCloudProfileRepository
 import com.gxbriel.soundo.playback.PlayableTrack
 import com.gxbriel.soundo.playback.PlayerRepository
@@ -338,12 +368,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         trace("SounDo:MainOnStartConnect") {
-            PlayerRepository.connect(this)
+            StartupCoordinator.connectForWarmStart(this)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         trace("SounDo:MainOnCreate") {
+            installSplashScreen()
             super.onCreate(savedInstanceState)
             consumeSharedText(intent)
             lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
@@ -374,9 +405,62 @@ class MainActivity : AppCompatActivity() {
 @OptIn(
     androidx.compose.material3.ExperimentalMaterial3Api::class,
 )
+private val LocalIsTabActiveState = compositionLocalOf<State<Boolean>?> { null }
+
 @Composable
+private fun TabScopedBackHandler(
+    enabled: Boolean,
+    onBack: () -> Unit,
+) {
+    val activeState = LocalIsTabActiveState.current
+    val isActive = activeState?.value ?: true
+    BackHandler(enabled = isActive && enabled, onBack = onBack)
+}
+
+@Composable
+private fun TabSlot(
+    activeState: State<Boolean>,
+    content: @Composable () -> Unit,
+) {
+    val transition = updateTransition(activeState.value, label = "tabSlotTransition")
+    val progress by transition.animateFloat(
+        transitionSpec = { tween(if (targetState) 220 else 180) },
+        label = "tabSlotProgress",
+    ) { active -> if (active) 1f else 0f }
+    val targetActive = transition.targetState
+    val shouldRemainLaidOut = transition.currentState || targetActive || transition.isRunning
+    val offsetFraction = if (targetActive) 1f - progress else -progress
+    val slotModifier = if (shouldRemainLaidOut) {
+        Modifier
+            .graphicsLayer {
+                alpha = progress
+                translationX = size.width * offsetFraction / 14f
+            }
+            .zIndex(if (targetActive) 1f else 0f)
+    } else {
+        HiddenTabModifier
+    }
+    CompositionLocalProvider(LocalIsTabActiveState provides activeState) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(slotModifier)
+                .then(if (targetActive) Modifier else Modifier.clearAndSetSemantics {}),
+        ) {
+            content()
+        }
+    }
+}
+
+private val HiddenTabModifier: Modifier = Modifier
+    .layout { _, _ -> layout(0, 0) {} }
+    .clearAndSetSemantics {}
+
+@Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun SoundoApp() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val languageState = SettingsRepository.language(context).collectAsState(initial = null)
     val persistedThemeState = SettingsRepository.theme(context).collectAsState(initial = null)
@@ -400,32 +484,240 @@ private fun SoundoApp() {
         SoundoSystemBars()
         var selectedTab by rememberSaveable { mutableStateOf(AppTab.Download) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
+        var permissionRequestInFlight by rememberSaveable { mutableStateOf(false) }
+        var permissionRefresh by remember { mutableIntStateOf(0) }
+        var permissionPromptCapability by rememberSaveable { mutableStateOf<PermissionCapability?>(null) }
+        var permissionSettingsCapability by rememberSaveable { mutableStateOf<PermissionCapability?>(null) }
+        var showSettingsNetworkLab by rememberSaveable { mutableStateOf(false) }
+
         var showProDialog by rememberSaveable { mutableStateOf(false) }
         val proStatus by com.gxbriel.soundo.pro.ProEntitlementRepository.status.collectAsState()
+        val proInitialized by com.gxbriel.soundo.pro.ProEntitlementRepository.initialized.collectAsState()
         val isProActive = proStatus is com.gxbriel.soundo.pro.ProLicenseStatus.Pro
+        val proScope = rememberCoroutineScope()
+        var proOrder by remember { mutableStateOf<com.gxbriel.soundo.pro.YooKassaOrder?>(null) }
+        var recoveryCode by rememberSaveable { mutableStateOf<String?>(null) }
+        var confirmationRequest by remember { mutableStateOf<com.gxbriel.soundo.pro.YooKassaResult?>(null) }
+        var lastConfirmationUrl by rememberSaveable { mutableStateOf<String?>(null) }
+        val permissionRefreshSnapshot = permissionRefresh
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    permissionRequestInFlight = false
+                    permissionRefresh++
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        val audioLibraryPermissionGranted = remember(context, permissionRefreshSnapshot) {
+            PermissionCoordinator.isGranted(context, PermissionCapability.AUDIO_LIBRARY)
+        }
+        val downloadStoragePermissionGranted = remember(context, permissionRefreshSnapshot) {
+            PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_STORAGE)
+        }
+        val downloadNotificationsGranted = remember(context, permissionRefreshSnapshot) {
+            PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_NOTIFICATIONS)
+        }
+
+        val confirmationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            proScope.launch {
+                var waitMs = 700L
+                repeat(8) {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
+                    }.getOrNull()
+                    if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
+                        confirmationRequest = result
+                        return@launch
+                    }
+                    if (com.gxbriel.soundo.pro.ProEntitlementRepository.isProActive || result?.status == "canceled") return@launch
+                    delay(waitMs)
+                    waitMs = (waitMs * 2).coerceAtMost(8_000L)
+                }
+            }
+        }
+        val tokenizationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val tokenization = if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                runCatching { Checkout.createTokenizationResult(result.data!!) }.getOrNull()
+            } else null
+            val order = proOrder
+            if (tokenization == null || order == null) {
+                com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+            } else {
+                proScope.launch {
+                    val payment = runCatching {
+                        withContext(Dispatchers.IO) {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.submitPayment(context, order, tokenization.paymentToken)
+                        }
+                    }.getOrNull()
+                    if (payment?.confirmationUrl != null) confirmationRequest = payment
+                    else if (payment?.status == "pending") {
+                        var waitMs = 900L
+                        repeat(8) {
+                            delay(waitMs)
+                            val status = runCatching {
+                                withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
+                            }.getOrNull()
+                            if (status?.confirmationUrl != null && status.confirmationUrl != lastConfirmationUrl) {
+                                confirmationRequest = status
+                                return@launch
+                            }
+                            if (com.gxbriel.soundo.pro.ProEntitlementRepository.isProActive || status?.status == "canceled") return@launch
+                            waitMs = (waitMs * 2).coerceAtMost(8_000L)
+                        }
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(proInitialized) {
+            if (proInitialized) {
+                recoveryCode = withContext(Dispatchers.IO) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.recoveryCode(context)
+                }
+                val resumed = runCatching {
+                    withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
+                }.getOrNull()
+                if (resumed?.confirmationUrl != null) confirmationRequest = resumed
+            }
+        }
+
+        LaunchedEffect(confirmationRequest) {
+            val request = confirmationRequest ?: return@LaunchedEffect
+            val type = when (request.paymentMethodType?.lowercase()) {
+                "sberbank" -> PaymentMethodType.SBERBANK
+                "sbp" -> PaymentMethodType.SBP
+                "yoo_money" -> PaymentMethodType.YOO_MONEY
+                else -> PaymentMethodType.BANK_CARD
+            }
+            val activity = context as? Activity ?: return@LaunchedEffect
+            confirmationRequest = null
+            lastConfirmationUrl = request.confirmationUrl
+            val confirmationUrl = request.confirmationUrl ?: return@LaunchedEffect
+            val confirmationIntent = runCatching {
+                Checkout.createConfirmationIntent(
+                    activity,
+                    confirmationUrl,
+                    type,
+                    BuildConfig.YOOKASSA_CLIENT_KEY,
+                    BuildConfig.YOOKASSA_SHOP_ID,
+                )
+            }.getOrNull() ?: return@LaunchedEffect
+            confirmationLauncher.launch(confirmationIntent)
+        }
         var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
         var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
-        val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
+        val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            permissionRequestInFlight = false
+            permissionRefresh++
+            val audioPermission = PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION.SDK_INT).firstOrNull()
+            if (audioPermission != null && result[audioPermission] == true) {
                 LibraryRepository.syncFromStorageAsync(context, force = true)
+            }
+            val denied = result.entries.firstOrNull { !it.value }
+            val deniedCapability = denied?.key?.let { PermissionCoordinator.capabilityForPermission(it, Build.VERSION.SDK_INT) }
+            if (denied != null && deniedCapability != null) {
+                val activity = context as? Activity
+                val decision = PermissionCoordinator.requestDecision(
+                    granted = false,
+                    attempts = PermissionCoordinator.attempts(context, denied.key),
+                    shouldShowRationale = activity?.shouldShowRequestPermissionRationale(denied.key) == true,
+                )
+                permissionPromptCapability = when (decision) {
+                    PermissionDecision.SHOW_RATIONALE, PermissionDecision.OPEN_SETTINGS -> deniedCapability
+                    else -> null
+                }
+            }
+        }
+
+        fun launchPermissionRequest(permissions: Collection<String>) {
+            val missing = PermissionCoordinator.missing(context, permissions)
+            if (missing.isEmpty()) {
+                permissionRefresh++
+                return
+            }
+            if (permissionRequestInFlight) return
+            PermissionCoordinator.recordRequest(context, missing)
+            permissionRequestInFlight = true
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+
+        fun requestCapability(capability: PermissionCapability) {
+            val permissions = PermissionCoordinator.permissionsFor(capability, Build.VERSION.SDK_INT)
+            if (permissions.isEmpty()) {
+                if (capability == PermissionCapability.DOWNLOAD_NOTIFICATIONS &&
+                    PermissionCoordinator.shouldOpenNotificationSettings(
+                        runtimePermissionSatisfied = true,
+                        notificationsEnabled = PermissionCoordinator.isGranted(context, capability),
+                    )
+                ) {
+                    runCatching { context.startActivity(PermissionCoordinator.notificationSettingsIntent(context)) }
+                }
+                return
+            }
+            val missing = PermissionCoordinator.missing(context, permissions)
+            if (missing.isEmpty()) {
+                permissionRefresh++
+                if (capability == PermissionCapability.AUDIO_LIBRARY) {
+                    LibraryRepository.syncFromStorageAsync(context, force = true)
+                } else if (capability == PermissionCapability.DOWNLOAD_NOTIFICATIONS &&
+                    PermissionCoordinator.shouldOpenNotificationSettings(
+                        runtimePermissionSatisfied = true,
+                        notificationsEnabled = PermissionCoordinator.isGranted(context, capability),
+                    )
+                ) {
+                    runCatching { context.startActivity(PermissionCoordinator.notificationSettingsIntent(context)) }
+                }
+                return
+            }
+            val activity = context as? Activity
+            val permission = missing.first()
+            when (
+                PermissionCoordinator.requestDecision(
+                    granted = false,
+                    attempts = PermissionCoordinator.attempts(context, permission),
+                    shouldShowRationale = activity?.shouldShowRequestPermissionRationale(permission) == true,
+                )
+            ) {
+                PermissionDecision.REQUEST -> launchPermissionRequest(missing)
+                PermissionDecision.SHOW_RATIONALE, PermissionDecision.OPEN_SETTINGS -> permissionPromptCapability = capability
+                else -> Unit
+            }
+        }
+
+        DisposableEffect(view, context) {
+            var reported = false
+            lateinit var listener: ViewTreeObserver.OnPreDrawListener
+            listener = ViewTreeObserver.OnPreDrawListener {
+                if (!reported) {
+                    reported = true
+                    view.post { StartupCoordinator.onFirstInteractiveFrame(context) }
+                    if (view.viewTreeObserver.isAlive) {
+                        view.viewTreeObserver.removeOnPreDrawListener(listener)
+                    }
+                }
+                true
+            }
+            view.viewTreeObserver.addOnPreDrawListener(listener)
+            onDispose {
+                if (view.viewTreeObserver.isAlive) {
+                    view.viewTreeObserver.removeOnPreDrawListener(listener)
+                }
             }
         }
 
         LaunchedEffect(Unit) {
             withFrameNanos { }
-            trace("SounDo:StartupConnect") {
-                PlayerRepository.connect(context)
-                LibraryRepository.syncFromStorageAsync(context, force = true)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED
-            ) {
-                audioPermissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
-            }
+            val firstRunMissing = PermissionCoordinator.firstLaunchPermissions(Build.VERSION.SDK_INT)
+                .filter { PermissionCoordinator.attempts(context, it) == 0 }
+                .let { PermissionCoordinator.missing(context, it) }
+            if (firstRunMissing.isNotEmpty()) launchPermissionRequest(firstRunMissing)
         }
 
         LaunchedEffect(selectedTab) {
             if (selectedTab == AppTab.Library) {
+                delay(260)
                 LibraryRepository.syncFromStorageAsync(context)
             }
         }
@@ -446,7 +738,14 @@ private fun SoundoApp() {
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
                 modifier = Modifier.fillMaxSize(),
             )
+            var hasVisitedLibraryBanner by rememberSaveable { mutableStateOf(false) }
+            if (selectedTab == AppTab.Library) {
+                hasVisitedLibraryBanner = true
+            }
             Scaffold(
+                modifier = Modifier.graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
                 containerColor = Color.Transparent,
                 bottomBar = {
                         Column(
@@ -462,44 +761,85 @@ private fun SoundoApp() {
                         ) {
                             SoundoBottomNavigationBar(
                                 selectedIndex = if (selectedTab == AppTab.Download) 0 else 1,
-                                onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
+                                onSelect = {
+                                    selectedTab = if (it == 0) AppTab.Download else AppTab.Library
+                                    if (selectedTab == AppTab.Library) requestCapability(PermissionCapability.AUDIO_LIBRARY)
+                                },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
-                            when (selectedTab) {
-                                AppTab.Download -> {
-                                    AdBannerHost(
-                                        placement = AdPlacement.MainBanner,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                AppTab.Library -> {
+                            if (proInitialized && !isProActive) {
+                                AdBannerHost(
+                                    placement = AdPlacement.MainBanner,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    active = selectedTab == AppTab.Download,
+                                )
+                                if (hasVisitedLibraryBanner) {
                                     AdBannerHost(
                                         placement = AdPlacement.LibraryBanner,
                                         modifier = Modifier.fillMaxWidth(),
+                                        active = selectedTab == AppTab.Library,
                                     )
                                 }
                             }
                         }
                 },
             ) { padding ->
+                var hasVisitedLibrary by rememberSaveable { mutableStateOf(false) }
+                if (selectedTab == AppTab.Library) {
+                    hasVisitedLibrary = true
+                }
+                LaunchedEffect(Unit) {
+                    if (!hasVisitedLibrary) {
+                        delay(350)
+                        hasVisitedLibrary = true
+                    }
+                }
+                val isDownloadActive = remember { derivedStateOf { selectedTab == AppTab.Download } }
+                val isLibraryActive = remember { derivedStateOf { selectedTab == AppTab.Library } }
+                val openSettings = remember { { showSettings = true } }
+                val openPro = remember { { showProDialog = true } }
+                val openPlayer = remember { { playerPresentation = PlayerPresentationState.EXPANDED } }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding),
                 ) {
-                    when (selectedTab) {
-                        AppTab.Download -> DownloadScreen(
-                            onSettingsClick = { showSettings = true },
+                    TabSlot(activeState = isDownloadActive) {
+                        DownloadScreen(
+                            onSettingsClick = openSettings,
+                            onRequestPermission = { capability -> requestCapability(capability) },
+                            audioLibraryPermissionGranted = audioLibraryPermissionGranted,
+                            downloadStoragePermissionGranted = downloadStoragePermissionGranted,
+                            permissionRefresh = permissionRefreshSnapshot,
                             isProActive = isProActive,
-                            onProClick = { showProDialog = true },
-                        )
-                        AppTab.Library -> LibraryScreen(
-                            onSettingsClick = { showSettings = true },
-                            isProActive = isProActive,
-                            onProClick = { showProDialog = true },
-                            onOpenPlayer = { playerPresentation = PlayerPresentationState.EXPANDED },
+                            onProClick = openPro,
                         )
                     }
+                    if (hasVisitedLibrary) {
+                        TabSlot(activeState = isLibraryActive) {
+                            LibraryScreen(
+                                onSettingsClick = openSettings,
+                                onRequestAudioAccess = { requestCapability(PermissionCapability.AUDIO_LIBRARY) },
+                                audioAccessGranted = audioLibraryPermissionGranted,
+                                permissionRefresh = permissionRefreshSnapshot,
+                                isProActive = isProActive,
+                                onProClick = openPro,
+                                onOpenPlayer = openPlayer,
+                            )
+                        }
+                    }
+                    com.gxbriel.soundo.ui.components.SoundoStaticHeaderActions(
+                        isProActive = isProActive,
+                        onProClick = openPro,
+                        onSettingsClick = openSettings,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(
+                                top = SoundoSpacing.headerTopGap + SoundoSpacing.s,
+                                end = SoundoSpacing.outerHorizontal,
+                            )
+                            .zIndex(4f),
+                    )
                 }
             }
 
@@ -515,19 +855,121 @@ private fun SoundoApp() {
                 language = language,
                 themeMode = themeMode,
                 isProActive = isProActive,
+                audioAccessGranted = audioLibraryPermissionGranted,
+                downloadStorageGranted = downloadStoragePermissionGranted,
+                notificationsGranted = downloadNotificationsGranted,
+                onRequestPermission = { capability -> requestCapability(capability) },
                 onOpenPro = {
                     showSettings = false
                     showProDialog = true
+                },
+                onOpenNetworkLab = {
+                    showSettings = false
+                    showSettingsNetworkLab = true
                 },
                 onDismiss = { showSettings = false },
             )
         }
 
+        val promptCapability = permissionPromptCapability
+        if (promptCapability != null) {
+            val title = when (promptCapability) {
+                PermissionCapability.AUDIO_LIBRARY -> "Доступ к музыке"
+                PermissionCapability.DOWNLOAD_STORAGE -> "Доступ для сохранения"
+                PermissionCapability.DOWNLOAD_NOTIFICATIONS -> "Уведомления о загрузке"
+            }
+            val message = when (promptCapability) {
+                PermissionCapability.AUDIO_LIBRARY -> "Разрешение нужно, чтобы показывать музыку, уже сохранённую на устройстве. Ваши загруженные в СаунДо треки останутся доступны и без него."
+                PermissionCapability.DOWNLOAD_STORAGE -> "На этой версии Android разрешение нужно для сохранения скачанных треков в общую музыку устройства."
+                PermissionCapability.DOWNLOAD_NOTIFICATIONS -> "Разрешите уведомления, чтобы видеть ход загрузок. Это не влияет на скачивание."
+            }
+            AlertDialog(
+                onDismissRequest = { permissionPromptCapability = null },
+                title = { Text(title) },
+                text = { Text(message) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        permissionPromptCapability = null
+                        val permission = PermissionCoordinator.permissionsFor(promptCapability, Build.VERSION.SDK_INT).firstOrNull()
+                        val activity = context as? Activity
+                        if (permission != null && activity?.shouldShowRequestPermissionRationale(permission) == true) {
+                            launchPermissionRequest(listOf(permission))
+                        } else {
+                            permissionSettingsCapability = promptCapability
+                            val intent = if (promptCapability == PermissionCapability.DOWNLOAD_NOTIFICATIONS) {
+                                PermissionCoordinator.notificationSettingsIntent(context)
+                            } else PermissionCoordinator.appSettingsIntent(context)
+                            runCatching { context.startActivity(intent) }
+                        }
+                    }) { Text("Открыть настройки") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { permissionPromptCapability = null }) { Text("Позже") }
+                },
+            )
+        }
+        if (showSettingsNetworkLab) {
+            ModalBottomSheet(
+                onDismissRequest = { showSettingsNetworkLab = false },
+                containerColor = MaterialTheme.colorScheme.background,
+                dragHandle = null,
+            ) {
+                SoundoSystemBars()
+                NetworkLabScreen(
+                    context = context,
+                    onDismiss = { showSettingsNetworkLab = false },
+                )
+            }
+
+        }
+
         if (showProDialog) {
             com.gxbriel.soundo.ui.components.SoundoProDialog(
                 status = proStatus,
-                onBuyClick = { com.gxbriel.soundo.pro.ProEntitlementRepository.requestPurchase() },
-                onRestoreClick = { com.gxbriel.soundo.pro.ProEntitlementRepository.requestRestore() },
+                recoveryCode = recoveryCode,
+                onCheckPaymentClick = {
+                    proScope.launch {
+                        lastConfirmationUrl = null
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
+                        }.getOrNull()
+                        if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) confirmationRequest = result
+                    }
+                },
+                onBuyClick = {
+                    proScope.launch {
+                        val activity = context as? Activity ?: return@launch
+                        val session = withContext(Dispatchers.IO) {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.preparePurchase(context)
+                        } ?: return@launch
+                        proOrder = session.order
+                        recoveryCode = session.recoveryCode
+                        if (session.existingResult?.status == "pending") {
+                            session.existingResult.confirmationUrl?.let { confirmationRequest = session.existingResult }
+                            return@launch
+                        }
+                        val params = PaymentParameters(
+                            amount = Amount(BigDecimal("99.00"), Currency.getInstance("RUB")),
+                            title = context.getString(R.string.pro_title),
+                            subtitle = context.getString(R.string.pro_one_time_caption),
+                            clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
+                            shopId = BuildConfig.YOOKASSA_SHOP_ID,
+                            savePaymentMethod = SavePaymentMethod.OFF,
+                        )
+                        tokenizationLauncher.launch(Checkout.createTokenizeIntent(activity, params))
+                    }
+                },
+                onRestoreClick = { code ->
+                    proScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.requestRestore(context, code)
+                        }
+                        recoveryCode = code.trim().uppercase()
+                        if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
+                            confirmationRequest = result
+                        }
+                    }
+                },
                 onDismiss = {
                     com.gxbriel.soundo.pro.ProEntitlementRepository.clearNotice()
                     showProDialog = false
@@ -567,6 +1009,10 @@ private object DownloadScreenState {
 @Composable
 private fun DownloadScreen(
     onSettingsClick: () -> Unit,
+    onRequestPermission: (PermissionCapability) -> Unit,
+    audioLibraryPermissionGranted: Boolean,
+    downloadStoragePermissionGranted: Boolean,
+    permissionRefresh: Int,
     isProActive: Boolean = false,
     onProClick: (() -> Unit)? = null,
 ) {
@@ -599,23 +1045,17 @@ private fun DownloadScreen(
     var showNetworkLab by rememberSaveable { mutableStateOf(false) }
     var currentNetworkProfileId by remember { mutableStateOf<String?>(null) }
     val calibrationState by SoundCloudCalibrationManager.state.collectAsState()
-    val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            LibraryRepository.syncFromStorageAsync(context, force = true)
-        } else {
-            android.widget.Toast.makeText(
-                context,
-                context.getString(R.string.audio_access_required),
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
-        }
+    fun requestDownloadNotificationPermission() {
+        onRequestPermission(PermissionCapability.DOWNLOAD_NOTIFICATIONS)
     }
 
-    fun ensureAudioLibraryReady(): Boolean {
-        if (hasAudioLibraryPermission(context)) return true
-        audioPermissionLauncher.launch(audioLibraryPermissionName())
+    fun ensureDownloadStorageReady(): Boolean {
+        if (PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_STORAGE)) return true
+        onRequestPermission(PermissionCapability.DOWNLOAD_STORAGE)
         return false
     }
+
+    fun ensureAudioLibraryReady(): Boolean = ensureDownloadStorageReady()
 
     var clipboardScUrl by remember { mutableStateOf<String?>(null) }
     var dismissedClipboardUrl by rememberSaveable { mutableStateOf<String?>(null) }
@@ -747,7 +1187,7 @@ private fun DownloadScreen(
         searchResults = emptyList()
     }
 
-    BackHandler(enabled = isSearchActive && !isDownloading) {
+    TabScopedBackHandler(enabled = isSearchActive && !isDownloading) {
         input = ""
         resetSearchToIdle()
     }
@@ -774,12 +1214,28 @@ private fun DownloadScreen(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val configuration = LocalConfiguration.current
+    var measuredWidth by remember { mutableStateOf(configuration.screenWidthDp.dp) }
+    var measuredHeight by remember {
+        mutableStateOf((configuration.screenHeightDp - 140).coerceAtLeast(360).dp)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                val newW = with(density) { size.width.toDp() }
+                val newH = with(density) { size.height.toDp() }
+                if (newW != measuredWidth) measuredWidth = newW
+                if (newH != measuredHeight) measuredHeight = newH
+            },
+    ) {
+        val maxWidth = measuredWidth
+        val maxHeight = measuredHeight
         val capsuleHeight = 54.dp
         val dockedTop = SoundoSpacing.headerTopGap + 60.dp
-        // Scaffold's imePadding() moves the bottom bar above the keyboard and
-        // shrinks this BoxWithConstraints. Keep the hero anchor locked while
-        // the IME is open, while still adapting to non-IME height changes.
+        // Keep the hero anchor locked while the IME is open, while still
+        // adapting to non-IME height changes.
         val imeBottomPx = WindowInsets.ime.getBottom(density)
         var stableViewportHeight by remember(maxWidth) { mutableStateOf(maxHeight) }
         if (imeBottomPx == 0 && maxHeight != stableViewportHeight && maxHeight >= stableViewportHeight * 0.85f) {
@@ -797,11 +1253,8 @@ private fun DownloadScreen(
             if (active) dockedTop else idleTop
         }
 
-        // Top minimal brand header
+        // Top minimal brand header (actions are hosted statically in MainActivity)
         SoundoHeroHeader(
-            onSettingsClick = onSettingsClick,
-            isProActive = isProActive,
-            onProClick = onProClick,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = SoundoSpacing.headerTopGap)
@@ -1083,6 +1536,7 @@ private fun DownloadScreen(
                     onDownloadClick = {
                         if (quickQueueIds.contains(result.id) || quickDownloadedIds.contains(result.id)) return@SearchResultItem
                         if (!ensureAudioLibraryReady()) return@SearchResultItem
+                        requestDownloadNotificationPermission()
                         quickQueueIds = quickQueueIds + result.id
                         scope.launch {
                             try {
@@ -1137,6 +1591,7 @@ private fun DownloadScreen(
                     progress = progress,
                     onDownload = {
                         if (!ensureAudioLibraryReady()) return@PlaylistPreviewCard
+                        requestDownloadNotificationPermission()
                         scope.launch {
                             isDownloading = true
                             isPaused = false
@@ -1176,6 +1631,7 @@ private fun DownloadScreen(
                     },
                     onRetryFailed = {
                         if (!ensureAudioLibraryReady()) return@PlaylistPreviewCard
+                        requestDownloadNotificationPermission()
                         scope.launch {
                             isDownloading = true
                             isPaused = false
@@ -1209,6 +1665,7 @@ private fun DownloadScreen(
                     onDismiss = { metadata = null },
                     onDownload = {
                         if (!ensureAudioLibraryReady()) return@SoundoTrackResultCard
+                        requestDownloadNotificationPermission()
                         scope.launch {
                             isDownloading = true
                             error = null
@@ -1286,6 +1743,7 @@ private fun DownloadScreen(
             )
         }
     }
+
 }
 
 @Composable
@@ -1995,6 +2453,9 @@ private fun PlaylistTrackRow(
 @Composable
 private fun LibraryScreen(
     onSettingsClick: () -> Unit,
+    onRequestAudioAccess: () -> Unit,
+    audioAccessGranted: Boolean,
+    permissionRefresh: Int,
     isProActive: Boolean,
     onProClick: () -> Unit,
     onOpenPlayer: () -> Unit,
@@ -2006,6 +2467,7 @@ private fun LibraryScreen(
     val playlists by LibraryRepository.observePlaylists(context).collectAsState(initial = emptyList())
     val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
+    var isPlaylistsGrid by rememberSaveable { mutableStateOf(false) }
     var sortOrder by rememberSaveable { mutableStateOf(TrackSortOrder.DATE_DESC) }
     var showSortMenu by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -2035,9 +2497,30 @@ private fun LibraryScreen(
         playlistTracks = LibraryRepository.playlistTracks(context, playlist.id)
     }
 
-    val filteredTracks = remember(trackModels, query, tab, sortOrder) {
-        trace("SounDo:LibraryFilterSort") {
-            if (tab == LibraryTab.Tracks) {
+    val filteredTracks by androidx.compose.runtime.produceState(
+        initialValue = if (tab == LibraryTab.Tracks && trackModels.size <= 30) {
+            val base = trackModels.filter {
+                query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
+            }
+            when (sortOrder) {
+                TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
+                TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
+                TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+                TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+                TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
+            }
+        } else emptyList(),
+        trackModels,
+        query,
+        tab,
+        sortOrder,
+    ) {
+        if (tab != LibraryTab.Tracks) {
+            value = emptyList()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            trace("SounDo:LibraryFilterSort") {
                 val base = trackModels.filter {
                     query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
                 }
@@ -2048,17 +2531,23 @@ private fun LibraryScreen(
                     TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
                     TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
                 }
-            } else {
-                emptyList()
             }
         }
     }
 
-    val playableTracks = remember(filteredTracks, tab) {
-        if (tab == LibraryTab.Tracks) {
+    val playableTracks by androidx.compose.runtime.produceState(
+        initialValue = if (tab == LibraryTab.Tracks && filteredTracks.size <= 30) {
             filteredTracks.map { it.toPlayableTrack() }
-        } else {
-            emptyList()
+        } else emptyList(),
+        filteredTracks,
+        tab,
+    ) {
+        if (tab != LibraryTab.Tracks) {
+            value = emptyList()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            filteredTracks.map { it.toPlayableTrack() }
         }
     }
 
@@ -2088,10 +2577,11 @@ private fun LibraryScreen(
         }
     }
 
-    val allArtists = remember(trackModels, tab, selectedArtistName) {
-        if (tab == LibraryTab.Artists || selectedArtistName != null) {
+    val unknownArtistLabel = stringResource(R.string.unknown_artist)
+    val allArtists by androidx.compose.runtime.produceState(
+        initialValue = if ((tab == LibraryTab.Artists || selectedArtistName != null) && trackModels.size <= 30) {
             trackModels
-                .groupBy { it.artist.ifBlank { context.getString(R.string.unknown_artist) } }
+                .groupBy { it.artist.ifBlank { unknownArtistLabel } }
                 .map { (artistName, tracks) ->
                     ArtistUiModel(
                         name = artistName,
@@ -2100,8 +2590,27 @@ private fun LibraryScreen(
                     )
                 }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-        } else {
-            emptyList()
+        } else emptyList(),
+        trackModels,
+        tab,
+        selectedArtistName,
+        unknownArtistLabel,
+    ) {
+        if (tab != LibraryTab.Artists && selectedArtistName == null) {
+            value = emptyList()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            trackModels
+                .groupBy { it.artist.ifBlank { unknownArtistLabel } }
+                .map { (artistName, tracks) ->
+                    ArtistUiModel(
+                        name = artistName,
+                        tracks = tracks,
+                        artworkUrl = tracks.firstOrNull { !it.artworkSource.isNullOrBlank() }?.artworkSource,
+                    )
+                }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
     }
 
@@ -2326,7 +2835,7 @@ private fun LibraryScreen(
         return
     }
 
-    BackHandler(enabled = selectedTrackIds.isNotEmpty()) {
+    TabScopedBackHandler(enabled = selectedTrackIds.isNotEmpty()) {
         selectedTrackIds = emptySet()
     }
 
@@ -2359,49 +2868,52 @@ private fun LibraryScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
-            item {
-                SoundoHeroHeader(
-                    onSettingsClick = onSettingsClick,
-                    title = stringResource(R.string.library),
-                    isProActive = isProActive,
-                    onProClick = onProClick,
-                    horizontalPadding = 0.dp,
-                )
-            }
-            item {
-                Text(
-                    text = stringResource(R.string.library_tracks_count, trackModels.size),
-                    style = SoundoTypography.bodySmall,
-                    color = SoundoColors.textSecondary,
+            item(key = "library_top_header") {
+                val tracksLabel = stringResource(R.string.tracks)
+                val playlistsLabel = stringResource(R.string.playlists)
+                val artistsLabel = stringResource(R.string.artists)
+                val libraryTabs = remember(tracksLabel, playlistsLabel, artistsLabel) {
+                    listOf(
+                        LibraryTab.Tracks to tracksLabel,
+                        LibraryTab.Playlists to playlistsLabel,
+                        LibraryTab.Artists to artistsLabel,
+                    )
+                }
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            item {
-                SoundoTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholderText = stringResource(R.string.library_search_placeholder),
-                    leadingIcon = Icons.Rounded.Search,
-                    onClear = if (query.isNotEmpty()) { { query = "" } } else null,
-                )
-            }
-            item {
-                val libraryTabs = listOf(
-                    LibraryTab.Tracks to stringResource(R.string.tracks),
-                    LibraryTab.Playlists to stringResource(R.string.playlists),
-                    LibraryTab.Artists to stringResource(R.string.artists),
-                )
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
                 ) {
-                    itemsIndexed(libraryTabs) { index, (tabItem, label) ->
-                        SoundoPillChip(
-                            label = label,
-                            selected = tab == tabItem,
-                            onClick = { tab = tabItem },
-                            modifier = Modifier.testTag("segment_$index"),
-                        )
+                    SoundoHeroHeader(
+                        title = stringResource(R.string.library),
+                        horizontalPadding = 0.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.library_tracks_count, trackModels.size),
+                        style = SoundoTypography.bodySmall,
+                        color = SoundoColors.textSecondary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    SoundoTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholderText = stringResource(R.string.library_search_placeholder),
+                        leadingIcon = Icons.Rounded.Search,
+                        onClear = if (query.isNotEmpty()) { { query = "" } } else null,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                    ) {
+                        libraryTabs.forEachIndexed { index, (tabItem, label) ->
+                            SoundoPillChip(
+                                label = label,
+                                selected = tab == tabItem,
+                                onClick = { tab = tabItem },
+                                modifier = Modifier.testTag("segment_$index"),
+                            )
+                        }
                     }
                 }
             }
@@ -2418,63 +2930,113 @@ private fun LibraryScreen(
                                 style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
                                 color = SoundoColors.textSecondary,
                             )
-                            Box {
-                                Surface(
-                                    onClick = { showSortMenu = true },
-                                    shape = RoundedCornerShape(50),
-                                    color = SoundoColors.surfaceStrong,
-                                    border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (filteredTracks.isNotEmpty()) {
+                                    Surface(
+                                        onClick = {
+                                            PlayerRepository.playQueue(context, playableTracksRef.value, shuffle = true)
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        color = SoundoColors.surfaceStrong,
+                                        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SwapVert,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = SoundoColors.primary,
-                                        )
-                                        Text(
-                                            text = stringResource(sortOrder.titleRes),
-                                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
-                                            color = SoundoColors.textPrimary,
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowDropDown,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = SoundoColors.textSecondary,
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Shuffle,
+                                                contentDescription = stringResource(R.string.shuffle),
+                                                modifier = Modifier.size(16.dp),
+                                                tint = SoundoColors.primary,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.shuffle),
+                                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                                color = SoundoColors.textPrimary,
+                                            )
+                                        }
                                     }
                                 }
-                                DropdownMenu(
-                                    expanded = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false },
-                                ) {
-                                    TrackSortOrder.entries.forEach { order ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = stringResource(order.titleRes),
-                                                    style = SoundoTypography.bodySmall,
-                                                    color = if (order == sortOrder) SoundoColors.primary else SoundoColors.textPrimary,
-                                                    fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
-                                                )
-                                            },
-                                            onClick = {
-                                                sortOrder = order
-                                                showSortMenu = false
-                                            },
-                                        )
+                                Box {
+                                    Surface(
+                                        onClick = { showSortMenu = true },
+                                        shape = RoundedCornerShape(50),
+                                        color = SoundoColors.surfaceStrong,
+                                        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SwapVert,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = SoundoColors.primary,
+                                            )
+                                            Text(
+                                                text = stringResource(sortOrder.titleRes),
+                                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                                color = SoundoColors.textPrimary,
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowDropDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = SoundoColors.textSecondary,
+                                            )
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSortMenu,
+                                        onDismissRequest = { showSortMenu = false },
+                                    ) {
+                                        TrackSortOrder.entries.forEach { order ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = stringResource(order.titleRes),
+                                                        style = SoundoTypography.bodySmall,
+                                                        color = if (order == sortOrder) SoundoColors.primary else SoundoColors.textPrimary,
+                                                        fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    sortOrder = order
+                                                    showSortMenu = false
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                     if (filteredTracks.isEmpty()) {
-                        item { SoundoEmptyRecentHint() }
+                        item {
+                            if (!audioAccessGranted) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = SoundoSpacing.xl),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                                ) {
+                                    Text("Нужен доступ к музыке", style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary)
+                                    Text(
+                                        "Разрешите доступ, чтобы увидеть аудиофайлы устройства. Треки, скачанные в СаунДо, доступны и без этого разрешения.",
+                                        style = SoundoTypography.bodySmall,
+                                        color = SoundoColors.textSecondary,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    TextButton(onClick = onRequestAudioAccess) { Text("Запросить доступ") }
+                                }
+                            } else SoundoEmptyRecentHint()
+                        }
                     } else {
                         items(
                             items = filteredTracks,
@@ -2509,14 +3071,38 @@ private fun LibraryScreen(
                                 style = SoundoTypography.sectionTitle,
                                 color = SoundoColors.textPrimary,
                             )
-                            TextButton(onClick = {
-                                newPlaylistTitle = ""
-                                newPlaylistCoverUri = null
-                                showCreatePlaylistDialog = true
-                            }) {
-                                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp), tint = SoundoColors.primary)
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.create_action), style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.primary)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    onClick = { isPlaylistsGrid = !isPlaylistsGrid },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SoundoColors.surfaceStrong,
+                                    border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                                    modifier = Modifier.testTag("playlists_view_toggle"),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(34.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaylistsGrid) Icons.Rounded.FormatListBulleted else Icons.Rounded.GridView,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = SoundoColors.textPrimary,
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = {
+                                    newPlaylistTitle = ""
+                                    newPlaylistCoverUri = null
+                                    showCreatePlaylistDialog = true
+                                }) {
+                                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp), tint = SoundoColors.primary)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.create_action), style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.primary)
+                                }
                             }
                         }
                     }
@@ -2526,6 +3112,24 @@ private fun LibraryScreen(
                                 title = stringResource(R.string.playlist_empty_title),
                                 subtitle = stringResource(R.string.playlist_empty_subtitle),
                             )
+                        }
+                    } else if (isPlaylistsGrid) {
+                        items(filteredPlaylists.chunked(2), key = { row -> row.joinToString("_") { it.id } }, contentType = { "playlist_grid_row" }) { rowPlaylists ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+                            ) {
+                                rowPlaylists.forEach { playlist ->
+                                    PlaylistGridCard(
+                                        playlist = playlist,
+                                        onClick = { selectedPlaylist = playlist },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (rowPlaylists.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
                         }
                     } else {
                         items(filteredPlaylists, key = { it.id }, contentType = { "playlist" }) { playlist ->
@@ -2695,7 +3299,7 @@ private fun LibraryScreen(
                     Icon(
                         if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         null,
-                        tint = if (isFav) Color(0xFFFF4081) else SoundoColors.textPrimary,
+                        tint = if (isFav) SoundoColors.primary else SoundoColors.textPrimary,
                     )
                 },
                 onClick = {
@@ -3087,11 +3691,11 @@ private fun PlaylistCard(playlist: PlaylistEntity, onClick: () -> Unit) {
                 modifier = Modifier
                     .size(72.dp)
                     .clip(RoundedCornerShape(SoundoRadius.small))
-                    .background(if (playlist.id == FAVORITES_PLAYLIST_ID) Color(0xFFFF4081).copy(alpha = 0.15f) else SoundoColors.surfaceElevated),
+                    .background(if (playlist.id == FAVORITES_PLAYLIST_ID) SoundoColors.primary.copy(alpha = 0.14f) else SoundoColors.surfaceElevated),
                 contentAlignment = Alignment.Center,
             ) {
                 if (playlist.id == FAVORITES_PLAYLIST_ID) {
-                    Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFF4081), modifier = Modifier.size(36.dp))
+                    Icon(Icons.Rounded.Favorite, null, tint = SoundoColors.primary, modifier = Modifier.size(36.dp))
                 } else {
                     val cover = playlist.localCoverUri ?: playlist.coverUrl
                     if (!cover.isNullOrBlank()) {
@@ -3106,6 +3710,68 @@ private fun PlaylistCard(playlist: PlaylistEntity, onClick: () -> Unit) {
                 Text(pluralStringResource(R.plurals.track_count, playlist.succeeded.coerceAtLeast(playlist.trackCount), playlist.succeeded.coerceAtLeast(playlist.trackCount)), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
                 Text(dateLine(playlist.updatedAtMs), style = SoundoTypography.meta, color = SoundoColors.textMuted)
             }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistGridCard(
+    playlist: PlaylistEntity,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(SoundoRadius.medium),
+        color = SoundoColors.surface,
+    ) {
+        Column(
+            modifier = Modifier.padding(SoundoSpacing.m),
+            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(SoundoRadius.small))
+                    .background(if (playlist.id == FAVORITES_PLAYLIST_ID) SoundoColors.primary.copy(alpha = 0.14f) else SoundoColors.surfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (playlist.id == FAVORITES_PLAYLIST_ID) {
+                    Icon(Icons.Rounded.Favorite, null, tint = SoundoColors.primary, modifier = Modifier.size(48.dp))
+                } else {
+                    val cover = playlist.localCoverUri ?: playlist.coverUrl
+                    if (!cover.isNullOrBlank()) {
+                        AsyncImage(
+                            model = cover,
+                            contentDescription = stringResource(R.string.cover),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    } else {
+                        Icon(Icons.Rounded.LibraryMusic, null, tint = SoundoColors.primary, modifier = Modifier.size(42.dp))
+                    }
+                }
+            }
+            Text(
+                text = playlist.title,
+                style = SoundoTypography.cardTitle,
+                color = SoundoColors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = pluralStringResource(
+                    R.plurals.track_count,
+                    playlist.succeeded.coerceAtLeast(playlist.trackCount),
+                    playlist.succeeded.coerceAtLeast(playlist.trackCount),
+                ),
+                style = SoundoTypography.bodySmall,
+                color = SoundoColors.textSecondary,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -3153,11 +3819,11 @@ private fun PlaylistDetailScreen(
                         .fillMaxWidth(0.62f)
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(SoundoRadius.artwork))
-                        .background(if (playlist.id == FAVORITES_PLAYLIST_ID) Color(0xFFFF4081).copy(alpha = 0.15f) else SoundoColors.surfaceElevated),
+                        .background(if (playlist.id == FAVORITES_PLAYLIST_ID) SoundoColors.primary.copy(alpha = 0.14f) else SoundoColors.surfaceElevated),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (playlist.id == FAVORITES_PLAYLIST_ID) {
-                        Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFF4081), modifier = Modifier.size(64.dp))
+                        Icon(Icons.Rounded.Favorite, null, tint = SoundoColors.primary, modifier = Modifier.size(64.dp))
                     } else if (!cover.isNullOrBlank()) {
                         AsyncImage(model = cover, contentDescription = stringResource(R.string.cover), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     } else {
@@ -3346,7 +4012,7 @@ private fun ArtistDetailScreen(
         )
     }
 
-    BackHandler(enabled = true) {
+    TabScopedBackHandler(enabled = true) {
         onBack()
     }
 
@@ -3585,6 +4251,14 @@ private fun UnifiedPlayerHost(
     val density = LocalDensity.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(track.id, track.uri) {
+        com.gxbriel.soundo.waveform.WaveformRepository.prewarmLocalWaveform(
+            context = context,
+            trackId = track.id,
+            audioUri = track.uri,
+            durationMs = track.durationMs,
+        )
+    }
     val artworkImageLoader = rememberSoundoArtworkImageLoader(track.artworkUrl ?: track.artworkUri?.toString())
     val atmosphere = com.gxbriel.soundo.ui.theme.rememberArtworkAtmosphere(
         context = context,
@@ -4028,19 +4702,24 @@ private fun CollapsedPlayerBar(
         Spacer(modifier = Modifier.size(42.dp))
         Spacer(modifier = Modifier.width(4.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+        ) {
             SoundoPlayerText(
                 text = track.title,
                 style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold),
                 color = SoundoColors.textPrimary,
                 modifier = Modifier.testTag("mini_player_title"),
             )
-            SoundoPlayerText(
-                text = track.artist,
-                style = SoundoTypography.meta.copy(lineHeight = 14.sp),
-                color = SoundoColors.textSecondary,
-                modifier = Modifier.testTag("mini_player_artist"),
-            )
+            if (track.artist.isNotBlank()) {
+                SoundoPlayerText(
+                    text = track.artist,
+                    style = SoundoTypography.meta.copy(lineHeight = 14.sp),
+                    color = SoundoColors.textSecondary,
+                    modifier = Modifier.testTag("mini_player_artist"),
+                )
+            }
         }
         IconButton(
             onClick = {
@@ -4454,14 +5133,18 @@ private fun SettingsSheet(
     language: String,
     themeMode: AppThemeMode,
     isProActive: Boolean,
+    audioAccessGranted: Boolean,
+    downloadStorageGranted: Boolean,
+    notificationsGranted: Boolean,
+    onRequestPermission: (PermissionCapability) -> Unit,
     onOpenPro: () -> Unit,
+    onOpenNetworkLab: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val showLastTrackOnStart by SettingsRepository.showLastTrackOnStart(context).collectAsState(initial = true)
     val networkTestAtMs by SettingsRepository.networkTestAtMs(context).collectAsState(initial = null)
-    var showNetworkLab by remember { mutableStateOf(false) }
     var showDeleteAudioDialog by remember { mutableStateOf(false) }
     var deleteInProgress by remember { mutableStateOf(false) }
     var deleteResultText by remember { mutableStateOf<String?>(null) }
@@ -4485,6 +5168,32 @@ private fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
             SoundoSectionHeader(stringResource(R.string.settings), stringResource(R.string.settings_subtitle))
+
+            SettingsGroup(title = "Разрешения") {
+                @Composable
+                fun permissionRow(title: String, capability: PermissionCapability, granted: Boolean, required: Boolean) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onRequestPermission(capability) }
+                            .padding(vertical = SoundoSpacing.s, horizontal = SoundoSpacing.xs),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, style = SoundoTypography.body, color = SoundoColors.textPrimary)
+                            Text(
+                                when { !required -> "Не требуется на этой версии Android"; granted -> "Разрешено"; else -> "Не разрешено — нажмите для настройки" },
+                                style = SoundoTypography.bodySmall,
+                                color = SoundoColors.textSecondary,
+                            )
+                        }
+                        if (required && !granted) TextButton(onClick = { onRequestPermission(capability) }) { Text("Открыть") }
+                    }
+                }
+                permissionRow("Музыка и аудио на устройстве", PermissionCapability.AUDIO_LIBRARY, audioAccessGranted, true)
+                permissionRow("Сохранение файлов", PermissionCapability.DOWNLOAD_STORAGE, downloadStorageGranted,
+                    PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION.SDK_INT).isNotEmpty())
+                permissionRow("Уведомления о загрузке", PermissionCapability.DOWNLOAD_NOTIFICATIONS, notificationsGranted, true)
+            }
 
             // SounDo PRO Entry
             SettingsGroup(title = stringResource(R.string.pro_title)) {
@@ -4579,7 +5288,7 @@ private fun SettingsSheet(
                     subtitle = networkTestLabel,
                     onClick = {
                         SoundCloudCalibrationManager.reset()
-                        showNetworkLab = true
+                        onOpenNetworkLab()
                     },
                 )
             }
@@ -4602,20 +5311,6 @@ private fun SettingsSheet(
             }
 
             Spacer(Modifier.height(SoundoSpacing.xxl))
-        }
-    }
-
-    if (showNetworkLab) {
-        ModalBottomSheet(
-            onDismissRequest = { showNetworkLab = false },
-            containerColor = MaterialTheme.colorScheme.background,
-            dragHandle = null,
-        ) {
-            SoundoSystemBars()
-            NetworkLabScreen(
-                context = context,
-                onDismiss = { showNetworkLab = false },
-            )
         }
     }
 

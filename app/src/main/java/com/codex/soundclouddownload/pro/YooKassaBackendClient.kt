@@ -1,0 +1,99 @@
+package com.gxbriel.soundo.pro
+
+import com.gxbriel.soundo.BuildConfig
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+internal data class YooKassaOrder(
+    val id: String,
+    val accessToken: String,
+)
+
+internal data class YooKassaResult(
+    val status: String,
+    val license: String? = null,
+    val confirmationUrl: String? = null,
+    val paymentMethodType: String? = null,
+)
+
+/** App-facing API only. YooKassa credentials are never sent from the APK. */
+internal class YooKassaBackendClient {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun createOrder(recoveryCode: String): Pair<YooKassaOrder?, YooKassaResult?> =
+        request("POST", "/v1/orders", JSONObject().put("recoveryCode", recoveryCode)) { body ->
+            val status = body.optString("status")
+            val order = if (body.has("orderId") && body.has("accessToken")) {
+                YooKassaOrder(body.getString("orderId"), body.getString("accessToken"))
+            } else null
+            order to YooKassaResult(
+                status = status,
+                license = body.optString("license").takeIf(String::isNotBlank),
+                confirmationUrl = body.optString("confirmationUrl").takeIf(String::isNotBlank),
+                paymentMethodType = body.optString("paymentMethodType").takeIf(String::isNotBlank),
+            )
+        }
+
+    suspend fun createPayment(order: YooKassaOrder, token: String): YooKassaResult =
+        request("POST", "/v1/orders/${order.id}/payment", JSONObject().put("paymentToken", token), order.accessToken, ::parseResult)
+
+    suspend fun status(order: YooKassaOrder): YooKassaResult =
+        request("GET", "/v1/orders/${order.id}", null, order.accessToken, ::parseResult)
+
+    suspend fun restore(recoveryCode: String): YooKassaResult =
+        request("POST", "/v1/restore", JSONObject().put("recoveryCode", recoveryCode), transform = ::parseResult)
+
+    private suspend fun <T> request(
+        method: String,
+        path: String,
+        json: JSONObject?,
+        accessToken: String? = null,
+        transform: (JSONObject) -> T,
+    ): T {
+        val base = BuildConfig.PRO_BACKEND_URL.trimEnd('/')
+        require(base.startsWith("https://", ignoreCase = true)) { "backend_not_configured" }
+        val body = json?.toString()?.toRequestBody(JSON_MEDIA_TYPE)
+        val builder = Request.Builder().url("$base$path").header("Accept", "application/json")
+        if (json != null) builder.header("Content-Type", "application/json")
+        if (accessToken != null) builder.header("X-Order-Access", accessToken)
+        when (method) {
+            "POST" -> builder.post(body ?: ByteArray(0).toRequestBody(JSON_MEDIA_TYPE))
+            "GET" -> builder.get()
+            else -> error("unsupported_method")
+        }
+        val request = builder.build()
+        val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            http.newCall(request).execute().use { result ->
+                val responseText = result.body?.string().orEmpty()
+                if (!result.isSuccessful) throw YooKassaBackendException(
+                    result.code,
+                    runCatching { JSONObject(responseText).optString("error") }.getOrNull().orEmpty(),
+                )
+                JSONObject(responseText)
+            }
+        }
+        return transform(response)
+    }
+
+    private fun parseResult(body: JSONObject) = YooKassaResult(
+        status = body.optString("status", "unknown"),
+        license = body.optString("license").takeIf(String::isNotBlank),
+        confirmationUrl = body.optString("confirmationUrl").takeIf(String::isNotBlank),
+        paymentMethodType = body.optString("paymentMethodType").takeIf(String::isNotBlank),
+    )
+
+    private companion object {
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+internal class YooKassaBackendException(val statusCode: Int, val code: String) : Exception("yookassa_backend_$statusCode")

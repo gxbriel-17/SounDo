@@ -16,24 +16,29 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -84,12 +89,17 @@ fun HeaderProBadgeButton(
 @Composable
 fun SoundoProDialog(
     status: ProLicenseStatus,
+    recoveryCode: String?,
+    onCheckPaymentClick: () -> Unit,
     onBuyClick: () -> Unit,
-    onRestoreClick: () -> Unit,
+    onRestoreClick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val view = LocalView.current
     var appeared by remember { mutableStateOf(false) }
+    var showRestoreDialog by rememberSaveable { mutableStateOf(false) }
+    var restoreCode by rememberSaveable { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
     LaunchedEffect(Unit) { appeared = true }
     val alpha by animateFloatAsState(if (appeared) 1f else 0f, animationSpec = SoundoMotion.NormalFloatSpec, label = "proSheetAlpha")
 
@@ -113,6 +123,9 @@ fun SoundoProDialog(
                 border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
             ) {
                 val isPro = status is ProLicenseStatus.Pro
+                val mustCheckPayment = status is ProLicenseStatus.Pending ||
+                    (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.PAYMENT_FAILED ||
+                    (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.LICENSE_REJECTED
                 Column(
                     Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding()
                         .verticalScroll(rememberScrollState()).padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.s),
@@ -141,10 +154,24 @@ fun SoundoProDialog(
                             Text(stringResource(R.string.pro_active_license_message),
                                 style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium), color = SoundoColors.textPrimary)
                         }
+                        if (!recoveryCode.isNullOrBlank()) {
+                            Column(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(SoundoRadius.medium))
+                                    .background(SoundoColors.primaryContainer.copy(alpha = 0.3f)).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(stringResource(R.string.pro_recovery_code_title),
+                                    style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Bold), color = SoundoColors.textPrimary)
+                                Text(recoveryCode, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
+                                TextButton(onClick = { clipboard.setText(AnnotatedString(recoveryCode)) }) {
+                                    Text(stringResource(R.string.pro_recovery_code_copy), color = SoundoColors.primary)
+                                }
+                            }
+                        }
                     } else {
                         Button(
                             onClick = { SoundoHaptics.tap(view); onBuyClick() },
-                            enabled = status !is ProLicenseStatus.Pending,
+                            enabled = !mustCheckPayment,
                             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("pro_buy_button"),
                             shape = RoundedCornerShape(SoundoRadius.pill),
                             colors = ButtonDefaults.buttonColors(
@@ -164,12 +191,21 @@ fun SoundoProDialog(
                             when (status.reason) {
                                 ProPaymentNotice.GATEWAY_NOT_CONNECTED -> R.string.pro_gateway_unavailable_notice
                                 ProPaymentNotice.RESTORE_NOT_CONNECTED -> R.string.pro_restore_unavailable_notice
+                                ProPaymentNotice.RESTORE_NOT_FOUND -> R.string.pro_restore_not_found_notice
+                                ProPaymentNotice.PAYMENT_CANCELED -> R.string.pro_payment_canceled_notice
+                                ProPaymentNotice.PAYMENT_FAILED -> R.string.pro_payment_failed_notice
+                                ProPaymentNotice.LICENSE_REJECTED -> R.string.pro_license_rejected_notice
                             }
                         } else R.string.pro_yookassa_info
                         Text(stringResource(notice), style = SoundoTypography.meta.copy(lineHeight = 14.sp),
                             color = SoundoColors.textMuted, textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth().testTag("pro_payment_notice"))
-                        TextButton(onClick = { SoundoHaptics.tap(view); onRestoreClick() },
+                        if (mustCheckPayment) {
+                            TextButton(onClick = onCheckPaymentClick, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.pro_check_payment_status), color = SoundoColors.primary)
+                            }
+                        }
+                        TextButton(onClick = { SoundoHaptics.tap(view); showRestoreDialog = true },
                             modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).testTag("pro_restore_button")) {
                             Text(stringResource(R.string.pro_restore_purchase),
                                 style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
@@ -183,6 +219,35 @@ fun SoundoProDialog(
                 }
             }
         }
+    }
+
+    if (showRestoreDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestoreDialog = false },
+            title = { Text(stringResource(R.string.pro_restore_dialog_title)) },
+            text = {
+                OutlinedTextField(
+                    value = restoreCode,
+                    onValueChange = { value ->
+                        restoreCode = value.uppercase().filter { char -> char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" }.take(64)
+                    },
+                    label = { Text(stringResource(R.string.pro_recovery_code_label)) },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = restoreCode.length >= 32,
+                    onClick = {
+                        onRestoreClick(restoreCode)
+                        showRestoreDialog = false
+                    },
+                ) { Text(stringResource(R.string.pro_restore_purchase)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestoreDialog = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }
 
