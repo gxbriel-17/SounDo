@@ -39,4 +39,10 @@ class PermissionCoordinatorTest {
         assertEquals(PermissionDecision.OPEN_SETTINGS, PermissionCoordinator.requestDecision(false, 1, false))
         assertEquals(PermissionDecision.GRANTED, PermissionCoordinator.requestDecision(true, 4, false))
     }
+    @Test
+    fun opensNotificationSettingsWhenRuntimeGrantExistsButNotificationsAreDisabled() {
+        assertTrue(PermissionCoordinator.shouldOpenNotificationSettings(runtimePermissionSatisfied = true, notificationsEnabled = false))
+        assertTrue(!PermissionCoordinator.shouldOpenNotificationSettings(runtimePermissionSatisfied = true, notificationsEnabled = true))
+        assertTrue(!PermissionCoordinator.shouldOpenNotificationSettings(runtimePermissionSatisfied = false, notificationsEnabled = false))
+    }
 }

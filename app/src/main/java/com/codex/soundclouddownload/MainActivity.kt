@@ -647,7 +647,10 @@ private fun SoundoApp() {
             val permissions = PermissionCoordinator.permissionsFor(capability, Build.VERSION.SDK_INT)
             if (permissions.isEmpty()) {
                 if (capability == PermissionCapability.DOWNLOAD_NOTIFICATIONS &&
-                    !PermissionCoordinator.isGranted(context, capability)
+                    PermissionCoordinator.shouldOpenNotificationSettings(
+                        runtimePermissionSatisfied = true,
+                        notificationsEnabled = PermissionCoordinator.isGranted(context, capability),
+                    )
                 ) {
                     runCatching { context.startActivity(PermissionCoordinator.notificationSettingsIntent(context)) }
                 }
@@ -659,7 +662,10 @@ private fun SoundoApp() {
                 if (capability == PermissionCapability.AUDIO_LIBRARY) {
                     LibraryRepository.syncFromStorageAsync(context, force = true)
                 } else if (capability == PermissionCapability.DOWNLOAD_NOTIFICATIONS &&
-                    !PermissionCoordinator.isGranted(context, capability)
+                    PermissionCoordinator.shouldOpenNotificationSettings(
+                        runtimePermissionSatisfied = true,
+                        notificationsEnabled = PermissionCoordinator.isGranted(context, capability),
+                    )
                 ) {
                     runCatching { context.startActivity(PermissionCoordinator.notificationSettingsIntent(context)) }
                 }

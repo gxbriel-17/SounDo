@@ -63,6 +63,9 @@ object PermissionCoordinator {
     fun missing(context: Context, permissions: Collection<String>): List<String> =
         permissions.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
+    fun shouldOpenNotificationSettings(runtimePermissionSatisfied: Boolean, notificationsEnabled: Boolean): Boolean =
+        runtimePermissionSatisfied && !notificationsEnabled
+
     fun requestDecision(granted: Boolean, attempts: Int, shouldShowRationale: Boolean): PermissionDecision = when {
         granted -> PermissionDecision.GRANTED
         attempts <= 0 -> PermissionDecision.REQUEST
