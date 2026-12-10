@@ -175,6 +175,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -263,11 +269,13 @@ import com.gxbriel.soundo.library.toPlayableTrack
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.NetworkFingerprint
 import com.gxbriel.soundo.network.SoundCloudCalibrationManager
+import com.gxbriel.soundo.network.CalibrationState
 import com.gxbriel.soundo.permissions.PermissionCapability
 import com.gxbriel.soundo.permissions.PermissionCoordinator
 import com.gxbriel.soundo.permissions.PermissionDecision
 import com.gxbriel.soundo.network.SoundCloudProfileRepository
 import com.gxbriel.soundo.playback.PlayableTrack
+import com.gxbriel.soundo.playback.CurrentTrackState
 import com.gxbriel.soundo.playback.PlayerRepository
 import com.gxbriel.soundo.playback.PlayerUiState
 import com.gxbriel.soundo.playback.RepeatMode
@@ -367,6 +375,37 @@ private data class ArtistUiModel(
     val artworkUrl: String?,
 )
 
+private fun filterAndSortLibraryTracks(
+    tracks: List<TrackUiModel>,
+    query: String,
+    sortOrder: TrackSortOrder,
+): List<TrackUiModel> {
+    val base = tracks.filter {
+        query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
+    }
+    return when (sortOrder) {
+        TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
+        TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
+        TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+        TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+        TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
+    }
+}
+
+private fun groupLibraryArtists(
+    tracks: List<TrackUiModel>,
+    unknownArtistLabel: String,
+): List<ArtistUiModel> = tracks
+    .groupBy { it.artist.ifBlank { unknownArtistLabel } }
+    .map { (artistName, artistTracks) ->
+        ArtistUiModel(
+            name = artistName,
+            tracks = artistTracks,
+            artworkUrl = artistTracks.firstOrNull { !it.artworkSource.isNullOrBlank() }?.artworkSource,
+        )
+    }
+    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
 class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
@@ -409,6 +448,27 @@ class MainActivity : AppCompatActivity() {
     androidx.compose.material3.ExperimentalMaterial3Api::class,
 )
 private val LocalIsTabActiveState = compositionLocalOf<State<Boolean>?> { null }
+private const val POST_TAB_TRANSITION_WORK_DELAY_MS = 650L
+
+/** Retain the last value while hidden without invalidating the whole screen on tab changes. */
+@Composable
+private fun <T> Flow<T>.collectAsTabActiveState(initial: T): State<T> {
+    val source = this
+    val activeState = LocalIsTabActiveState.current
+    val valueState = remember(source) { mutableStateOf(initial) }
+    LaunchedEffect(source, activeState) {
+        if (activeState == null) {
+            source.collect { valueState.value = it }
+        } else {
+            snapshotFlow { activeState.value }.collectLatest { isActive ->
+                if (isActive) {
+                    source.collect { valueState.value = it }
+                }
+            }
+        }
+    }
+    return valueState
+}
 
 @Composable
 private fun TabScopedBackHandler(
@@ -423,20 +483,25 @@ private fun TabScopedBackHandler(
 @Composable
 private fun TabSlot(
     activeState: State<Boolean>,
+    compositingStrategy: CompositingStrategy = CompositingStrategy.Auto,
     content: @Composable () -> Unit,
 ) {
     val transition = updateTransition(activeState.value, label = "tabSlotTransition")
-    val progress by transition.animateFloat(
+    val progress = transition.animateFloat(
         transitionSpec = { tween(if (targetState) 220 else 180) },
         label = "tabSlotProgress",
     ) { active -> if (active) 1f else 0f }
     val targetActive = transition.targetState
     val shouldRemainLaidOut = transition.currentState || targetActive || transition.isRunning
-    val offsetFraction = if (targetActive) 1f - progress else -progress
     val slotModifier = if (shouldRemainLaidOut) {
         Modifier
             .graphicsLayer {
-                alpha = progress
+                // Read animated state in the layer block to avoid recomposing each tab tree
+                // on every animation frame.
+                this.compositingStrategy = compositingStrategy
+                val currentProgress = progress.value
+                alpha = currentProgress
+                val offsetFraction = if (targetActive) 1f - currentProgress else -currentProgress
                 translationX = size.width * offsetFraction / 14f
             }
             .zIndex(if (targetActive) 1f else 0f)
@@ -486,6 +551,9 @@ private fun SoundoApp() {
     MaterialTheme(colorScheme = activeColorScheme) {
         SoundoSystemBars()
         var selectedTab by rememberSaveable { mutableStateOf(AppTab.Download) }
+        var hasVisitedLibrary by rememberSaveable { mutableStateOf(false) }
+        var mainBannerReady by rememberSaveable { mutableStateOf(false) }
+        var hasVisitedLibraryBanner by rememberSaveable { mutableStateOf(false) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
         var permissionRequestInFlight by rememberSaveable { mutableStateOf(false) }
         var permissionRefresh by remember { mutableIntStateOf(0) }
@@ -521,6 +589,13 @@ private fun SoundoApp() {
         }
         val downloadNotificationsGranted = remember(context, permissionRefreshSnapshot) {
             PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_NOTIFICATIONS)
+        }
+
+        LaunchedEffect(hasVisitedLibrary) {
+            if (!hasVisitedLibrary) {
+                delay(350)
+                hasVisitedLibrary = true
+            }
         }
 
         val confirmationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -719,8 +794,14 @@ private fun SoundoApp() {
         }
 
         LaunchedEffect(selectedTab) {
-            if (selectedTab == AppTab.Library) {
-                delay(260)
+            if (selectedTab == AppTab.Download && !mainBannerReady) {
+                delay(POST_TAB_TRANSITION_WORK_DELAY_MS)
+                mainBannerReady = true
+            } else if (selectedTab == AppTab.Library) {
+                // Keep ad decoding and MediaStore reconciliation out of the navigation frames.
+                // Cancel the work if the user leaves before the tab has settled.
+                delay(POST_TAB_TRANSITION_WORK_DELAY_MS)
+                hasVisitedLibraryBanner = true
                 LibraryRepository.syncFromStorageAsync(context)
             }
         }
@@ -741,10 +822,6 @@ private fun SoundoApp() {
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
                 modifier = Modifier.fillMaxSize(),
             )
-            var hasVisitedLibraryBanner by rememberSaveable { mutableStateOf(false) }
-            if (selectedTab == AppTab.Library) {
-                hasVisitedLibraryBanner = true
-            }
             Scaffold(
                 modifier = Modifier.graphicsLayer {
                     compositingStrategy = CompositingStrategy.Offscreen
@@ -765,40 +842,47 @@ private fun SoundoApp() {
                             SoundoBottomNavigationBar(
                                 selectedIndex = if (selectedTab == AppTab.Download) 0 else 1,
                                 onSelect = {
-                                    selectedTab = if (it == 0) AppTab.Download else AppTab.Library
-                                    if (selectedTab == AppTab.Library) requestCapability(PermissionCapability.AUDIO_LIBRARY)
+                                    val targetTab = if (it == 0) AppTab.Download else AppTab.Library
+                                    if (targetTab == AppTab.Library) hasVisitedLibrary = true
+                                    selectedTab = targetTab
+                                    if (targetTab == AppTab.Library) requestCapability(PermissionCapability.AUDIO_LIBRARY)
                                 },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
                             if (proInitialized && !isProActive) {
-                                AdBannerHost(
-                                    placement = AdPlacement.MainBanner,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    active = selectedTab == AppTab.Download,
-                                )
-                                if (hasVisitedLibraryBanner) {
-                                    AdBannerHost(
-                                        placement = AdPlacement.LibraryBanner,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        active = selectedTab == AppTab.Library,
-                                    )
+                                if (AdManager.enabled) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp),
+                                    ) {
+                                        AdBannerHost(
+                                            placement = AdPlacement.MainBanner,
+                                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                                            active = selectedTab == AppTab.Download,
+                                            loadEnabled = mainBannerReady,
+                                        )
+                                        AdBannerHost(
+                                            placement = AdPlacement.LibraryBanner,
+                                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                                            active = selectedTab == AppTab.Library,
+                                            loadEnabled = hasVisitedLibraryBanner,
+                                        )
+                                    }
                                 }
                             }
                         }
                 },
             ) { padding ->
-                var hasVisitedLibrary by rememberSaveable { mutableStateOf(false) }
-                if (selectedTab == AppTab.Library) {
-                    hasVisitedLibrary = true
-                }
-                LaunchedEffect(Unit) {
-                    if (!hasVisitedLibrary) {
-                        delay(350)
-                        hasVisitedLibrary = true
-                    }
-                }
                 val isDownloadActive = remember { derivedStateOf { selectedTab == AppTab.Download } }
                 val isLibraryActive = remember { derivedStateOf { selectedTab == AppTab.Library } }
+                val tabCompositingStrategy = if (BuildConfig.BUILD_TYPE == "benchmark") {
+                    // Experiment: avoid an offscreen buffer per fading tab and measure the
+                    // transition cost on the isolated benchmark variant only.
+                    CompositingStrategy.ModulateAlpha
+                } else {
+                    CompositingStrategy.Auto
+                }
                 val openSettings = remember { { showSettings = true } }
                 val openPro = remember { { showProDialog = true } }
                 val openPlayer = remember { { playerPresentation = PlayerPresentationState.EXPANDED } }
@@ -807,7 +891,10 @@ private fun SoundoApp() {
                         .fillMaxSize()
                         .padding(padding),
                 ) {
-                    TabSlot(activeState = isDownloadActive) {
+                    TabSlot(
+                        activeState = isDownloadActive,
+                        compositingStrategy = tabCompositingStrategy,
+                    ) {
                         DownloadScreen(
                             onSettingsClick = openSettings,
                             onRequestPermission = { capability -> requestCapability(capability) },
@@ -819,7 +906,10 @@ private fun SoundoApp() {
                         )
                     }
                     if (hasVisitedLibrary) {
-                        TabSlot(activeState = isLibraryActive) {
+                        TabSlot(
+                            activeState = isLibraryActive,
+                            compositingStrategy = tabCompositingStrategy,
+                        ) {
                             LibraryScreen(
                                 onSettingsClick = openSettings,
                                 onRequestAudioAccess = { requestCapability(PermissionCapability.AUDIO_LIBRARY) },
@@ -995,7 +1085,7 @@ private object DownloadScreenState {
     var playlistItems by mutableStateOf<List<TrackQueueItem>>(emptyList())
     var searchResults by mutableStateOf<List<TrackSearchResult>>(emptyList())
     var selectedFormat by mutableIntStateOf(0)
-    var progress by mutableStateOf(DownloadProgress())
+    val progress = MutableStateFlow(DownloadProgress())
     var isResolving by mutableStateOf(false)
     var isDownloading by mutableStateOf(false)
     var isPaused by mutableStateOf(false)
@@ -1023,7 +1113,7 @@ private object DownloadScreenState {
         if (isDownloading || keys.isEmpty()) return false
         activeSingleDownloadKeys = keys
         isDownloading = true
-        progress = DownloadProgress(
+        progress.value = DownloadProgress(
             trackId = keys.firstOrNull { it.startsWith("id:") }?.removePrefix("id:"),
             phase = DownloadPhase.PREPARING,
         )
@@ -1083,7 +1173,8 @@ private fun DownloadScreen(
     var playlistItems by DownloadScreenState::playlistItems
     var searchResults by DownloadScreenState::searchResults
     var selectedFormat by DownloadScreenState::selectedFormat
-    var progress by DownloadScreenState::progress
+    val progressFlow = remember { DownloadScreenState.progress }
+    val progress by progressFlow.collectAsTabActiveState(DownloadProgress())
     var isResolving by DownloadScreenState::isResolving
     var isDownloading by DownloadScreenState::isDownloading
     var isPaused by DownloadScreenState::isPaused
@@ -1091,15 +1182,22 @@ private fun DownloadScreen(
     var error by DownloadScreenState::error
     var quickQueueIds by DownloadScreenState::quickQueueIds
     var quickDownloadedIds by DownloadScreenState::quickDownloadedIds
-    val favoriteIds by LibraryRepository.observeFavoriteTrackIds(context).collectAsState()
-    val dismissedNetworkTip by SettingsRepository.dismissedNetworkTip(context).collectAsState(initial = false)
-    val dismissedNetworkTipProfileId by SettingsRepository.dismissedNetworkTipProfileId(context).collectAsState(initial = null)
-    val networkTestAtMs by SettingsRepository.networkTestAtMs(context).collectAsState(initial = null)
-    val networkTestProfileId by SettingsRepository.networkTestProfileId(context).collectAsState(initial = null)
-    val searchHistory by SettingsRepository.searchHistory(context).collectAsState(initial = emptyList())
+    val favoritesFlow = remember(context) { LibraryRepository.observeFavoriteTrackIds(context) }
+    val dismissedTipFlow = remember(context) { SettingsRepository.dismissedNetworkTip(context) }
+    val dismissedTipProfileFlow = remember(context) { SettingsRepository.dismissedNetworkTipProfileId(context) }
+    val networkTestAtFlow = remember(context) { SettingsRepository.networkTestAtMs(context) }
+    val networkTestProfileFlow = remember(context) { SettingsRepository.networkTestProfileId(context) }
+    val searchHistoryFlow = remember(context) { SettingsRepository.searchHistory(context) }
+    val favoriteIds by favoritesFlow.collectAsTabActiveState(emptyList())
+    val dismissedNetworkTip by dismissedTipFlow.collectAsTabActiveState(false)
+    val dismissedNetworkTipProfileId by dismissedTipProfileFlow.collectAsTabActiveState(null)
+    val networkTestAtMs by networkTestAtFlow.collectAsTabActiveState(null)
+    val networkTestProfileId by networkTestProfileFlow.collectAsTabActiveState(null)
+    val searchHistory by searchHistoryFlow.collectAsTabActiveState(emptyList())
     var showNetworkLab by rememberSaveable { mutableStateOf(false) }
     var currentNetworkProfileId by remember { mutableStateOf<String?>(null) }
-    val calibrationState by SoundCloudCalibrationManager.state.collectAsState()
+    val calibrationFlow = remember { SoundCloudCalibrationManager.state }
+    val calibrationState by calibrationFlow.collectAsTabActiveState(CalibrationState())
     fun requestDownloadNotificationPermission() {
         onRequestPermission(PermissionCapability.DOWNLOAD_NOTIFICATIONS)
     }
@@ -1223,7 +1321,8 @@ private fun DownloadScreen(
         resolveInput()
     }
 
-    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    val currentTrackFlow = remember { PlayerRepository.currentTrackState }
+    val currentTrackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
     val isSearchActive = DownloadScreenState.hasSubmittedSearch ||
         isResolving ||
         searchResults.isNotEmpty() ||
@@ -1635,7 +1734,9 @@ private fun DownloadScreen(
                                     context = context,
                                     metadata = meta,
                                     options = DownloadRequestOptions(audioFormatId = formatExp),
-                                    onProgress = { update -> progress = update.copy(trackId = update.trackId ?: meta.id) },
+                                    onProgress = { update ->
+                                        DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id)
+                                    },
                                 )
                                 DownloadScreenState.rememberCompletedSingleDownload(initialKeys + downloadKeys, res)
                                 if (metadata?.id == meta.id) downloadedResult = res
@@ -1679,7 +1780,7 @@ private fun DownloadScreen(
                                     context = context,
                                     queue = queue,
                                     onQueueUpdate = { playlistItems = it },
-                                    onProgress = { progress = it },
+                                    onProgress = { DownloadScreenState.progress.value = it },
                                 )
                                 AppLogger.i("UI", "PLAYLIST_UI_COMPLETE saved=${result.succeeded} failed=${result.failed}")
                             } catch (t: Throwable) {
@@ -1718,7 +1819,7 @@ private fun DownloadScreen(
                                     context = context,
                                     queue = queue,
                                     onQueueUpdate = { playlistItems = it },
-                                    onProgress = { progress = it },
+                                    onProgress = { DownloadScreenState.progress.value = it },
                                 )
                             } finally {
                                 isDownloading = false
@@ -1766,7 +1867,9 @@ private fun DownloadScreen(
                                     context = context,
                                     metadata = meta,
                                     options = DownloadRequestOptions(audioFormatId = selectedOption?.formatExpression ?: selectedOption?.id),
-                                    onProgress = { update -> progress = update.copy(trackId = update.trackId ?: meta.id) },
+                                    onProgress = { update ->
+                                        DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id)
+                                    },
                                 )
                                 downloadedResult = result
                                 DownloadScreenState.rememberCompletedSingleDownload(metadataDownloadKeys, result)
@@ -2547,9 +2650,12 @@ private fun LibraryScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val trackModels by LibraryRepository.observeTrackUiModels(context).collectAsState(initial = emptyList())
-    val playlists by LibraryRepository.observePlaylists(context).collectAsState(initial = emptyList())
-    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    val trackModelsFlow = remember(context) { LibraryRepository.observeTrackUiModels(context) }
+    val playlistsFlow = remember(context) { LibraryRepository.observePlaylists(context) }
+    val currentTrackFlow = remember { PlayerRepository.currentTrackState }
+    val trackModels by trackModelsFlow.collectAsTabActiveState(emptyList())
+    val playlists by playlistsFlow.collectAsTabActiveState(emptyList())
+    val currentTrackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
     var isPlaylistsGrid by rememberSaveable { mutableStateOf(false) }
     var sortOrder by rememberSaveable { mutableStateOf(TrackSortOrder.DATE_DESC) }
@@ -2570,7 +2676,8 @@ private fun LibraryScreen(
     val coverPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         newPlaylistCoverUri = uri
     }
-    val favoriteIds by LibraryRepository.observeFavoriteTrackIds(context).collectAsState()
+    val favoriteIdsFlow = remember(context) { LibraryRepository.observeFavoriteTrackIds(context) }
+    val favoriteIds by favoriteIdsFlow.collectAsTabActiveState(emptyList())
 
     SideEffect {
         LibraryJankCounters.onLibraryComposed()
@@ -2581,19 +2688,15 @@ private fun LibraryScreen(
         playlistTracks = LibraryRepository.playlistTracks(context, playlist.id)
     }
 
+    val initiallyFilteredTracks = remember(trackModels, query, tab, sortOrder) {
+        if (tab == LibraryTab.Tracks && trackModels.size <= 30) {
+            filterAndSortLibraryTracks(trackModels, query, sortOrder)
+        } else {
+            emptyList()
+        }
+    }
     val filteredTracks by androidx.compose.runtime.produceState(
-        initialValue = if (tab == LibraryTab.Tracks && trackModels.size <= 30) {
-            val base = trackModels.filter {
-                query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
-            }
-            when (sortOrder) {
-                TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
-                TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
-                TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-                TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
-                TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
-            }
-        } else emptyList(),
+        initialValue = initiallyFilteredTracks,
         trackModels,
         query,
         tab,
@@ -2603,31 +2706,35 @@ private fun LibraryScreen(
             value = emptyList()
             return@produceState
         }
+        if (trackModels.size <= 30) {
+            value = initiallyFilteredTracks
+            return@produceState
+        }
         value = withContext(Dispatchers.Default) {
             trace("SounDo:LibraryFilterSort") {
-                val base = trackModels.filter {
-                    query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
-                }
-                when (sortOrder) {
-                    TrackSortOrder.DATE_DESC -> base.sortedByDescending { it.createdAt }
-                    TrackSortOrder.DATE_ASC -> base.sortedBy { it.createdAt }
-                    TrackSortOrder.TITLE_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-                    TrackSortOrder.ARTIST_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
-                    TrackSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
-                }
+                filterAndSortLibraryTracks(trackModels, query, sortOrder)
             }
         }
     }
 
-    val playableTracks by androidx.compose.runtime.produceState(
-        initialValue = if (tab == LibraryTab.Tracks && filteredTracks.size <= 30) {
+    val initiallyPlayableTracks = remember(filteredTracks, tab) {
+        if (tab == LibraryTab.Tracks && filteredTracks.size <= 30) {
             filteredTracks.map { it.toPlayableTrack() }
-        } else emptyList(),
+        } else {
+            emptyList()
+        }
+    }
+    val playableTracks by androidx.compose.runtime.produceState(
+        initialValue = initiallyPlayableTracks,
         filteredTracks,
         tab,
     ) {
         if (tab != LibraryTab.Tracks) {
             value = emptyList()
+            return@produceState
+        }
+        if (filteredTracks.size <= 30) {
+            value = initiallyPlayableTracks
             return@produceState
         }
         value = withContext(Dispatchers.Default) {
@@ -2662,19 +2769,15 @@ private fun LibraryScreen(
     }
 
     val unknownArtistLabel = stringResource(R.string.unknown_artist)
+    val initiallyGroupedArtists = remember(trackModels, tab, selectedArtistName, unknownArtistLabel) {
+        if ((tab == LibraryTab.Artists || selectedArtistName != null) && trackModels.size <= 30) {
+            groupLibraryArtists(trackModels, unknownArtistLabel)
+        } else {
+            emptyList()
+        }
+    }
     val allArtists by androidx.compose.runtime.produceState(
-        initialValue = if ((tab == LibraryTab.Artists || selectedArtistName != null) && trackModels.size <= 30) {
-            trackModels
-                .groupBy { it.artist.ifBlank { unknownArtistLabel } }
-                .map { (artistName, tracks) ->
-                    ArtistUiModel(
-                        name = artistName,
-                        tracks = tracks,
-                        artworkUrl = tracks.firstOrNull { !it.artworkSource.isNullOrBlank() }?.artworkSource,
-                    )
-                }
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-        } else emptyList(),
+        initialValue = initiallyGroupedArtists,
         trackModels,
         tab,
         selectedArtistName,
@@ -2684,17 +2787,12 @@ private fun LibraryScreen(
             value = emptyList()
             return@produceState
         }
+        if (trackModels.size <= 30) {
+            value = initiallyGroupedArtists
+            return@produceState
+        }
         value = withContext(Dispatchers.Default) {
-            trackModels
-                .groupBy { it.artist.ifBlank { unknownArtistLabel } }
-                .map { (artistName, tracks) ->
-                    ArtistUiModel(
-                        name = artistName,
-                        tracks = tracks,
-                        artworkUrl = tracks.firstOrNull { !it.artworkSource.isNullOrBlank() }?.artworkSource,
-                    )
-                }
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            groupLibraryArtists(trackModels, unknownArtistLabel)
         }
     }
 
@@ -3873,7 +3971,8 @@ private fun PlaylistDetailScreen(
     onRemoveTrack: ((TrackEntity) -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)? = null,
 ) {
-    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    val currentTrackFlow = remember { PlayerRepository.currentTrackState }
+    val currentTrackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -4086,7 +4185,8 @@ private fun ArtistDetailScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val playbackState by PlayerRepository.currentTrackState.collectAsState()
+    val currentTrackFlow = remember { PlayerRepository.currentTrackState }
+    val playbackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
     val density = LocalDensity.current
     val targetSizePx = remember(density) { with(density) { 140.dp.roundToPx() } }
     val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
@@ -4103,7 +4203,7 @@ private fun ArtistDetailScreen(
         onBack()
     }
 
-    val currentTrackState by PlayerRepository.currentTrackState.collectAsState()
+    val currentTrackState = playbackState
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -4332,7 +4432,23 @@ private fun UnifiedPlayerHost(
     bottomChromeHeightPx: Float,
     onPresentationChange: (PlayerPresentationState) -> Unit,
 ) {
-    val playerState by PlayerRepository.hostState.collectAsState()
+    val playerChromeFlow = remember {
+        PlayerRepository.hostState.distinctUntilChanged { previous, next ->
+            previous.currentTrack == next.currentTrack &&
+                previous.isPlaying == next.isPlaying &&
+                previous.durationMs == next.durationMs &&
+                previous.queueSize == next.queueSize &&
+                previous.currentIndex == next.currentIndex &&
+                previous.queue === next.queue &&
+                previous.shuffleEnabled == next.shuffleEnabled &&
+                previous.repeatMode == next.repeatMode &&
+                previous.playbackSpeed == next.playbackSpeed &&
+                previous.sleepTimerMinutes == next.sleepTimerMinutes &&
+                previous.sleepTimerRemainingSeconds == next.sleepTimerRemainingSeconds &&
+                previous.sleepTimerEndOfTrack == next.sleepTimerEndOfTrack
+        }
+    }
+    val playerState by playerChromeFlow.collectAsState(PlayerRepository.hostState.value)
     val track = playerState.currentTrack ?: return
     val context = LocalContext.current
     val density = LocalDensity.current

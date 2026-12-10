@@ -2,15 +2,16 @@ package com.gxbriel.soundo.ads
 
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -27,8 +28,17 @@ fun AdBannerHost(
     placement: AdPlacement,
     modifier: Modifier = Modifier,
     active: Boolean = true,
+    loadEnabled: Boolean = true,
 ) {
     if (!AdManager.enabled) return
+    if (!loadEnabled) {
+        Spacer(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(if (active) 50.dp else 0.dp),
+        )
+        return
+    }
     var visible by remember(placement) { mutableStateOf(true) }
     if (!visible) return
 
