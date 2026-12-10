@@ -138,9 +138,9 @@ object DownloadRepository {
                     // Search knows the catalog duration, while a provider URL may resolve to a preview.
                     // Keep the search duration as a lower bound so a preview cannot validate as complete audio.
                     val metadata = resolvedMetadata.copy(
-                        durationSeconds = maxOf(
+                        durationSeconds = DownloadIntegrity.expectedDurationSeconds(
                             resolvedMetadata.durationSeconds,
-                            ((result.durationMs ?: 0L) / 1000L).toInt(),
+                            result.durationMs,
                         ),
                     )
 

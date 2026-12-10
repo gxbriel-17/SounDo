@@ -2,6 +2,13 @@ package com.gxbriel.soundo.backend
 
 /** Pure validation shared by all providers. Metadata must never substitute for inspected audio. */
 internal object DownloadIntegrity {
+    /** Keep catalog duration as a floor; clamp before narrowing to avoid an overflowing reference. */
+    fun expectedDurationSeconds(providerSeconds: Int, catalogMs: Long?): Int {
+        val catalogSeconds = ((catalogMs ?: 0L).coerceAtLeast(0L) / 1000L)
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+        return maxOf(providerSeconds.coerceAtLeast(0), catalogSeconds.toInt())
+    }
+
     fun isTooShort(actualMs: Long, expectedMs: Long): Boolean {
         // Without an independent reference duration, an inspected container duration cannot prove completeness.
         if (expectedMs <= 0L) return true
