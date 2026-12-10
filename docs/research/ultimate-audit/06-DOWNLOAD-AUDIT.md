@@ -2,7 +2,7 @@
 
 ## Evidence from SounDo
 
-`DownloadRepository` is a 935-line process singleton with `SupervisorJob + Dispatchers.IO`, search `StateFlow`, generation-based stale-result suppression, parallel providers, a quick queue and fallback route logic. `PlaylistDownloadOrchestrator` owns playlist execution; `YtDlpRuntimeManager` serializes yt-dlp with a mutex and process IDs. `StorageManager` commits to MediaStore using `IS_PENDING`. Consolidated draft PR #109 carries reviewed work from #99/#100. Synthetic decoder correctness was verified on device; authorized live provider downloads remain unverified under #98.
+`DownloadRepository` is a 935-line process singleton with `SupervisorJob + Dispatchers.IO`, search `StateFlow`, generation-based stale-result suppression, parallel providers, a quick queue and fallback route logic. `PlaylistDownloadOrchestrator` owns playlist execution; `YtDlpRuntimeManager` serializes yt-dlp with a mutex and process IDs. `StorageManager` commits to MediaStore using `IS_PENDING`. PR #109 merged selected fixes from former #99/#100 at master commit `499263e`; #99/#100 were closed as superseded, not merged themselves. Authorized live provider downloads remain unverified under #98.
 
 ## Direct execution / cancellation comparison
 
@@ -13,20 +13,20 @@
 
 ## yt-dlp reproducibility — consolidated into #109
 
-PR #99 introduced exact version `2026.08.19`, upstream GitHub release asset SHA-256 `1fa6733c…d4d6`, no mutable `latest` fallback, temporary download + digest check + atomic move, and runtime verification/logging. #99 and #100 were closed as superseded, not merged; therefore their fixes were not shipped by those PRs. Selected changes are carried by [consolidation PR #109](https://github.com/gxbriel-17/SounDo/pull/109). Its original checks (189 unit tests, benchmark build and one synthetic decoder instrumentation test on API 34) predate the current master. After merging #110/#106 into its feature branch, `:app:compileDebugKotlin` and `:app:testDebugUnitTest` pass locally; the updated benchmark build and CI remain to finish before #109 can merge. Gradle verified the expected yt-dlp SHA during the local build. These checks do not prove provider end-to-end downloads; keep #98 open. Compare the published release manifest digest when deliberately rotating the pinned version.
+PR #99 introduced exact version `2026.08.19`, upstream GitHub release asset SHA-256 `1fa6733c…d4d6`, no mutable `latest` fallback, temporary download + digest check + atomic move, and runtime verification/logging. #99 and #100 were closed as superseded, not merged themselves; selected changes were adopted through [#109](https://github.com/gxbriel-17/SounDo/pull/109), merged as `499263e`. On the updated PR head, local compile, 199 unit tests, benchmark assembly and GitHub CI passed; the API 34 synthetic decoder test was on an earlier head and was not repeated after the master sync. Gradle verified the expected yt-dlp SHA. These checks do not prove provider end-to-end downloads; keep #98 open. Compare the published release manifest digest when deliberately rotating the pinned version.
 
 ## Additional exact code risks / work already in progress
 
 * `PlaylistDownloadOrchestrator.metadataFor` calls an in-flight metadata Job's `.join()` before its own `METADATA_TIMEOUT_MS` block (`#67`); underlying prefetch currently has a 30s timeout, so this is not proven infinite, but the waiter's deadline does not bound the join. Wrap the wait in the same explicit remaining deadline and test cancellation/session replacement.
 * `sessionRouteOrFallback` currently returns the passed route unchanged. The method name suggests recovery but no alternate is selected. Verify intended semantics with #67; do not add unproven network retries.
-* PR #109 is the open consolidation PR; #99/#100 are closed as superseded, not merged. The branch retains selected integrity fixes and safe #100 regression coverage while excluding weaker integrity/cancellation/logging/storage changes. Keep #98 open until authorized full-length provider E2E fixtures pass. Treat fixes as candidates, not shipped behavior, until #109 merges.
+* PR #109 is merged. #99/#100 are closed as superseded, not merged; their selected integrity fixes and safe regression coverage are now in master through #109. Keep #98 open until authorized full-length provider E2E fixtures pass.
 
 ## Proven upstream patterns
 
 * [Seal DownloaderV2](https://github.com/JunkFood02/Seal/blob/5a4f5fb920e668424b4ffffa321d36f269c2e019/app/src/main/java/com/junkfood/seal/download/DownloaderV2.kt): task-oriented download state, cancellation/queue backup. **EXPERIMENT** against #67 fake-provider cancellation + process-restart cases. GPL-3.0; no code reuse.
 * [YTDLnis DownloadWorker](https://github.com/deniscerri/ytdlnis/blob/829825960f87542e6caf7b1172a2ec3aafbc6548/app/src/main/java/com/deniscerri/ytdl/work/DownloadWorker.kt), [DownloadDao](https://github.com/deniscerri/ytdlnis/blob/829825960f87542e6caf7b1172a2ec3aafbc6548/app/src/main/java/com/deniscerri/ytdl/database/dao/DownloadDao.kt): persisted queue/task records and terminal work management. **EXPERIMENT** with SounDo's existing persistence; avoid second source of truth. GPL-3.0.
 * [wrapper YoutubeDL.kt](https://github.com/yausername/youtubedl-android/blob/d725d5c9a18c3a99a13ee0308bf78275dc310760/library/src/main/java/com/yausername/youtubedl_android/YoutubeDL.kt): process/executable abstraction and result handling. Compare runtime version/exit semantics, not wrapper updates by assumption. GPL-3.0.
-* yt-dlp upstream current stable `2026.12.06` at manifest timestamp; consolidation PR #109 deliberately pins `2026.08.19` and its published digest. The audit's `origin/master` baseline still had a mutable `latest` fallback and size-only check; the implementation is in draft #109 and has passed build, unit and synthetic device decoder checks. Do not duplicate the fix. Provider fixtures and live E2E remain open acceptance work under #98; preserve version rotation as a reviewed, digest-updating change.
+* yt-dlp upstream current stable `2026.12.06` at manifest timestamp; merged #109 deliberately pins `2026.08.19` and its published digest. The audit's original `origin/master` baseline had a mutable `latest` fallback and size-only check; the fix is now in master. Do not duplicate it. Provider fixtures and live E2E remain open acceptance work under #98; preserve version rotation as a reviewed, digest-updating change.
 
 ## Acceptance, linked to #98 and #67
 
