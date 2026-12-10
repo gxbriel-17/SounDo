@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.app.NotificationManager
 import android.net.Uri
 import android.os.Build
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import android.provider.Settings
 
 enum class PermissionCapability {
@@ -29,6 +31,7 @@ enum class PermissionDecision {
  */
 object PermissionCoordinator {
     private const val PREFS = "permission_center"
+    val pendingDownloadAction = PermissionActionGate()
 
     fun permissionsFor(capability: PermissionCapability, sdk: Int): List<String> = when (capability) {
         PermissionCapability.AUDIO_LIBRARY -> listOf(
@@ -111,4 +114,35 @@ object PermissionCoordinator {
     }
 
     private fun key(permission: String): String = "attempts:$permission"
+}
+
+/**
+ * Holds one user-initiated action while Android shows a runtime permission or
+ * Settings screen. Completion is consumed once; a second action cannot join
+ * the first request and accidentally run alongside it.
+ */
+class PermissionActionGate {
+    private var nextId = 0L
+    private var pending: Pair<Long, CompletableDeferred<Boolean>>? = null
+
+    @Synchronized
+    fun begin(): Pair<Long, Deferred<Boolean>>? {
+        if (pending != null) return null
+        val request = ++nextId
+        val completion = CompletableDeferred<Boolean>()
+        pending = request to completion
+        return request to completion
+    }
+
+    @Synchronized
+    fun complete(granted: Boolean): Boolean {
+        val request = pending ?: return false
+        pending = null
+        return request.second.complete(granted)
+    }
+
+    @Synchronized
+    fun cancel() {
+        complete(granted = false)
+    }
 }
