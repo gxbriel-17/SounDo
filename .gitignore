@@ -51,3 +51,9 @@ capture_*.py
 generate_*.py
 inspect_*.py
 execute_*.py
+
+# Source resources and approved design assets are versioned, not local QA output.
+!app/src/**/res/**/*.png
+!app/src/**/res/**/*.xml
+!docs/design/**/*.png
+!docs/design/**/*.xml
