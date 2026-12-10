@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistDownloadSessionEntity::class,
         PlaylistDownloadTaskEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class SoundoDatabase : RoomDatabase() {
@@ -239,12 +239,21 @@ abstract class SoundoDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Existing rows have ambiguous ownership. Never infer file ownership from
+                // a folder, filename, or URI; destructive actions stay disabled for them.
+                db.execSQL("ALTER TABLE tracks ADD COLUMN origin TEXT NOT NULL DEFAULT 'UNKNOWN'")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
             MIGRATION_5_6,
+            MIGRATION_6_7,
         )
     }
 }
