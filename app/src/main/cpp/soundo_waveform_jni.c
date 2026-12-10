@@ -13,6 +13,7 @@
 #define LOG_TAG "SoundoWaveformNative"
 #define CANONICAL_BUCKETS 1024
 #define DECODE_CHUNK_FRAMES 4096
+#define MIN_DECODE_COVERAGE 0.99
 
 typedef struct {
     int fd;
@@ -161,7 +162,10 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
     free(pcmBuf);
     drmp3_uninit(&mp3);
 
-    if (validFrames == 0) {
+    /* A partial native decode must fall back to MediaCodec. Returning its
+     * profile as complete would silently render a truncated waveform. */
+    if (validFrames == 0 ||
+        (double)validFrames < (double)totalPcmFrames * MIN_DECODE_COVERAGE) {
         return -1L;
     }
 
