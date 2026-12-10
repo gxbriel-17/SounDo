@@ -45,7 +45,11 @@ interface LibraryDao {
         tracks: List<TrackEntity>,
         trackIds: List<String>,
         scanStartedAtMs: Long,
+        scanComplete: Boolean,
     ): Int {
+        // A failed/partial query is not authoritative. Never let it upsert partial results
+        // or interpret a missing row as removed from storage.
+        if (!scanComplete) return 0
         val latestUpdateById = getTrackUpdateStamps().associate { it.id to it.updatedAt }
         val safeTracks = tracks.filter { track ->
             latestUpdateById[track.id]?.let { it < scanStartedAtMs } ?: true
@@ -62,7 +66,7 @@ interface LibraryDao {
         if (staleIds.isEmpty()) return 0
 
         var deleted = 0
-        for (batch in staleIds.chunked(500)) {
+        for (batch in staleTrackIdBatches(staleIds)) {
             deleted += deleteTracksByIdsBeforeScan(batch, scanStartedAtMs)
         }
         return deleted
@@ -203,6 +207,11 @@ interface LibraryDao {
 
     @Query("UPDATE playlist_download_tasks SET status = 'QUEUED' WHERE sessionId = :sessionId AND status = 'DOWNLOADING'")
     suspend fun resetInterruptedTasks(sessionId: String)
+}
+
+internal fun staleTrackIdBatches(ids: List<String>, batchSize: Int = 500): List<List<String>> {
+    require(batchSize > 0)
+    return ids.chunked(batchSize)
 }
 
 

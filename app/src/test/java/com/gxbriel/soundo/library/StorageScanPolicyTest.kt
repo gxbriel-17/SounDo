@@ -31,6 +31,29 @@ class StorageScanPolicyTest {
     }
 
     @Test
+    fun incompleteScanHasNoDeletionCandidatesEvenWhenItReturnsPartialRows() {
+        assertEquals(
+            emptySet<String>(),
+            tracksMissingFromStorageScan(
+                existingTrackUpdatedAt = mapOf("missing" to 10L, "present" to 20L),
+                scannedTrackIds = setOf("present"),
+                scanComplete = false,
+                scanStartedAtMs = 100L,
+            ),
+        )
+    }
+
+    @Test
+    fun staleIdsAreSplitIntoPositiveBoundedBatches() {
+        val ids = (1..1_201).map { "track-$it" }
+        val batches = staleTrackIdBatches(ids)
+
+        assertEquals(listOf(500, 500, 201), batches.map { it.size })
+        assertEquals(ids, batches.flatten())
+        assertEquals(true, batches.all { batch -> batch.isNotEmpty() && batch.all(ids::contains) })
+    }
+
+    @Test
     fun concurrentDownloadUpdatedDuringScanIsNotDeletedByStaleReconcile() {
         assertEquals(
             setOf("removed-before-scan"),
