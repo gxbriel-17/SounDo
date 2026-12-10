@@ -44,4 +44,4 @@ jobs:
         uses: gradle/actions/wrapper-validation@v4
 
       - name: Run unit tests and assemble benchmark APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleBenchmark --no-configuration-cache --no-daemon
+        run: bash ./gradlew :app:testDebugUnitTest :app:assembleBenchmark --no-configuration-cache --no-daemon
