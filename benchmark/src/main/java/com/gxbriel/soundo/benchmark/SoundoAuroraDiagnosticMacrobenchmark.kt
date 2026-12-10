@@ -62,7 +62,8 @@ class SoundoAuroraDiagnosticMacrobenchmark {
             startActivityAndWait(launchIntent)
             device.denyRuntimePermissionDialogsIfShown()
             check(device.wait(Until.hasObject(By.pkg(TARGET_PACKAGE)), UI_TIMEOUT_MS))
-            check(device.wait(Until.hasObject(By.desc("Трек, исполнитель или ссылка")), UI_TIMEOUT_MS) ||
+            check(device.wait(Until.hasObject(By.res(TARGET_PACKAGE, "soundo_input_field")), UI_TIMEOUT_MS) ||
+                device.wait(Until.hasObject(By.desc("Трек, исполнитель или ссылка")), UI_TIMEOUT_MS) ||
                 device.wait(Until.hasObject(By.desc("Track, artist or link")), UI_TIMEOUT_MS)) {
                 "Home screen did not become ready before measuring tab transitions"
             }
