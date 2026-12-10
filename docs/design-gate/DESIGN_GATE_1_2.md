@@ -1,7 +1,7 @@
 # SounDo 1.2 — Design Gate: Atmospheric UI & Visual Identity 2.0
 
 **Связанные задачи:** #2 (Epic), #7 (Design Gate), #21 (Waveform)  
-**Статус:** Утверждено Design Lead (`@armora-alebarda`, 2026-12-07) по правилам `AGENTS.md §3.1`  
+**Статус:** Исторически утверждено `@armora-alebarda` 2026-12-07. С 2026-12-10 дальнейшие изменения и visual QA вправе принимать `@gxbriel-17` или его агенты по актуальному `AGENTS.md §3.1`; новое согласование с Аней не требуется.  
 **Baseline 1.1:** [`baseline-1.1/`](baseline-1.1/) (`01_home_search.png`, `02_library.png`, `03_settings.png`, `04_mini_player.png`, `05_full_player.png`)
 
 ---
