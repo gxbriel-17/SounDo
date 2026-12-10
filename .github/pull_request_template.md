@@ -2,6 +2,7 @@
 <!-- Closes #N for complete accepted scope; Refs #N for partial scope. -->
 ## Implementation and evidence
 - Base / head:
+- Local toolchain bootstrap: verified / existing verified setup / exact blocker (no reinstall per PR):
 - Skills actually applied (source/version):
 - Tools actually invoked and observed result:
 - Reproduction, tests, visual/performance evidence (as applicable):

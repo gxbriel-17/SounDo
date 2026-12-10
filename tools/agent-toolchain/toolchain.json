@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "officialAndroidSkills": [
+    "android-cli",
+    "jetpack-compose-performance",
+    "adaptive",
+    "edge-to-edge",
+    "android-profiler",
+    "anr-audit-and-fix",
+    "r8-analyzer",
+    "testing-setup",
+    "android-permissions-security",
+    "android-intent-security",
+    "android-jni-security"
+  ],
+  "androidPlugin": {
+    "marketplace": "android/android-cli-plugin",
+    "name": "android-cli@android-cli-plugin"
+  },
+  "context7Plugin": {
+    "marketplace": "upstash/context7",
+    "name": "context7@context7-marketplace"
+  },
+  "publicDocsMcp": {
+    "openaiDeveloperDocs": "https://developers.openai.com/mcp",
+    "cloudflareDocs": "https://docs.mcp.cloudflare.com/mcp"
+  },
+  "source": "https://github.com/android/skills/tree/3b5552aefa4cdf0fe5996a002ff4dea7f0e14fe9"
+}

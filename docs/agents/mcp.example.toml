@@ -5,3 +5,12 @@ url = "https://mcp.context7.com/mcp"
 
 [mcp_servers.openaiDeveloperDocs]
 url = "https://developers.openai.com/mcp"
+
+# Public Cloudflare Workers documentation (already configured in project Codex config).
+# [mcp_servers.cloudflareDocs]
+# url = "https://docs.mcp.cloudflare.com/mcp"
+
+# Optional authenticated read-only GitHub MCP if no equivalent trusted connector is available.
+# [mcp_servers.githubReadOnly]
+# url = "https://api.githubcopilot.com/mcp/readonly"
+# Use supported local OAuth or narrowly scoped repository credential; never commit a token.
