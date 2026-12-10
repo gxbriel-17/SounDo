@@ -1,4 +1,4 @@
-﻿package com.gxbriel.soundo
+package com.gxbriel.soundo
 
 import android.Manifest
 import android.app.Activity
@@ -219,6 +219,9 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.runtime.withFrameNanos
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.gxbriel.soundo.R
@@ -228,9 +231,12 @@ import com.gxbriel.soundo.ads.AdManager
 import com.gxbriel.soundo.ads.AdPlacement
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.backend.DownloadProgress
+import com.gxbriel.soundo.backend.DownloadPhase
 import com.gxbriel.soundo.backend.DownloadRequestOptions
 import com.gxbriel.soundo.backend.DownloadResult
 import com.gxbriel.soundo.backend.DownloadService
+import com.gxbriel.soundo.backend.CompletedSingleDownloadCache
+import com.gxbriel.soundo.backend.SingleDownloadIdentity
 import com.gxbriel.soundo.backend.PlaylistDownloadOrchestrator
 import com.gxbriel.soundo.backend.PlaylistQueue
 import com.gxbriel.soundo.backend.SharedUrlParser
@@ -257,6 +263,9 @@ import com.gxbriel.soundo.library.toPlayableTrack
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.NetworkFingerprint
 import com.gxbriel.soundo.network.SoundCloudCalibrationManager
+import com.gxbriel.soundo.permissions.PermissionCapability
+import com.gxbriel.soundo.permissions.PermissionCoordinator
+import com.gxbriel.soundo.permissions.PermissionDecision
 import com.gxbriel.soundo.network.SoundCloudProfileRepository
 import com.gxbriel.soundo.playback.PlayableTrack
 import com.gxbriel.soundo.playback.PlayerRepository
@@ -451,8 +460,10 @@ private val HiddenTabModifier: Modifier = Modifier
     .clearAndSetSemantics {}
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun SoundoApp() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val languageState = SettingsRepository.language(context).collectAsState(initial = null)
     val persistedThemeState = SettingsRepository.theme(context).collectAsState(initial = null)
@@ -476,6 +487,12 @@ private fun SoundoApp() {
         SoundoSystemBars()
         var selectedTab by rememberSaveable { mutableStateOf(AppTab.Download) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
+        var permissionRequestInFlight by rememberSaveable { mutableStateOf(false) }
+        var permissionRefresh by remember { mutableIntStateOf(0) }
+        var permissionPromptCapability by rememberSaveable { mutableStateOf<PermissionCapability?>(null) }
+        var permissionSettingsCapability by rememberSaveable { mutableStateOf<PermissionCapability?>(null) }
+        var showSettingsNetworkLab by rememberSaveable { mutableStateOf(false) }
+
         var showProDialog by rememberSaveable { mutableStateOf(false) }
         val proStatus by com.gxbriel.soundo.pro.ProEntitlementRepository.status.collectAsState()
         val proInitialized by com.gxbriel.soundo.pro.ProEntitlementRepository.initialized.collectAsState()
@@ -485,6 +502,26 @@ private fun SoundoApp() {
         var recoveryCode by rememberSaveable { mutableStateOf<String?>(null) }
         var confirmationRequest by remember { mutableStateOf<com.gxbriel.soundo.pro.YooKassaResult?>(null) }
         var lastConfirmationUrl by rememberSaveable { mutableStateOf<String?>(null) }
+        val permissionRefreshSnapshot = permissionRefresh
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    permissionRequestInFlight = false
+                    permissionRefresh++
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        val audioLibraryPermissionGranted = remember(context, permissionRefreshSnapshot) {
+            PermissionCoordinator.isGranted(context, PermissionCapability.AUDIO_LIBRARY)
+        }
+        val downloadStoragePermissionGranted = remember(context, permissionRefreshSnapshot) {
+            PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_STORAGE)
+        }
+        val downloadNotificationsGranted = remember(context, permissionRefreshSnapshot) {
+            PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_NOTIFICATIONS)
+        }
 
         val confirmationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             proScope.launch {
@@ -574,23 +611,82 @@ private fun SoundoApp() {
         }
         var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
         var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
-        val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
-        val requestNotificationPermissionIfNeeded = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                val prefs = context.getSharedPreferences("soundo_permissions", android.content.Context.MODE_PRIVATE)
-                if (!prefs.getBoolean("asked_post_notifications", false)) {
-                    prefs.edit().putBoolean("asked_post_notifications", true).apply()
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            permissionRequestInFlight = false
+            permissionRefresh++
+            val audioPermission = PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION.SDK_INT).firstOrNull()
+            if (audioPermission != null && result[audioPermission] == true) {
+                LibraryRepository.syncFromStorageAsync(context, force = true)
+            }
+            val denied = result.entries.firstOrNull { !it.value }
+            val deniedCapability = denied?.key?.let { PermissionCoordinator.capabilityForPermission(it, Build.VERSION.SDK_INT) }
+            if (denied != null && deniedCapability != null) {
+                val activity = context as? Activity
+                val decision = PermissionCoordinator.requestDecision(
+                    granted = false,
+                    attempts = PermissionCoordinator.attempts(context, denied.key),
+                    shouldShowRationale = activity?.shouldShowRequestPermissionRationale(denied.key) == true,
+                )
+                permissionPromptCapability = when (decision) {
+                    PermissionDecision.SHOW_RATIONALE, PermissionDecision.OPEN_SETTINGS -> deniedCapability
+                    else -> null
                 }
             }
         }
-        val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                LibraryRepository.syncFromStorageAsync(context, force = true)
+
+        fun launchPermissionRequest(permissions: Collection<String>) {
+            val missing = PermissionCoordinator.missing(context, permissions)
+            if (missing.isEmpty()) {
+                permissionRefresh++
+                return
             }
-            requestNotificationPermissionIfNeeded()
+            if (permissionRequestInFlight) return
+            PermissionCoordinator.recordRequest(context, missing)
+            permissionRequestInFlight = true
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+
+        fun requestCapability(capability: PermissionCapability) {
+            val permissions = PermissionCoordinator.permissionsFor(capability, Build.VERSION.SDK_INT)
+            if (permissions.isEmpty()) {
+                if (capability == PermissionCapability.DOWNLOAD_NOTIFICATIONS &&
+                    PermissionCoordinator.shouldOpenNotificationSettings(
+                        runtimePermissionSatisfied = true,
+                        notificationsEnabled = PermissionCoordinator.isGranted(context, capability),
+                    )
+                ) {
+                    runCatching { context.startActivity(PermissionCoordinator.notificationSettingsIntent(context)) }
+                }
+                return
+            }
+            val missing = PermissionCoordinator.missing(context, permissions)
+            if (missing.isEmpty()) {
+                permissionRefresh++
+                if (capability == PermissionCapability.AUDIO_LIBRARY) {
+                    LibraryRepository.syncFromStorageAsync(context, force = true)
+                } else if (capability == PermissionCapability.DOWNLOAD_NOTIFICATIONS &&
+                    PermissionCoordinator.shouldOpenNotificationSettings(
+                        runtimePermissionSatisfied = true,
+                        notificationsEnabled = PermissionCoordinator.isGranted(context, capability),
+                    )
+                ) {
+                    runCatching { context.startActivity(PermissionCoordinator.notificationSettingsIntent(context)) }
+                }
+                return
+            }
+            val activity = context as? Activity
+            val permission = missing.first()
+            when (
+                PermissionCoordinator.requestDecision(
+                    granted = false,
+                    attempts = PermissionCoordinator.attempts(context, permission),
+                    shouldShowRationale = activity?.shouldShowRequestPermissionRationale(permission) == true,
+                )
+            ) {
+                PermissionDecision.REQUEST -> launchPermissionRequest(missing)
+                PermissionDecision.SHOW_RATIONALE, PermissionDecision.OPEN_SETTINGS -> permissionPromptCapability = capability
+                else -> Unit
+            }
         }
 
         DisposableEffect(view, context) {
@@ -616,13 +712,10 @@ private fun SoundoApp() {
 
         LaunchedEffect(Unit) {
             withFrameNanos { }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    audioPermissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
-                } else {
-                    requestNotificationPermissionIfNeeded()
-                }
-            }
+            val firstRunMissing = PermissionCoordinator.firstLaunchPermissions(Build.VERSION.SDK_INT)
+                .filter { PermissionCoordinator.attempts(context, it) == 0 }
+                .let { PermissionCoordinator.missing(context, it) }
+            if (firstRunMissing.isNotEmpty()) launchPermissionRequest(firstRunMissing)
         }
 
         LaunchedEffect(selectedTab) {
@@ -671,7 +764,10 @@ private fun SoundoApp() {
                         ) {
                             SoundoBottomNavigationBar(
                                 selectedIndex = if (selectedTab == AppTab.Download) 0 else 1,
-                                onSelect = { selectedTab = if (it == 0) AppTab.Download else AppTab.Library },
+                                onSelect = {
+                                    selectedTab = if (it == 0) AppTab.Download else AppTab.Library
+                                    if (selectedTab == AppTab.Library) requestCapability(PermissionCapability.AUDIO_LIBRARY)
+                                },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
                             if (proInitialized && !isProActive) {
@@ -714,6 +810,10 @@ private fun SoundoApp() {
                     TabSlot(activeState = isDownloadActive) {
                         DownloadScreen(
                             onSettingsClick = openSettings,
+                            onRequestPermission = { capability -> requestCapability(capability) },
+                            audioLibraryPermissionGranted = audioLibraryPermissionGranted,
+                            downloadStoragePermissionGranted = downloadStoragePermissionGranted,
+                            permissionRefresh = permissionRefreshSnapshot,
                             isProActive = isProActive,
                             onProClick = openPro,
                         )
@@ -722,6 +822,9 @@ private fun SoundoApp() {
                         TabSlot(activeState = isLibraryActive) {
                             LibraryScreen(
                                 onSettingsClick = openSettings,
+                                onRequestAudioAccess = { requestCapability(PermissionCapability.AUDIO_LIBRARY) },
+                                audioAccessGranted = audioLibraryPermissionGranted,
+                                permissionRefresh = permissionRefreshSnapshot,
                                 isProActive = isProActive,
                                 onProClick = openPro,
                                 onOpenPlayer = openPlayer,
@@ -755,12 +858,72 @@ private fun SoundoApp() {
                 language = language,
                 themeMode = themeMode,
                 isProActive = isProActive,
+                audioAccessGranted = audioLibraryPermissionGranted,
+                downloadStorageGranted = downloadStoragePermissionGranted,
+                notificationsGranted = downloadNotificationsGranted,
+                onRequestPermission = { capability -> requestCapability(capability) },
                 onOpenPro = {
                     showSettings = false
                     showProDialog = true
                 },
+                onOpenNetworkLab = {
+                    showSettings = false
+                    showSettingsNetworkLab = true
+                },
                 onDismiss = { showSettings = false },
             )
+        }
+
+        val promptCapability = permissionPromptCapability
+        if (promptCapability != null) {
+            val title = when (promptCapability) {
+                PermissionCapability.AUDIO_LIBRARY -> "Доступ к музыке"
+                PermissionCapability.DOWNLOAD_STORAGE -> "Доступ для сохранения"
+                PermissionCapability.DOWNLOAD_NOTIFICATIONS -> "Уведомления о загрузке"
+            }
+            val message = when (promptCapability) {
+                PermissionCapability.AUDIO_LIBRARY -> "Разрешение нужно, чтобы показывать музыку, уже сохранённую на устройстве. Ваши загруженные в СаунДо треки останутся доступны и без него."
+                PermissionCapability.DOWNLOAD_STORAGE -> "На этой версии Android разрешение нужно для сохранения скачанных треков в общую музыку устройства."
+                PermissionCapability.DOWNLOAD_NOTIFICATIONS -> "Разрешите уведомления, чтобы видеть ход загрузок. Это не влияет на скачивание."
+            }
+            AlertDialog(
+                onDismissRequest = { permissionPromptCapability = null },
+                title = { Text(title) },
+                text = { Text(message) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        permissionPromptCapability = null
+                        val permission = PermissionCoordinator.permissionsFor(promptCapability, Build.VERSION.SDK_INT).firstOrNull()
+                        val activity = context as? Activity
+                        if (permission != null && activity?.shouldShowRequestPermissionRationale(permission) == true) {
+                            launchPermissionRequest(listOf(permission))
+                        } else {
+                            permissionSettingsCapability = promptCapability
+                            val intent = if (promptCapability == PermissionCapability.DOWNLOAD_NOTIFICATIONS) {
+                                PermissionCoordinator.notificationSettingsIntent(context)
+                            } else PermissionCoordinator.appSettingsIntent(context)
+                            runCatching { context.startActivity(intent) }
+                        }
+                    }) { Text("Открыть настройки") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { permissionPromptCapability = null }) { Text("Позже") }
+                },
+            )
+        }
+        if (showSettingsNetworkLab) {
+            ModalBottomSheet(
+                onDismissRequest = { showSettingsNetworkLab = false },
+                containerColor = MaterialTheme.colorScheme.background,
+                dragHandle = null,
+            ) {
+                SoundoSystemBars()
+                NetworkLabScreen(
+                    context = context,
+                    onDismiss = { showSettingsNetworkLab = false },
+                )
+            }
+
         }
 
         if (showProDialog) {
@@ -840,15 +1003,71 @@ private object DownloadScreenState {
     var error by mutableStateOf<String?>(null)
     var quickQueueIds by mutableStateOf(setOf<String>())
     var quickDownloadedIds by mutableStateOf(setOf<String>())
+    var activeSingleDownloadKeys by mutableStateOf(setOf<String>())
+    var completedSingleDownloads by mutableStateOf<Map<String, DownloadResult>>(emptyMap())
     var pendingSharedUrl by mutableStateOf<String?>(null)
     var resolveJob: kotlinx.coroutines.Job? = null
     var hasSubmittedSearch by mutableStateOf(false)
+
+    fun singleDownloadKeys(trackId: String?, vararg urls: String?): Set<String> = buildSet {
+        addAll(SingleDownloadIdentity.keys(trackId, *urls))
+    }
+
+    fun isSingleDownloadActive(keys: Set<String>): Boolean =
+        SingleDownloadIdentity.intersects(activeSingleDownloadKeys, keys)
+
+    fun completedSingleDownload(keys: Set<String>): DownloadResult? =
+        keys.firstNotNullOfOrNull(completedSingleDownloads::get)
+
+    fun beginSingleDownload(keys: Set<String>): Boolean {
+        if (isDownloading || keys.isEmpty()) return false
+        activeSingleDownloadKeys = keys
+        isDownloading = true
+        progress = DownloadProgress(
+            trackId = keys.firstOrNull { it.startsWith("id:") }?.removePrefix("id:"),
+            phase = DownloadPhase.PREPARING,
+        )
+        return true
+    }
+
+    fun addActiveSingleDownloadKeys(keys: Set<String>) {
+        activeSingleDownloadKeys = activeSingleDownloadKeys + keys
+    }
+
+    fun rememberCompletedSingleDownload(keys: Set<String>, result: DownloadResult) {
+        completedSingleDownloads = CompletedSingleDownloadCache.remember(completedSingleDownloads, keys, result)
+    }
+
+    fun forgetDeletedTrack(trackUri: String) {
+        val removedKeys = completedSingleDownloads
+            .filterValues { it.uri.toString() == trackUri }
+            .keys
+        completedSingleDownloads = CompletedSingleDownloadCache.withoutIdentity(completedSingleDownloads, trackUri) { it.uri.toString() }
+        quickDownloadedIds = quickDownloadedIds - removedKeys
+    }
+
+    fun clearCompletedSingleDownloads() {
+        completedSingleDownloads = emptyMap()
+        quickDownloadedIds = emptySet()
+    }
+
+    fun quickDownloadKeys(result: TrackSearchResult): Set<String> =
+        SingleDownloadIdentity.keys(result.id, result.canonicalUrl)
+
+    fun finishSingleDownload() {
+        activeSingleDownloadKeys = emptySet()
+        isDownloading = false
+    }
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun DownloadScreen(
     onSettingsClick: () -> Unit,
+    onRequestPermission: (PermissionCapability) -> Unit,
+    audioLibraryPermissionGranted: Boolean,
+    downloadStoragePermissionGranted: Boolean,
+    permissionRefresh: Int,
     isProActive: Boolean = false,
     onProClick: (() -> Unit)? = null,
 ) {
@@ -881,58 +1100,17 @@ private fun DownloadScreen(
     var showNetworkLab by rememberSaveable { mutableStateOf(false) }
     var currentNetworkProfileId by remember { mutableStateOf<String?>(null) }
     val calibrationState by SoundCloudCalibrationManager.state.collectAsState()
-    val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            LibraryRepository.syncFromStorageAsync(context, force = true)
-        } else {
-            android.widget.Toast.makeText(
-                context,
-                context.getString(R.string.audio_access_required),
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
-        }
-    }
-    var showNotificationPermissionRationale by rememberSaveable { mutableStateOf(false) }
-    var showNotificationSettingsPrompt by rememberSaveable { mutableStateOf(false) }
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) {
-            android.widget.Toast.makeText(
-                context,
-                context.getString(R.string.download_notifications_denied),
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
-        }
-    }
-
-    fun launchNotificationPermissionRequest() {
-        context.getSharedPreferences("runtime_permission_history", android.content.Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean("post_notifications_requested", true)
-            .apply()
-        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-
     fun requestDownloadNotificationPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || activity == null) return
-        val permission = Manifest.permission.POST_NOTIFICATIONS
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) return
-
-        val requestedBefore = context.getSharedPreferences(
-            "runtime_permission_history",
-            android.content.Context.MODE_PRIVATE,
-        ).getBoolean("post_notifications_requested", false)
-        when {
-            activity.shouldShowRequestPermissionRationale(permission) -> showNotificationPermissionRationale = true
-            requestedBefore -> showNotificationSettingsPrompt = true
-            else -> launchNotificationPermissionRequest()
-        }
+        onRequestPermission(PermissionCapability.DOWNLOAD_NOTIFICATIONS)
     }
 
-    fun ensureAudioLibraryReady(): Boolean {
-        if (hasAudioLibraryPermission(context)) return true
-        audioPermissionLauncher.launch(audioLibraryPermissionName())
+    fun ensureDownloadStorageReady(): Boolean {
+        if (PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_STORAGE)) return true
+        onRequestPermission(PermissionCapability.DOWNLOAD_STORAGE)
         return false
     }
+
+    fun ensureAudioLibraryReady(): Boolean = ensureDownloadStorageReady()
 
     var clipboardScUrl by remember { mutableStateOf<String?>(null) }
     var dismissedClipboardUrl by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1384,23 +1562,29 @@ private fun DownloadScreen(
                 }
             }
             items(searchResults, key = { "${it.source.name}_${it.id}" }, contentType = { "search_result" }) { result ->
+                val quickKeys = DownloadScreenState.quickDownloadKeys(result)
                 SearchResultItem(
                     result = result,
-                    isDownloading = quickQueueIds.contains(result.id),
-                    isDownloaded = quickDownloadedIds.contains(result.id),
+                    isDownloading = quickQueueIds.any(quickKeys::contains),
+                    isDownloaded = quickDownloadedIds.any(quickKeys::contains),
                     onClick = {
                         scope.launch {
                             isResolving = true
                             error = null
                             metadata = null
+                            downloadedResult = null
                             try {
-                                if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
-                                    metadata = RutubeProvider.fetchMetadata(context, result.canonicalUrl)
+                                val meta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
+                                    RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
-                                    metadata = HitmoProvider.fetchMetadata(context, result.canonicalUrl)
+                                    HitmoProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else {
-                                    metadata = SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
+                                    SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
+                                metadata = meta
+                                downloadedResult = DownloadScreenState.completedSingleDownload(
+                                    DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl),
+                                )
                             } catch (t: Throwable) {
                                 error = t.userMessage(context, R.string.metadata_error_fallback)
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
@@ -1411,10 +1595,16 @@ private fun DownloadScreen(
                         }
                     },
                     onDownloadClick = {
-                        if (quickQueueIds.contains(result.id) || quickDownloadedIds.contains(result.id)) return@SearchResultItem
+                        if (quickQueueIds.any(quickKeys::contains) || quickDownloadedIds.any(quickKeys::contains) || isDownloading) return@SearchResultItem
                         if (!ensureAudioLibraryReady()) return@SearchResultItem
                         requestDownloadNotificationPermission()
-                        quickQueueIds = quickQueueIds + result.id
+                        val initialKeys = DownloadScreenState.singleDownloadKeys(result.id, result.canonicalUrl)
+                        if (!DownloadScreenState.beginSingleDownload(initialKeys)) {
+                            android.widget.Toast.makeText(context, context.getString(R.string.download_active), android.widget.Toast.LENGTH_SHORT).show()
+                            return@SearchResultItem
+                        }
+                        error = null
+                        quickQueueIds = quickQueueIds + quickKeys
                         scope.launch {
                             try {
                                 val meta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
@@ -1424,12 +1614,19 @@ private fun DownloadScreen(
                                 } else {
                                     SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
+                                val downloadKeys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
+                                DownloadScreenState.addActiveSingleDownloadKeys(downloadKeys)
+                                if (metadata?.id == meta.id) {
+                                    downloadedResult = null
+                                }
                                 val bestOption = meta.formats.firstOrNull()
                                 val formatExp = bestOption?.formatExpression ?: bestOption?.id
                                 val duplicate = LibraryRepository.findDownloadedResult(context, meta)
                                 if (duplicate != null) {
+                                    DownloadScreenState.rememberCompletedSingleDownload(initialKeys + downloadKeys, duplicate)
+                                    if (metadata?.id == meta.id) downloadedResult = duplicate
                                     LibraryRepository.rememberSavedAudioAsync(context, duplicate, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
-                                    quickDownloadedIds = quickDownloadedIds + result.id
+                                    quickDownloadedIds = quickDownloadedIds + quickKeys
                                     android.widget.Toast.makeText(context, context.getString(R.string.download_already_saved, duplicate.displayName), android.widget.Toast.LENGTH_SHORT).show()
                                     return@launch
                                 }
@@ -1438,20 +1635,23 @@ private fun DownloadScreen(
                                     context = context,
                                     metadata = meta,
                                     options = DownloadRequestOptions(audioFormatId = formatExp),
-                                    onProgress = { /* background progress */ },
+                                    onProgress = { update -> progress = update.copy(trackId = update.trackId ?: meta.id) },
                                 )
+                                DownloadScreenState.rememberCompletedSingleDownload(initialKeys + downloadKeys, res)
+                                if (metadata?.id == meta.id) downloadedResult = res
                                 LibraryRepository.rememberSavedAudioAsync(context, res, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
                                 activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                                 SoundoHaptics.success(view)
-                                quickDownloadedIds = quickDownloadedIds + result.id
+                                quickDownloadedIds = quickDownloadedIds + quickKeys
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_saved_file, res.displayName), android.widget.Toast.LENGTH_SHORT).show()
                             } catch (t: Throwable) {
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Quick download search item failed: ${t.message}", t)
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_failed_detail, t.userMessage(context)), android.widget.Toast.LENGTH_SHORT).show()
                             } finally {
-                                quickQueueIds = quickQueueIds - result.id
+                                quickQueueIds = quickQueueIds - quickKeys
+                                DownloadScreenState.finishSingleDownload()
                             }
                         }
                     },
@@ -1530,27 +1730,33 @@ private fun DownloadScreen(
         }
         metadata?.let { meta ->
             item {
+                val metadataDownloadKeys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
+                val isThisMetadataDownloading = isDownloading && DownloadScreenState.isSingleDownloadActive(metadataDownloadKeys)
                 val isCardFavorite = downloadedResult != null && (favoriteIds.contains(downloadedResult?.trackId ?: meta.id))
                 SoundoTrackResultCard(
                     metadata = meta,
                     formats = meta.formats,
                     selectedFormatIndex = selectedFormat.coerceIn(0, meta.formats.lastIndex.coerceAtLeast(0)),
                     onFormatSelect = { selectedFormat = it },
-                    isDownloading = isDownloading,
+                    isDownloading = isThisMetadataDownloading,
                     downloadProgress = progress,
                     downloadedResult = downloadedResult,
                     onDismiss = { metadata = null },
                     onDownload = {
                         if (!ensureAudioLibraryReady()) return@SoundoTrackResultCard
                         requestDownloadNotificationPermission()
+                        if (!DownloadScreenState.beginSingleDownload(metadataDownloadKeys)) {
+                            android.widget.Toast.makeText(context, context.getString(R.string.download_active), android.widget.Toast.LENGTH_SHORT).show()
+                            return@SoundoTrackResultCard
+                        }
+                        error = null
                         scope.launch {
-                            isDownloading = true
-                            error = null
                             try {
                                 val selectedOption = meta.formats.getOrNull(selectedFormat)
                                 val duplicate = LibraryRepository.findDownloadedResult(context, meta)
                                 if (duplicate != null) {
                                     downloadedResult = duplicate
+                                    DownloadScreenState.rememberCompletedSingleDownload(metadataDownloadKeys, duplicate)
                                     SoundoHaptics.success(view)
                                     LibraryRepository.rememberSavedAudioAsync(context, duplicate, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                                     return@launch
@@ -1560,9 +1766,10 @@ private fun DownloadScreen(
                                     context = context,
                                     metadata = meta,
                                     options = DownloadRequestOptions(audioFormatId = selectedOption?.formatExpression ?: selectedOption?.id),
-                                    onProgress = { progress = it },
+                                    onProgress = { update -> progress = update.copy(trackId = update.trackId ?: meta.id) },
                                 )
                                 downloadedResult = result
+                                DownloadScreenState.rememberCompletedSingleDownload(metadataDownloadKeys, result)
                                 SoundoHaptics.success(view)
                                 LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
@@ -1572,7 +1779,7 @@ private fun DownloadScreen(
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Download failed: ${t.message}", t)
                             } finally {
-                                isDownloading = false
+                                DownloadScreenState.finishSingleDownload()
                             }
                         }
                     },
@@ -1621,46 +1828,6 @@ private fun DownloadScreen(
         }
     }
 
-    if (showNotificationPermissionRationale) {
-        AlertDialog(
-            onDismissRequest = { showNotificationPermissionRationale = false },
-            title = { Text(stringResource(R.string.download_notifications_title)) },
-            text = { Text(stringResource(R.string.download_notifications_rationale)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showNotificationPermissionRationale = false
-                    launchNotificationPermissionRequest()
-                }) { Text(stringResource(R.string.continue_action)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNotificationPermissionRationale = false }) {
-                    Text(stringResource(R.string.not_now))
-                }
-            },
-        )
-    }
-
-    if (showNotificationSettingsPrompt) {
-        AlertDialog(
-            onDismissRequest = { showNotificationSettingsPrompt = false },
-            title = { Text(stringResource(R.string.download_notifications_title)) },
-            text = { Text(stringResource(R.string.download_notifications_settings_message)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showNotificationSettingsPrompt = false
-                    val settingsIntent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.fromParts("package", context.packageName, null)
-                    }
-                    runCatching { context.startActivity(settingsIntent) }
-                }) { Text(stringResource(R.string.open_settings)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNotificationSettingsPrompt = false }) {
-                    Text(stringResource(R.string.not_now))
-                }
-            },
-        )
-    }
 }
 
 @Composable
@@ -2370,6 +2537,9 @@ private fun PlaylistTrackRow(
 @Composable
 private fun LibraryScreen(
     onSettingsClick: () -> Unit,
+    onRequestAudioAccess: () -> Unit,
+    audioAccessGranted: Boolean,
+    permissionRefresh: Int,
     isProActive: Boolean,
     onProClick: () -> Unit,
     onOpenPlayer: () -> Unit,
@@ -2573,6 +2743,7 @@ private fun LibraryScreen(
                         scope.launch {
                             ids.forEach { id ->
                                 LibraryRepository.deleteDownloadedTrack(context, id)
+                                DownloadScreenState.forgetDeletedTrack(id)
                                 PlayerRepository.forgetUnavailableTrack(Uri.parse(id))
                             }
                         }
@@ -2736,6 +2907,7 @@ private fun LibraryScreen(
                             trackToDelete = null
                             scope.launch {
                                 LibraryRepository.deleteDownloadedTrack(context, toDelete.id)
+                                DownloadScreenState.forgetDeletedTrack(toDelete.id)
                                 PlayerRepository.forgetUnavailableTrack(Uri.parse(toDelete.fileUri))
                             }
                         },
@@ -2933,7 +3105,24 @@ private fun LibraryScreen(
                         }
                     }
                     if (filteredTracks.isEmpty()) {
-                        item { SoundoEmptyRecentHint() }
+                        item {
+                            if (!audioAccessGranted) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = SoundoSpacing.xl),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                                ) {
+                                    Text("Нужен доступ к музыке", style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary)
+                                    Text(
+                                        "Разрешите доступ, чтобы увидеть аудиофайлы устройства. Треки, скачанные в СаунДо, доступны и без этого разрешения.",
+                                        style = SoundoTypography.bodySmall,
+                                        color = SoundoColors.textSecondary,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    TextButton(onClick = onRequestAudioAccess) { Text("Запросить доступ") }
+                                }
+                            } else SoundoEmptyRecentHint()
+                        }
                     } else {
                         items(
                             items = filteredTracks,
@@ -3397,6 +3586,7 @@ private fun LibraryScreen(
                         trackToDelete = null
                         scope.launch {
                             LibraryRepository.deleteDownloadedTrack(context, toDelete.id)
+                            DownloadScreenState.forgetDeletedTrack(toDelete.id)
                             PlayerRepository.forgetUnavailableTrack(Uri.parse(toDelete.fileUri))
                         }
                     },
@@ -5030,14 +5220,18 @@ private fun SettingsSheet(
     language: String,
     themeMode: AppThemeMode,
     isProActive: Boolean,
+    audioAccessGranted: Boolean,
+    downloadStorageGranted: Boolean,
+    notificationsGranted: Boolean,
+    onRequestPermission: (PermissionCapability) -> Unit,
     onOpenPro: () -> Unit,
+    onOpenNetworkLab: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val showLastTrackOnStart by SettingsRepository.showLastTrackOnStart(context).collectAsState(initial = true)
     val networkTestAtMs by SettingsRepository.networkTestAtMs(context).collectAsState(initial = null)
-    var showNetworkLab by remember { mutableStateOf(false) }
     var showDeleteAudioDialog by remember { mutableStateOf(false) }
     var deleteInProgress by remember { mutableStateOf(false) }
     var deleteResultText by remember { mutableStateOf<String?>(null) }
@@ -5061,6 +5255,32 @@ private fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
             SoundoSectionHeader(stringResource(R.string.settings), stringResource(R.string.settings_subtitle))
+
+            SettingsGroup(title = "Разрешения") {
+                @Composable
+                fun permissionRow(title: String, capability: PermissionCapability, granted: Boolean, required: Boolean) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onRequestPermission(capability) }
+                            .padding(vertical = SoundoSpacing.s, horizontal = SoundoSpacing.xs),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, style = SoundoTypography.body, color = SoundoColors.textPrimary)
+                            Text(
+                                when { !required -> "Не требуется на этой версии Android"; granted -> "Разрешено"; else -> "Не разрешено — нажмите для настройки" },
+                                style = SoundoTypography.bodySmall,
+                                color = SoundoColors.textSecondary,
+                            )
+                        }
+                        if (required && !granted) TextButton(onClick = { onRequestPermission(capability) }) { Text("Открыть") }
+                    }
+                }
+                permissionRow("Музыка и аудио на устройстве", PermissionCapability.AUDIO_LIBRARY, audioAccessGranted, true)
+                permissionRow("Сохранение файлов", PermissionCapability.DOWNLOAD_STORAGE, downloadStorageGranted,
+                    PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION.SDK_INT).isNotEmpty())
+                permissionRow("Уведомления о загрузке", PermissionCapability.DOWNLOAD_NOTIFICATIONS, notificationsGranted, true)
+            }
 
             // SounDo PRO Entry
             SettingsGroup(title = stringResource(R.string.pro_title)) {
@@ -5155,7 +5375,7 @@ private fun SettingsSheet(
                     subtitle = networkTestLabel,
                     onClick = {
                         SoundCloudCalibrationManager.reset()
-                        showNetworkLab = true
+                        onOpenNetworkLab()
                     },
                 )
             }
@@ -5181,20 +5401,6 @@ private fun SettingsSheet(
         }
     }
 
-    if (showNetworkLab) {
-        ModalBottomSheet(
-            onDismissRequest = { showNetworkLab = false },
-            containerColor = MaterialTheme.colorScheme.background,
-            dragHandle = null,
-        ) {
-            SoundoSystemBars()
-            NetworkLabScreen(
-                context = context,
-                onDismiss = { showNetworkLab = false },
-            )
-        }
-    }
-
     if (showDeleteAudioDialog) {
         AlertDialog(
             onDismissRequest = { if (!deleteInProgress) showDeleteAudioDialog = false },
@@ -5217,6 +5423,7 @@ private fun SettingsSheet(
                                 return@launch
                             }
                             val result = LibraryRepository.deleteAllDownloadedAudio(context)
+                            DownloadScreenState.clearCompletedSingleDownloads()
                             deleteResultText = context.getString(R.string.settings_storage_result, result.deletedFiles, result.foundFiles)
                             deleteInProgress = false
                         }

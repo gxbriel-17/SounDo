@@ -4,7 +4,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal enum class PrefetchAwaitResult { NOT_RUNNING, COMPLETED, CANCELLED, STILL_RUNNING }
 
 /** Thread-safe cache and single-flight registry for playlist metadata prefetch. */
 internal class PlaylistMetadataPrefetchRegistry<K : Any, V : Any>(
@@ -60,4 +64,33 @@ internal class PlaylistMetadataPrefetchRegistry<K : Any, V : Any>(
     }
 
     fun inFlight(key: K): Job? = synchronized(lock) { jobs[key]?.takeIf { it.isActive } }
+
+    suspend fun awaitOrCancel(
+        key: K,
+        waitMs: Long,
+        cancelWaitMs: Long,
+    ): PrefetchAwaitResult {
+        val job = inFlight(key) ?: return PrefetchAwaitResult.NOT_RUNNING
+        val completed = withTimeoutOrNull(waitMs) {
+            job.join()
+            true
+        } ?: false
+        if (completed) return PrefetchAwaitResult.COMPLETED
+        if (!job.isActive) return PrefetchAwaitResult.COMPLETED
+        val stopped = withTimeoutOrNull(cancelWaitMs) {
+            job.cancelAndJoin()
+            true
+        } ?: false
+        return if (stopped || !job.isActive) PrefetchAwaitResult.CANCELLED else PrefetchAwaitResult.STILL_RUNNING
+    }
+
+    fun cancelAllAndClear() {
+        val activeJobs = synchronized(lock) {
+            val jobsToCancel = jobs.values.toList()
+            jobs.clear()
+            cache.clear()
+            jobsToCancel
+        }
+        activeJobs.forEach { it.cancel() }
+    }
 }

@@ -97,4 +97,65 @@ class PlaylistMetadataPrefetchRegistryTest {
         assertEquals("three", registry.cached(3))
         assertFalse(registry.inFlight(1)?.isActive == true)
     }
+
+    @Test
+    fun `new session cancellation clears stale cache and stops old prefetch`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val registry = PlaylistMetadataPrefetchRegistry<String, String>(maxEntries = 4)
+        val started = CompletableDeferred<Unit>()
+        val job = registry.startOrJoin(
+            scope = scope,
+            key = "old-session-track",
+            work = { started.complete(Unit); CompletableDeferred<String>().await() },
+            onSuccess = {},
+            onFailure = {},
+        )
+        started.await()
+        registry.cache("old-cache", "stale")
+
+        registry.cancelAllAndClear()
+        job.join()
+
+        assertEquals(null, registry.cached("old-cache"))
+        assertEquals(null, registry.inFlight("old-session-track"))
+        assertFalse(job.isActive)
+        scope.cancel()
+    }
+
+    @Test
+    fun `current track wait is bounded and old worker stops before retry starts`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val registry = PlaylistMetadataPrefetchRegistry<String, String>(maxEntries = 4)
+        val started = CompletableDeferred<Unit>()
+        val activeWorkers = AtomicInteger()
+        val oldJob = registry.startOrJoin(
+            scope = scope,
+            key = "track",
+            work = {
+                activeWorkers.incrementAndGet()
+                started.complete(Unit)
+                try { CompletableDeferred<String>().await() } finally { activeWorkers.decrementAndGet() }
+            },
+            onSuccess = {},
+            onFailure = {},
+        )
+        started.await()
+
+        val result = registry.awaitOrCancel("track", waitMs = 25, cancelWaitMs = 250)
+        assertEquals(PrefetchAwaitResult.CANCELLED, result)
+        oldJob.join()
+        assertEquals(0, activeWorkers.get())
+
+        val retry = registry.startOrJoin(
+            scope = scope,
+            key = "track",
+            work = { activeWorkers.incrementAndGet(); try { "retry" } finally { activeWorkers.decrementAndGet() } },
+            onSuccess = {},
+            onFailure = { throw AssertionError("unexpected retry failure", it) },
+        )
+        retry.join()
+        assertEquals("retry", registry.cached("track"))
+        assertEquals(0, activeWorkers.get())
+        scope.cancel()
+    }
 }
