@@ -41,6 +41,7 @@ object PlaylistDownloadOrchestrator {
     private const val MIN_FREE_SPACE_BYTES = 50 * 1024 * 1024L // 50 MB
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessionExecutionGate = PlaylistSessionExecutionGate()
     private val prefetchSemaphore = Semaphore(2)
     private val metadataPrefetch = PlaylistMetadataPrefetchRegistry<PrefetchKey, PrefetchMetadataRoute>(maxEntries = 256)
     private val prefetchGenerationSequence = AtomicLong()
@@ -202,6 +203,15 @@ object PlaylistDownloadOrchestrator {
     }
 
     suspend fun downloadPlaylist(
+        context: Context,
+        queue: PlaylistQueue,
+        onQueueUpdate: (List<TrackQueueItem>) -> Unit,
+        onProgress: (DownloadProgress) -> Unit,
+    ): PlaylistDownloadResult = sessionExecutionGate.runExclusive {
+        downloadPlaylistSerialized(context, queue, onQueueUpdate, onProgress)
+    }
+
+    private suspend fun downloadPlaylistSerialized(
         context: Context,
         queue: PlaylistQueue,
         onQueueUpdate: (List<TrackQueueItem>) -> Unit,
