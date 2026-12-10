@@ -1,0 +1,7 @@
+# EXAMPLE ONLY. Copy selected sections after approval into trusted Codex config.
+# No servers are enabled automatically by this file. No tokens in Git.
+[mcp_servers.context7]
+url = "https://mcp.context7.com/mcp"
+
+[mcp_servers.openaiDeveloperDocs]
+url = "https://developers.openai.com/mcp"
