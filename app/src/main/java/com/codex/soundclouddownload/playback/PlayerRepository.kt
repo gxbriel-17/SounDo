@@ -367,17 +367,13 @@ object PlayerRepository {
 
     fun seekTo(
         positionMs: Long,
-        expectedMediaId: String? = null,
-        expectedMediaUri: String? = null,
-        expectedMediaItemIndex: Int? = null,
+        expectedMediaId: String,
+        expectedMediaUri: String,
+        expectedMediaItemIndex: Int,
     ): Boolean {
         val player = controller ?: return false
         val itemIdentity = playerItemIdentity(player) ?: return false
-        val expectedIdentity = if (expectedMediaId != null && expectedMediaUri != null && expectedMediaItemIndex != null) {
-            PlayerItemIdentity(expectedMediaItemIndex, expectedMediaId, expectedMediaUri)
-        } else {
-            null
-        }
+        val expectedIdentity = PlayerItemIdentity(expectedMediaItemIndex, expectedMediaId, expectedMediaUri)
         val durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
         val canSeek = player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) &&
             player.isCurrentMediaItemSeekable

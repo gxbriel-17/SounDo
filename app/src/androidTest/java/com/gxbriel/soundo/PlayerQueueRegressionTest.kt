@@ -74,7 +74,7 @@ class PlayerQueueRegressionTest {
 
     @Test fun renameUpdatesSessionAndSurvivesReconnectIncludingWhilePlayerIsClosed() = withSession { tracks ->
         main {
-            PlayerRepository.seekTo(23000L)
+            seekCurrentItem(23000L)
             PlayerRepository.updateTrackMetadata(tracks[0].id, "Renamed", "New artist")
         }
         await {
@@ -96,7 +96,7 @@ class PlayerQueueRegressionTest {
     @Test fun artworkUpgradeUpdatesCurrentAndClosedPlayerWithoutChangingCursor() = withSession { tracks ->
         val artwork = Uri.parse("file:///artwork-qa-upgraded.jpg")
         main {
-            PlayerRepository.seekTo(23000L)
+            seekCurrentItem(23000L)
             PlayerRepository.updateTrackArtwork(context, tracks[0].id, artwork)
         }
         await { PlayerRepository.state.value.currentTrack?.artworkUri == artwork }
@@ -179,7 +179,7 @@ class PlayerQueueRegressionTest {
         main {
             while (PlayerRepository.state.value.repeatMode != RepeatMode.ONE) PlayerRepository.cycleRepeatMode()
             PlayerRepository.setSleepTimerEndOfTrack()
-            PlayerRepository.seekTo(119800L)
+            seekCurrentItem(119800L)
             PlayerRepository.playPause()
         }
         await { !PlayerRepository.state.value.sleepTimerEndOfTrack && !PlayerRepository.state.value.isPlaying }
@@ -234,6 +234,12 @@ class PlayerQueueRegressionTest {
     }
 
     private fun saved() = context.getSharedPreferences("player_state", Context.MODE_PRIVATE)
+    private fun seekCurrentItem(positionMs: Long) {
+        val progress = PlayerRepository.playerProgressState.value
+        val mediaId = checkNotNull(progress.mediaId)
+        val mediaUri = checkNotNull(progress.mediaUri)
+        check(PlayerRepository.seekTo(positionMs, mediaId, mediaUri, progress.mediaItemIndex))
+    }
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
     private fun await(condition: () -> Boolean) {
         val deadline = android.os.SystemClock.elapsedRealtime() + 20000

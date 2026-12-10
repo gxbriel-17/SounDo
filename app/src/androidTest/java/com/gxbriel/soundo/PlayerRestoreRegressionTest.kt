@@ -90,12 +90,19 @@ class PlayerRestoreRegressionTest {
         }
     }
 
+    private fun seekCurrentItem(positionMs: Long) {
+        val progress = PlayerRepository.playerProgressState.value
+        val mediaId = checkNotNull(progress.mediaId)
+        val mediaUri = checkNotNull(progress.mediaUri)
+        check(PlayerRepository.seekTo(positionMs, mediaId, mediaUri, progress.mediaItemIndex))
+    }
+
     private fun playPausedSecondTrack(tracks: List<PlayableTrack>) {
         main { PlayerRepository.playQueue(context, tracks) }
         await { PlayerRepository.state.value.isPlaying }
         main { PlayerRepository.next() }
         await { PlayerRepository.state.value.currentTrack?.id == tracks[1].id && PlayerRepository.state.value.isPlaying }
-        main { PlayerRepository.playPause(); PlayerRepository.seekTo(47000L) }
+        main { PlayerRepository.playPause(); seekCurrentItem(47000L) }
         await { !PlayerRepository.state.value.isPlaying && PlayerRepository.state.value.positionMs == 47000L }
     }
 
