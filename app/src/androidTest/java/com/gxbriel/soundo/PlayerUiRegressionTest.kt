@@ -72,7 +72,7 @@ class PlayerControlsLayoutTest {
                             isFavorite = false,
                             onCollapse = {}, onQueue = {}, onSleepTimer = {}, onSpeed = {},
                             onFavorite = {}, onPlayPause = {}, onPrevious = {}, onNext = {},
-                            onShuffle = {}, onRepeat = {}, onSeek = {},
+                            onShuffle = {}, onRepeat = {}, onSeek = { _, _, _, _ -> true },
                         )
                     }
                 }
@@ -122,7 +122,7 @@ class PlayerControlsLayoutTest {
                             onSleepTimer = { clicks.add("timer") }, onSpeed = { clicks.add("speed") },
                             onFavorite = { clicks.add("favorite") }, onPlayPause = { clicks.add("play") },
                             onPrevious = { clicks.add("previous") }, onNext = { clicks.add("next") },
-                            onShuffle = { clicks.add("shuffle") }, onRepeat = { clicks.add("repeat") }, onSeek = {},
+                            onShuffle = { clicks.add("shuffle") }, onRepeat = { clicks.add("repeat") }, onSeek = { _, _, _, _ -> true },
                         )
                     }
                 }

@@ -45,6 +45,10 @@ data class PlayerProgressState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
+    val mediaItemIndex: Int = -1,
+    val mediaId: String? = null,
+    val mediaUri: String? = null,
+    val isSeekable: Boolean = false,
 )
 
 @Immutable

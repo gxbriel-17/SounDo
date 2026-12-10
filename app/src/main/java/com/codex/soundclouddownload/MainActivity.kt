@@ -5138,7 +5138,9 @@ private fun ExpandedPlayerContent(
         onRepeat = {
             PlayerRepository.cycleRepeatMode()
         },
-        onSeek = { position -> PlayerRepository.seekTo(position) },
+        onSeek = { position, mediaId, mediaUri, mediaItemIndex ->
+            PlayerRepository.seekTo(position, mediaId, mediaUri, mediaItemIndex)
+        },
     )
 
     if (showQueueSheet) {
