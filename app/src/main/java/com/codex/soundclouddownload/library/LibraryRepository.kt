@@ -291,30 +291,18 @@ object LibraryRepository {
         val libraryDao = dao(appContext)
         val allTracks = libraryDao.getTracks().filter { TrackOrigin.canDeleteFile(it.origin) }
 
-        var deletedCount = 0
-
-        // 1. Delete each track in Room DB by its stored URI and file path
-        allTracks.forEach { track ->
-            runCatching {
-                val uri = Uri.parse(track.fileUri)
-                if (StorageManager.deleteSavedAudio(appContext, uri)) {
-                    deletedCount++
-                }
-            }
-        }
-
-        // Remove only confirmed managed downloads from the index. Device/SAF and legacy
-        // rows are preserved, along with their playlists, history, and underlying files.
-        allTracks.forEach { track ->
-            if (runCatching {
-                    StorageManager.deleteSavedAudio(appContext, Uri.parse(track.fileUri))
-                }.getOrDefault(false)
-            ) {
-                deletedCount++
-                libraryDao.deleteTrack(track.id)
+        // Delete once, then remove the matching index row only after file deletion succeeds.
+        // Device/SAF and legacy rows are preserved by the managed-origin policy.
+        val deletedCount = deleteManagedAudioTracks(
+            tracks = allTracks,
+            deleteAudio = { track ->
+                StorageManager.deleteSavedAudio(appContext, Uri.parse(track.fileUri))
+            },
+            deleteTrack = { track -> libraryDao.deleteTrack(track.id) },
+            onDeleted = { track ->
                 deleteCachedArtworkIfUnreferenced(appContext, track.localArtworkUri, track.fileUri)
-            }
-        }
+            },
+        )
 
         AppLogger.i(TAG, "LIBRARY_DELETE_ALL_AUDIO managedTracks=${allTracks.size} deleted=$deletedCount")
         DeleteAllAudioResult(allTracks.size, deletedCount)
