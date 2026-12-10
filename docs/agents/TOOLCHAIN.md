@@ -72,3 +72,6 @@ https://learn.chatgpt.com/docs/agent-configuration/subagents
 https://learn.chatgpt.com/docs/extend/mcp
 https://developer.android.com/tools/agents/android-skills/browse
 https://developer.android.com/tools/agents/android-cli/commands
+
+## Release-first workflow
+See [RELEASE_FIRST.md](RELEASE_FIRST.md). Large library stress fixtures are post-1.2; ordinary real checks remain. Use the existing Quality Kit for visual and performance comparisons. Local hooks may require trust and may not run in cloud orchestration; they are advisory, not a security or release gate. Never report automatic review as enabled until a real review arrives.
