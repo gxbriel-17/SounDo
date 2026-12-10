@@ -53,7 +53,7 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val notificationArtworkProvider = ArtworkMediaNotificationProvider(this)
+    private lateinit var notificationArtworkProvider: ArtworkMediaNotificationProvider
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: android.content.Intent?) {
             if (intent?.action != android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
@@ -67,6 +67,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Media3's delegate resolves NotificationManager in its constructor; the Service must be attached first.
+        notificationArtworkProvider = ArtworkMediaNotificationProvider(this)
         setMediaNotificationProvider(notificationArtworkProvider)
         val dataSourceFactory = com.gxbriel.soundo.network.SoundoNetworkDispatcher.createMediaDataSourceFactory(this)
         val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(this).apply {
@@ -137,7 +139,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        notificationArtworkProvider.close()
+        if (::notificationArtworkProvider.isInitialized) notificationArtworkProvider.close()
         runCatching { unregisterReceiver(noisyReceiver) }
         mediaSession?.run {
             val checkpoint = PlayerRepository.onServiceStopping(player)
