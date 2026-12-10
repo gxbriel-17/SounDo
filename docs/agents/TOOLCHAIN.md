@@ -33,6 +33,28 @@ Media3 Cast skill is for Cast integration, not general playback; do not install 
 
 Optional Codex remote docs configuration: see mcp.example.toml. Review and copy selected blocks into trusted project or personal config only after owner approves connections. No secrets in repo. `codex mcp list` confirms registration, not successful tool calls. Other agents use their own documented config.
 
+## Native UI feedback loop (important for #22, #23, #63, #92)
+Current official Android CLI supports headless Compose rendering: inspect `android preview list --help` and `android preview render --help`, select the actual module/variant and discovered FQN, then render with e.g. `android preview render :app --fqn=<actual-preview-fqn>`. Read the PNG and component tree when available; compare actual before/after, themes and sizes. This can operate without a running device or IDE in supported CLI versions. It does not replace interaction, scrolling, actual playback, GPU/jank or release validation. For an open compatible Android Studio instance, use `android studio --help` for semantic analysis/declarations/usages and preview rendering when supported. If CLI/IDE lacks these capabilities, use existing Compose Preview or isolated ADB device tests, not fabricated screenshots. See https://developer.android.com/tools/agents/android-cli/commands/preview_render and https://developer.android.com/tools/agents/android-cli/commands/studio.
+
+## Setup on each PC (explicit installation only)
+Official Android CLI download: https://developer.android.com/tools/agents/android-cli/download . Verify current installed CLI and its help; older SDK commands named android are not equivalent. After owner authorizes installing/updating the selected official skills, example PowerShell in a local Codex environment:
+
+```powershell
+$skills = @(
+  'android-cli','jetpack-compose-performance','adaptive','edge-to-edge',
+  'android-profiler','anr-audit-and-fix','r8-analyzer','testing-setup',
+  'android-permissions-security','android-intent-security','android-jni-security'
+)
+foreach ($skill in $skills) {
+    android skills add --agent=codex $skill
+    if ($LASTEXITCODE -ne 0) { throw "Failed to install $skill" }
+}
+android skills list --agent=codex
+codex mcp list
+```
+
+This installs/updates the official current versions in Codex's supported skill locations, not necessarily the pinned reference revision. Do not overwrite locally customized skills without review. For other clients choose the actual supported agent name; do not install unused integrations. Restart/open a new trusted session and verify skill discovery and real tool calls. No auto OAuth, no secrets. See https://developer.android.com/tools/agents/android-cli/commands/skills_add.
+
 ## Orchestration
 Project Codex roles in .codex/agents; current supported clients discover them in trusted project. Parent model/permissions inherited; roles do not enforce a separate sandbox. Parent handles changes, PR and merge. Use at most three concurrent child roles, usually one researcher + one reviewer or QA, with one writer per scope and a single device coordinator. Simple tasks execute directly. Use independent review for P0/security/storage/concurrency/payment; if runtime lacks subagents, sequential equivalent. Never duplicate another agent's active issue.
 
