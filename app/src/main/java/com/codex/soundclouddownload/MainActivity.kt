@@ -12,6 +12,10 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import com.gxbriel.soundo.permissions.PermissionActionViewModel
+import com.gxbriel.soundo.permissions.PendingPermissionDownloadAction
+import com.gxbriel.soundo.permissions.PermissionDownloadActionType
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -407,6 +411,7 @@ private fun groupLibraryArtists(
     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
 class MainActivity : AppCompatActivity() {
+    private val permissionActionViewModel: PermissionActionViewModel by viewModels()
     override fun onStart() {
         super.onStart()
         trace("SounDo:MainOnStartConnect") {
@@ -422,7 +427,7 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
             trace("SounDo:MainSetContent") {
                 setContent {
-                    SoundoApp()
+                    SoundoApp(permissionActionViewModel)
                 }
             }
         }
@@ -526,7 +531,7 @@ private val HiddenTabModifier: Modifier = Modifier
 
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-private fun SoundoApp() {
+private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
@@ -579,8 +584,8 @@ private fun SoundoApp() {
                     val storageGranted = PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_STORAGE)
                     val settingsCapability = permissionSettingsCapability
                     permissionSettingsCapability = null
-                    if (storageGranted || settingsCapability == PermissionCapability.DOWNLOAD_STORAGE) {
-                        PermissionCoordinator.pendingDownloadAction.complete(storageGranted)
+                    if (!storageGranted && settingsCapability == PermissionCapability.DOWNLOAD_STORAGE) {
+                        permissionActionViewModel.cancelPendingAction()
                     }
                 }
             }
@@ -695,9 +700,6 @@ private fun SoundoApp() {
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             permissionRequestInFlight = false
             permissionRefresh++
-            if (PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_STORAGE)) {
-                PermissionCoordinator.pendingDownloadAction.complete(granted = true)
-            }
             val audioPermission = PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION.SDK_INT).firstOrNull()
             if (audioPermission != null && result[audioPermission] == true) {
                 LibraryRepository.syncFromStorageAsync(context, force = true)
@@ -905,6 +907,7 @@ private fun SoundoApp() {
                         compositingStrategy = tabCompositingStrategy,
                     ) {
                         DownloadScreen(
+                            permissionActionViewModel = permissionActionViewModel,
                             onSettingsClick = openSettings,
                             onRequestPermission = { capability -> requestCapability(capability) },
                             audioLibraryPermissionGranted = audioLibraryPermissionGranted,
@@ -988,7 +991,7 @@ private fun SoundoApp() {
             AlertDialog(
                 onDismissRequest = {
                     permissionPromptCapability = null
-                    PermissionCoordinator.pendingDownloadAction.cancel()
+                    if (promptCapability == PermissionCapability.DOWNLOAD_STORAGE) permissionActionViewModel.cancelPendingAction()
                 },
                 title = { Text(title) },
                 text = { Text(message) },
@@ -1008,7 +1011,7 @@ private fun SoundoApp() {
                                 .onFailure {
                                     permissionSettingsCapability = null
                                     if (promptCapability == PermissionCapability.DOWNLOAD_STORAGE) {
-                                        PermissionCoordinator.pendingDownloadAction.cancel()
+                                        permissionActionViewModel.cancelPendingAction()
                                     }
                                 }
                         }
@@ -1017,7 +1020,7 @@ private fun SoundoApp() {
                 dismissButton = {
                     TextButton(onClick = {
                         permissionPromptCapability = null
-                        PermissionCoordinator.pendingDownloadAction.cancel()
+                        if (promptCapability == PermissionCapability.DOWNLOAD_STORAGE) permissionActionViewModel.cancelPendingAction()
                     }) { Text("Позже") }
                 },
             )
@@ -1174,6 +1177,7 @@ private object DownloadScreenState {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun DownloadScreen(
+    permissionActionViewModel: PermissionActionViewModel,
     onSettingsClick: () -> Unit,
     onRequestPermission: (PermissionCapability) -> Unit,
     audioLibraryPermissionGranted: Boolean,
@@ -1223,17 +1227,93 @@ private fun DownloadScreen(
         onRequestPermission(PermissionCapability.DOWNLOAD_NOTIFICATIONS)
     }
 
-    suspend fun awaitDownloadStorageReady(): Boolean {
+    fun requireDownloadPermission(action: PendingPermissionDownloadAction): Boolean {
         if (PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_STORAGE)) return true
+        if (permissionActionViewModel.enqueue(action)) onRequestPermission(PermissionCapability.DOWNLOAD_STORAGE)
+        return false
+    }
 
-        val pending = PermissionCoordinator.pendingDownloadAction.begin() ?: return false
-        onRequestPermission(PermissionCapability.DOWNLOAD_STORAGE)
-        if (PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_STORAGE)) {
-            PermissionCoordinator.pendingDownloadAction.complete(granted = true)
+    suspend fun replayPendingDownload(action: PendingPermissionDownloadAction) {
+        requestDownloadNotificationPermission()
+        when (action.type) {
+            PermissionDownloadActionType.PLAYLIST,
+            PermissionDownloadActionType.RETRY_PLAYLIST -> {
+                val queue = DownloadScreenState.playlistQueue?.takeIf { it.sourceUrl == action.url }
+                    ?: PlaylistDownloadOrchestrator.restoreActiveSessions(context)
+                        .firstOrNull { it.sourceUrl == action.url }
+                    ?: PlaylistDownloadOrchestrator.resolveQueue(context, action.url)
+                playlistQueue = queue
+                playlistItems = queue.items
+                isDownloading = true
+                isPaused = false
+                error = null
+                try {
+                    activity?.let { AdManager.interstitial.showBeforePlaylistDownload(it, queue.items.size) }
+                    PlaylistDownloadOrchestrator.downloadPlaylist(
+                        context = context,
+                        queue = queue,
+                        onQueueUpdate = { playlistItems = it },
+                        onProgress = { DownloadScreenState.progress.value = it },
+                    )
+                } catch (failure: Throwable) {
+                    if (failure is kotlinx.coroutines.CancellationException) throw failure
+                    error = failure.userMessage(context, R.string.download_track_error_fallback)
+                    AppLogger.e("UI", "Restored pending playlist download failed: ${failure.message}", failure)
+                } finally {
+                    isDownloading = false
+                    isPaused = false
+                }
+            }
+            PermissionDownloadActionType.QUICK_TRACK,
+            PermissionDownloadActionType.TRACK_CARD -> {
+                val initialKeys = DownloadScreenState.singleDownloadKeys(action.sourceId ?: action.url, action.url)
+                if (!DownloadScreenState.beginSingleDownload(initialKeys)) return
+                val isQuick = action.type == PermissionDownloadActionType.QUICK_TRACK
+                if (isQuick) quickQueueIds = quickQueueIds + initialKeys
+                error = null
+                try {
+                    val meta = when {
+                        RutubeProvider.isRutubeUrl(action.url) -> RutubeProvider.fetchMetadata(context, action.url)
+                        HitmoProvider.isHitmoUrl(action.url) -> HitmoProvider.fetchMetadata(context, action.url)
+                        else -> SoundCloudProvider.fetchMetadata(context, action.url)
+                    }
+                    val keys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
+                    DownloadScreenState.addActiveSingleDownloadKeys(keys)
+                    val duplicate = LibraryRepository.findDownloadedResult(context, meta)
+                    if (duplicate == null) activity?.let { AdManager.interstitial.showBeforeSingleDownloadIfNeeded(it) }
+                    val result = duplicate ?: SoundCloudDownloadEngine.executeDownload(
+                        context = context,
+                        metadata = meta,
+                        options = DownloadRequestOptions(
+                            audioFormatId = action.formatKey ?: meta.formats.firstOrNull()?.let { it.formatExpression ?: it.id },
+                        ),
+                        onProgress = { update -> DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id) },
+                    )
+                    DownloadScreenState.rememberCompletedSingleDownload(initialKeys + keys, result)
+                    if (isQuick) quickDownloadedIds = quickDownloadedIds + initialKeys
+                    if (metadata?.id == meta.id) downloadedResult = result
+                    LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
+                    if (duplicate == null) {
+                        activity?.let { AdManager.interstitial.noteSuccessfulSingleDownload(context) }
+                        activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
+                        SoundoHaptics.success(view)
+                    }
+                } catch (failure: Throwable) {
+                    if (failure !is kotlinx.coroutines.CancellationException) {
+                        error = failure.userMessage(context, R.string.download_track_error_fallback)
+                        AppLogger.e("UI", "Restored pending download failed: ${failure.message}", failure)
+                    } else throw failure
+                } finally {
+                    if (isQuick) quickQueueIds = quickQueueIds - initialKeys
+                    DownloadScreenState.finishSingleDownload()
+                }
+            }
         }
-        val granted = kotlinx.coroutines.withTimeoutOrNull(120_000L) { pending.second.await() } ?: false
-        if (!granted) PermissionCoordinator.pendingDownloadAction.cancel()
-        return granted
+    }
+
+    val pendingDownloadAction by permissionActionViewModel.pendingAction.collectAsState()
+    LaunchedEffect(pendingDownloadAction, downloadStoragePermissionGranted, permissionRefresh) {
+        permissionActionViewModel.runWhenStorageGranted(downloadStoragePermissionGranted, ::replayPendingDownload)
     }
 
     var clipboardScUrl by remember { mutableStateOf<String?>(null) }
@@ -1722,7 +1802,11 @@ private fun DownloadScreen(
                     onDownloadClick = {
                         if (quickQueueIds.any(quickKeys::contains) || quickDownloadedIds.any(quickKeys::contains) || isDownloading) return@SearchResultItem
                         scope.launch {
-                            if (!awaitDownloadStorageReady()) return@launch
+                            if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
+                                    type = PermissionDownloadActionType.QUICK_TRACK,
+                                    url = result.canonicalUrl,
+                                    sourceId = result.id,
+                                ))) return@launch
                             requestDownloadNotificationPermission()
                             val initialKeys = DownloadScreenState.singleDownloadKeys(result.id, result.canonicalUrl)
                             if (!DownloadScreenState.beginSingleDownload(initialKeys)) {
@@ -1795,7 +1879,11 @@ private fun DownloadScreen(
                     progress = progress,
                     onDownload = {
                         scope.launch {
-                            if (!awaitDownloadStorageReady()) return@launch
+                            val playlistUrl = queue.sourceUrl ?: return@launch
+                            if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
+                                    type = PermissionDownloadActionType.PLAYLIST,
+                                    url = playlistUrl,
+                                ))) return@launch
                             requestDownloadNotificationPermission()
                             isDownloading = true
                             isPaused = false
@@ -1835,7 +1923,11 @@ private fun DownloadScreen(
                     },
                     onRetryFailed = {
                         scope.launch {
-                            if (!awaitDownloadStorageReady()) return@launch
+                            val playlistUrl = queue.sourceUrl ?: return@launch
+                            if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
+                                    type = PermissionDownloadActionType.RETRY_PLAYLIST,
+                                    url = playlistUrl,
+                                ))) return@launch
                             requestDownloadNotificationPermission()
                             isDownloading = true
                             isPaused = false
@@ -1871,7 +1963,13 @@ private fun DownloadScreen(
                     onDismiss = { metadata = null },
                     onDownload = {
                         scope.launch {
-                            if (!awaitDownloadStorageReady()) return@launch
+                            val selectedOption = meta.formats.getOrNull(selectedFormat)
+                            if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
+                                    type = PermissionDownloadActionType.TRACK_CARD,
+                                    url = meta.originalUrl,
+                                    sourceId = meta.id,
+                                    formatKey = selectedOption?.formatExpression ?: selectedOption?.id,
+                                ))) return@launch
                             requestDownloadNotificationPermission()
                             if (!DownloadScreenState.beginSingleDownload(metadataDownloadKeys)) {
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_active), android.widget.Toast.LENGTH_SHORT).show()
