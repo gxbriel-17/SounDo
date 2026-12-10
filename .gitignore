@@ -60,8 +60,6 @@ execute_*.py
 # Authored Android resources (all source sets) override local QA filename patterns.
 !app/src/**/res/**/*.png
 !app/src/**/res/**/*.xml
-# Keep approved design assets narrow: avoid tracking arbitrary QA captures.
+# Approved design images are limited to reference and mockup directories.
 !docs/design/references/**/*.png
 !docs/design/mockups/**/*.png
-!docs/design/references/**/*.xml
-!docs/design/mockups/**/*.xml
