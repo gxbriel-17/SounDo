@@ -752,6 +752,7 @@ object LibraryRepository {
                 tracksToUpsert,
                 currentIds.toList(),
                 scanStartedAtMs,
+                scan.isComplete,
             )
 
             val existingPlaylists = libraryDao.getPlaylists().associateBy { it.id }
