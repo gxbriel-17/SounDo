@@ -34,7 +34,6 @@ hs_err_pid*.log
 # Device UI dumps, screenshots, and ad-hoc QA artifacts
 *.png
 # Keep authored product images and approved design references versionable.
-!app/src/main/res/**/*.png
 !docs/design/references/**/*.png
 !docs/design/mockups/**/*.png
 *.db
@@ -60,3 +59,10 @@ capture_*.py
 generate_*.py
 inspect_*.py
 execute_*.py
+
+# Authored Android resources (all source sets) override local QA filename patterns.
+!app/src/**/res/**/*.png
+!app/src/**/res/**/*.xml
+# Keep approved design assets narrow: avoid tracking arbitrary QA captures.
+!docs/design/references/**/*.xml
+!docs/design/mockups/**/*.xml
