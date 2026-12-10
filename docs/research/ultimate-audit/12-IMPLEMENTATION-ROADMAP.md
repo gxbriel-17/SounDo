@@ -11,19 +11,19 @@ Owners follow repository `AGENTS.md`: technical workstreams to gxbriel-17; visua
 ## P1 — measurable reliability and performance
 
 4. #48/#63/#54 startup + tab/scroll benchmark on owner test phone; set budgets after baseline and trace review. Isolated `.benchmark` variant already exists.
-5. #83 playback matrix: service recreation, queue restore, audio focus/noisy, seek and gapless transitions on local synthetic/licensed fixture.
-6. #58 library scale/MediaStore recovery tests with fake/test data; do not touch user library.
+5. #83 playback matrix: service recreation, queue restore, audio focus/noisy, seek and gapless transitions on local synthetic/licensed fixture. Source review found the 250ms active ticker still invokes broad `updateState()` although `Player.Listener.onEvents` already publishes event-driven state; experiment with a progress-only tick while preserving 5s cursor persistence and command/event updates. Official Compose performance skill is available locally and its state/effects references were read; pinned Android Profiler skill is not installed in this host environment, so no trace or performance change is claimed.
+6. #58 library scale/MediaStore recovery tests with fake/test data; do not touch user library. Read-only `EXPLAIN QUERY PLAN` using exported Room v6 schema + SQLite 3.49.1 shows tracks/history/playlists and active sessions scan plus temp sort; playlist link queries use primary-key prefix but sort by position. Candidate ordering indexes remove temporary sort for common lists, but adoption needs seeded realistic cardinalities, query/runtime benchmarks, a safe additive migration, and coordination with the active #58 branch. No schema or user data changed.
 7. New narrow technical issue candidate: secure/reproducible yt-dlp asset provenance in `app/build.gradle.kts` (pin release + SHA256, fail-closed and atomic write; avoid `latest`). Check existing #98 scope before issue creation. No issue was created in this audit.
 
 ## P2 — measured enhancements
 
-8. #7/#92: visual alternatives and screen-level QA by Anya. Audit supplied no current visual confirmation.
+8. #7/#92: visual alternatives and screen-level QA by Anya. Asked Anya on #7 for target areas, current UI feedback and fresh references before preparing a gallery/mockup; visual changes remain pending her direction.
 9. Coil 3.7.0 upgrade experiment and Media3 stable upgrade separately; compare API/behavior, resolved dependency graph, APK and same device scenarios.
 10. Repository decomposition only when a specific seam has regression tests and reduces coupling in that flow.
 
 ## Open GitHub snapshot (2026-12-10)
 
-Open draft PRs observed include [#109](https://github.com/gxbriel-17/SounDo/pull/109) provider integrity consolidation, [#103](https://github.com/gxbriel-17/SounDo/pull/103) waveform latency, [#102](https://github.com/gxbriel-17/SounDo/pull/102) Quality Kit V5 migration, [#93](https://github.com/gxbriel-17/SounDo/pull/93) library header, and [#89](https://github.com/gxbriel-17/SounDo/pull/89) tab transition. #99/#100 are closed as superseded by #109. Active open issues include #104 permission center, #98 download integrity, #94 waveform, #92 library UI, #83 player audit, #67 playlist reliability, #63 graphics, #58 local library, #54 startup, #48 performance, #21–#23 waveform. Phase 3 requested waveform review on #94; no response yet.
+Open draft PRs observed include [#110](https://github.com/gxbriel-17/SounDo/pull/110) playlist bounded prefetch/progress, [#109](https://github.com/gxbriel-17/SounDo/pull/109) provider integrity consolidation, [#103](https://github.com/gxbriel-17/SounDo/pull/103) waveform latency, [#102](https://github.com/gxbriel-17/SounDo/pull/102) Quality Kit V5 migration, [#93](https://github.com/gxbriel-17/SounDo/pull/93) library header, and [#89](https://github.com/gxbriel-17/SounDo/pull/89) tab transition. #99/#100 are closed as superseded by #109. Active open issues include #104 permission center, #98 download integrity, #94 waveform, #92 library UI, #83 player audit, #67 playlist reliability, #63 graphics, #58 local library, #54 startup, #48 performance, #21–#23 waveform. Asked Anya for visual direction on #7 and an update on FFmpeg coverage in #94; both replies pending at report update.
 
 ## Acceptance discipline
 
