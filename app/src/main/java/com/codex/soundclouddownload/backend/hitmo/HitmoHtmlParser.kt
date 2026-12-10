@@ -104,9 +104,10 @@ object HitmoHtmlParser {
 
             // 3. Priority for full /get/music/... download link over preview /get/cuts/
             val fullMusicLink = FULL_MUSIC_LINK_REGEX.find(blockHtml)?.groupValues?.getOrNull(1)?.trim()
+                ?.takeUnless(::isPreviewAudioUrl)
                 ?: GENERIC_DOWNLOAD_LINK_REGEX.find(blockHtml)?.groupValues?.getOrNull(1)?.trim()
-                ?: musmetaJson?.optString("url")?.takeIf { !it.contains("/get/cuts/") }
-                ?: musmetaJson?.optString("url")
+                    ?.takeUnless(::isPreviewAudioUrl)
+                ?: musmetaJson?.optString("url")?.takeIf { it.isNotBlank() && !isPreviewAudioUrl(it) }
 
             val title = cleanHtmlEntities(domTitle ?: musmetaJson?.optString("title").orEmpty())
             val artist = cleanHtmlEntities(domArtist ?: musmetaJson?.optString("artist").orEmpty())
@@ -148,7 +149,7 @@ object HitmoHtmlParser {
             val rawImg = json.optString("img").trim()
             val jsonId = json.optString("id").trim()
 
-            if (title.isBlank() || artist.isBlank() || rawUrl.isBlank()) {
+            if (title.isBlank() || artist.isBlank() || rawUrl.isBlank() || isPreviewAudioUrl(rawUrl)) {
                 return null
             }
 
@@ -196,6 +197,11 @@ object HitmoHtmlParser {
                 "$cleanBase/$trimmed"
             }
         }
+    }
+
+    fun isPreviewAudioUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return url.contains("/get/cuts/", ignoreCase = true) || url.contains("/preview/", ignoreCase = true)
     }
 
     fun parseDurationToMs(durationStr: String?): Long? {

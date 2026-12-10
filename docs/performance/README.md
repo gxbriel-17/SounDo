@@ -30,41 +30,56 @@ Build the isolated app and the instrumentation APK without installing anything:
 ./gradlew :app:assembleBenchmark :benchmark:assembleBenchmarkBenchmark --no-configuration-cache
 ```
 
-Generate the profile on an explicitly approved Android 13+ physical device. Set both the ADB serial and Gradle serial so the connected task is limited to that device; this task targets only the `.benchmark` package and its instrumentation APK:
+Generate the profile on an owner-provided ADB-authorized Android 13+ physical device. Check `adb devices -l` and set both the ADB serial and Gradle serial so the connected task is limited to that device; this task targets only the `.benchmark` package and its instrumentation APK:
 
 ```powershell
-$env:ANDROID_SERIAL = "<approved-serial>"
+$env:ANDROID_SERIAL = "<exact-serial>"
 ./gradlew :benchmark:collectNonMinifiedBenchmarkBaselineProfile `
-  --project-prop 'android.injected.device.serial=<approved-serial>' `
+  --project-prop 'android.injected.device.serial=<exact-serial>' `
   --no-configuration-cache
 ```
 
 The checked-in app profile is the first-party rule extract at `app/src/main/baseline-prof.txt`. Profile generation writes raw output under `benchmark/build/outputs/connected_android_test_additional_output/`; inspect and update the source profile deliberately after a new capture.
 
-Run the Macrobenchmark suite with the same explicit serial:
+Run the Macrobenchmark suite with the same selected serial:
 
 ```powershell
-$env:ANDROID_SERIAL = "<approved-serial>"
+$env:ANDROID_SERIAL = "<exact-serial>"
 ./gradlew :benchmark:connectedBenchmarkBenchmarkAndroidTest `
-  --project-prop 'android.injected.device.serial=<approved-serial>' `
+  --project-prop 'android.injected.device.serial=<exact-serial>' `
   --no-configuration-cache
 ```
 
-Before device runs, build the benchmark APK, record its SHA-256, and make an approval record bound to that exact hash and serial. Keep `device_frozen: true` in the checked-in config; do not make device authorization permanent. Never target `com.gxbriel.soundo` with benchmark install, uninstall, clear-data, or restore operations. Do not use a connected task against the production package or a user-data installation.
+Root AGENTS.md §6.2 permanently permits routine, non-destructive QA on owner-provided ADB-authorized phones and emulators. No per-run approval, backup, or APK-hash authorization is required. Run `adb devices -l`, select the exact connected serial with status `device`, and pass it to every ADB/Gradle connected command. Record the APK SHA-256 as reproducibility evidence. Keep serials and personal data out of public reports. The project config sets `device_frozen: false`; honor any later explicit owner freeze. Keep the benchmark package isolated from `com.gxbriel.soundo`; never clear, replace, or restore a production install or user data.
 
 Macrobenchmark produces per-iteration metrics and traces under `benchmark/build/outputs/connected_android_test_additional_output/` and test reports under the module build directory. Preserve unmodified raw artifacts locally; before attaching anything to GitHub, remove personal identifiers and inspect trace metadata. Record exact device model/API/ABI, active refresh rate, brightness, thermal/power state, language/theme, app commit and APK hash, scenario version, compilation mode, iteration count, and any excluded iterations.
 
-The initial navigation case is a smoke-sized CUJ and the app's newly isolated library is empty. It does **not** substitute for the issue's populated-library, search-results, player morph, queue, settings/theme, long-session, audio-underrun, or waveform cases. The waveform implementation remains owned by `armora-alebarda`; extend the benchmark only after coordinating the stable waveform contract and fixture.
+The initial navigation case is a smoke-sized CUJ and the app's newly isolated library is empty. It does **not** substitute for the issue's populated-library, search-results, player morph, queue, settings/theme, long-session, audio-underrun, or waveform cases. The waveform implementation is owned by `gxbriel-17`; his agents may extend the benchmark using the stable waveform contract and fixture, coordinating concurrent edits.
 The benchmark fixture explicitly denies `READ_MEDIA_AUDIO` to its isolated package and dismisses any first-run permission dialog by denying it. This prevents the profile run from reading files from the connected phone's personal audio library.
+
+## Player progress benchmark fixture
+
+`PlayerProgressMacrobenchmark.expandedPlayerProgressUpdatesWithSyntheticLocalAudio` measures five 15-second windows with the expanded player visible and the progress ticker active. Aurora is disabled through both the benchmark-only launch extra and an isolated app-private preference seeded by the receiver before each fresh Activity launch; the preference is removed during cleanup. The check is guarded by `BuildConfig.BUILD_TYPE == "benchmark"`. An app-process async trace section marks `SounDo:PlayerProgressBenchmarkWindow` for trace correlation.
+
+The benchmark-only `BenchmarkPlayerReceiver` creates a two-minute silent mono PCM16 WAV in the benchmark app's private cache, starts it through Media3, and clears the private queue/cache fixture after the test. It does not query MediaStore or shared storage. `READ_MEDIA_AUDIO` and `POST_NOTIFICATIONS` stay denied; the benchmark-only setup seeds private permission-attempt preferences to avoid first-run permission UI, which is outside this player scenario. The test checks that the device is already unlocked and never attempts to dismiss a secure lock screen.
+
+This CUJ measures repeated progress rendering in the isolated benchmark package. It does not establish general player smoothness, audio quality, battery cost, or a release FPS target. Compare the same fixture, build type, compilation mode, device and thermal state before making a performance claim; a TrebleDroid GSI result remains device-specific.
+
+### Oukitel diagnostic run (2026-12-10)
+
+- Isolated app APK SHA-256: `1CAC08E25636F5438BFF600E2A4DE5C5432B6724441474E74A16FB661D324B82`; instrumentation APK SHA-256: `CCE9972AF8FC40E2BD559DBCC44126966175EEFCA5001601CA8AC084AA98B0F7`.
+- Device class: TrebleDroid/LineageOS GSI, Android 14 / API 34, ARM64, 60 Hz. Compilation uses `Partial(BaselineProfileMode.Require)`. Five measured 15-second windows produced 61–63 `FrameTimingMetric` samples each; per-iteration P95 CPU frame duration was 23.8–24.8 ms and P95 frame overrun was 25.0–26.0 ms.
+- Perfetto confirmed the Aurora animation stayed disabled: each window had 60–63 `Recomposer:recompose` and `Record View#draw()` slices. FrameTimeline marked 59–62 of 60–62 app frames as `App Deadline Missed`. In the first trace, `RenderThread` spent 891.8 ms in `Drawing`, `GPU completion` spent 1098.5 ms in `waitForever`, and SurfaceFlinger emitted 55 `ExpensiveRendering` slices. These events identify the rendering path for follow-up; on this GSI they do not prove a device-independent product bottleneck or a specific source-level cause. Every trace also reports `power_rail_empty_packet`, so power conclusions are unavailable.
+- The benchmark temporarily set `stay_on_while_plugged_in` to keep the display active and restored its original value (`15`). It checks that the device is already unlocked and never bypasses the secure lock screen. Earlier, non-deterministic runs with Aurora active or a short final window were excluded. There is no prior-commit A/B comparison; the ticker change's performance effect remains unmeasured.
 
 ## Quality Kit
 
-Use the single project config at [`GXBRIEL-Android-Quality-Kit-v4.0/config/soundo-quality.json`](../../GXBRIEL-Android-Quality-Kit-v4.0/config/soundo-quality.json). The generic `android-quality.json` remains an upstream/example config and must not be used for SounDo. The project config intentionally has no performance budgets yet and keeps the device frozen by default.
+Use the single project config at [`GXBRIEL-Android-Quality-Kit-v5.0/config/soundo-quality.json`](../../GXBRIEL-Android-Quality-Kit-v5.0/config/soundo-quality.json). The generic `android-quality.json` remains an upstream/example config and must not be used for SounDo. The project config intentionally has no performance budgets and allows routine non-destructive QA under root AGENTS.md §6.2. Select an exact connected serial and use the isolated benchmark package. The Quality Kit's generic device defaults do not override the SounDo root AGENTS.md.
 
 Validate the project config as JSON before using it. `config-audit` is for comparing two independently maintained configs (for example, two host copies), not a one-file self-test. Useful offline source scan:
 
 ```powershell
-python GXBRIEL-Android-Quality-Kit-v4.0/tools/android-quality/quality4.py source . --out $env:TEMP/soundo-source.json
+python GXBRIEL-Android-Quality-Kit-v5.0/tools/android-quality/quality4.py source . --out $env:TEMP/soundo-source.json
 ```
 
 Source scan output is heuristic only. Synthetic Kit examples are not device evidence. Do not run `connected` tasks through the Quality Kit build runner.

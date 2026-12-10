@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name=".benchmark.BenchmarkPlayerReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.gxbriel.soundo.benchmark.action.PREPARE_PLAYER_BENCHMARK" />
+                <action android:name="com.gxbriel.soundo.benchmark.action.START_PLAYER_FIXTURE" />
+                <action android:name="com.gxbriel.soundo.benchmark.action.CLEAR_PLAYER_FIXTURE" />
+                <action android:name="com.gxbriel.soundo.benchmark.action.BEGIN_PLAYER_WINDOW" />
+                <action android:name="com.gxbriel.soundo.benchmark.action.END_PLAYER_WINDOW" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

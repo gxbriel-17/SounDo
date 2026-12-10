@@ -5,7 +5,7 @@ import com.gxbriel.soundo.search.SoundCloudTranscoding
 
 /**
  * Intelligent transcoding selector implementing SoundCloud format selection policy:
- * - Rejects short preview snippets (snipped=true) when full audio streams exist.
+ * - Never selects preview snippets for full downloads.
  * - Prioritizes high quality progressive HTTP MP3 / AAC streams for direct download speed.
  * - Falls back cleanly to HLS (MP3 / AAC / Opus) streams.
  */
@@ -14,29 +14,33 @@ object SoundCloudTranscodingSelector {
 
     fun isSnippet(tc: SoundCloudTranscoding): Boolean {
         return tc.snipped ||
-            tc.url.contains("/preview/", ignoreCase = true) ||
+            tc.url.substringBefore("?").split("/").any { it.equals("preview", ignoreCase = true) } ||
             tc.preset.contains("preview", ignoreCase = true) ||
             tc.preset.contains("snip", ignoreCase = true)
     }
 
-    fun selectBest(media: SoundCloudMedia?): SoundCloudTranscoding? {
+    fun selectBest(media: SoundCloudMedia?, expectedDurationMs: Long = 0L): SoundCloudTranscoding? {
         val all = media?.transcodings.orEmpty()
         if (all.isEmpty()) return null
 
-        // 1. Filter out snippets if non-snippets are available
-        val nonSnipped = all.filter { !isSnippet(it) }
-        val candidates = if (nonSnipped.isNotEmpty()) nonSnipped else all
+        val candidates = all.filter { isFullCandidate(it, expectedDurationMs) }
 
         // 2. Score and sort candidates
         return candidates.maxByOrNull { scoreTranscoding(it) }
     }
 
-    fun selectMatching(media: SoundCloudMedia?, targetUrlOrPreset: String?): SoundCloudTranscoding? {
-        if (targetUrlOrPreset.isNullOrBlank()) return selectBest(media)
-        val all = media?.transcodings.orEmpty()
+    fun isFullCandidate(tc: SoundCloudTranscoding, expectedDurationMs: Long): Boolean =
+        !isSnippet(tc) && (tc.durationMs == null ||
+            !DownloadIntegrity.isTooShort(tc.durationMs, expectedDurationMs))
 
-        return all.firstOrNull { it.url == targetUrlOrPreset || it.preset == targetUrlOrPreset }
-            ?: selectBest(media)
+    fun selectMatching(media: SoundCloudMedia?, targetUrlOrPreset: String?, expectedDurationMs: Long = 0L): SoundCloudTranscoding? {
+        if (targetUrlOrPreset.isNullOrBlank()) return selectBest(media, expectedDurationMs)
+        val all = media?.transcodings.orEmpty()
+        val matches = all.filter { it.url == targetUrlOrPreset || it.preset == targetUrlOrPreset }
+        if (matches.isNotEmpty()) {
+            return matches.filter { isFullCandidate(it, expectedDurationMs) }.maxByOrNull { scoreTranscoding(it) }
+        }
+        return selectBest(media, expectedDurationMs)
     }
 
     fun scoreTranscoding(tc: SoundCloudTranscoding): Int {

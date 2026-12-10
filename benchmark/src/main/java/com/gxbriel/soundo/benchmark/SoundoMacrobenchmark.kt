@@ -76,7 +76,7 @@ class SoundoMacrobenchmark {
     ) {
         val launchStartedAt = SystemClock.elapsedRealtimeNanos()
         startActivityAndWait()
-        device.denyAudioPermissionDialogIfShown()
+        device.denyRuntimePermissionDialogsIfShown()
         val searchCapsule = checkNotNull(findSearchCapsule()) { "Search capsule not found after cold startup" }
         searchCapsule.click()
         device.waitForIdle(UI_TIMEOUT_MS)
@@ -108,7 +108,7 @@ class SoundoMacrobenchmark {
             pressHome()
             device.denyPersonalAudioAccess()
             startActivityAndWait()
-            device.denyAudioPermissionDialogIfShown()
+            device.denyRuntimePermissionDialogsIfShown()
             waitForApp()
         },
     ) {
@@ -134,7 +134,7 @@ class SoundoMacrobenchmark {
             device.executeShellCommand("am force-stop $TARGET_PACKAGE")
             device.denyPersonalAudioAccess()
             startActivityAndWait()
-            device.denyAudioPermissionDialogIfShown()
+            device.denyRuntimePermissionDialogsIfShown()
             waitForApp()
         },
     ) {
@@ -171,7 +171,7 @@ class SoundoMacrobenchmark {
             pressHome()
             device.denyPersonalAudioAccess()
             startActivityAndWait()
-            device.denyAudioPermissionDialogIfShown()
+            device.denyRuntimePermissionDialogsIfShown()
             waitForApp()
         },
     ) {
@@ -189,6 +189,7 @@ class SoundoMacrobenchmark {
 
     private fun findSearchCapsule(): UiObject2? = device.findObject(By.desc("Трек, исполнитель или ссылка"))
         ?: device.findObject(By.desc("Track, artist or link"))
+        ?: device.findObject(By.res(TARGET_PACKAGE, "soundo_input_field"))
 
     private fun findSettingsButton(): UiObject2? = device.findObject(By.desc("Настройки"))
         ?: device.findObject(By.desc("Settings"))
@@ -207,6 +208,17 @@ class SoundoMacrobenchmark {
     }
 
     private fun clickNavigationItem(russian: String, english: String) {
+        val index = if (english == "Library") 1 else 0
+        val taggedItem = device.wait(
+            Until.findObject(By.res(TARGET_PACKAGE, "nav_tab_$index")),
+            UI_TIMEOUT_MS,
+        )
+        if (taggedItem != null) {
+            clickNavigationItem(taggedItem)
+            device.dismissAudioLibraryRationaleIfShown()
+            device.waitForIdle(UI_TIMEOUT_MS)
+            return
+        }
         val targetContext = InstrumentationRegistry.getInstrumentation()
             .targetContext
         val resourceName = if (english == "Library") "library" else "home_tab"
@@ -223,7 +235,18 @@ class SoundoMacrobenchmark {
         val item: UiObject2? = selectors.firstNotNullOfOrNull { selector ->
             device.wait(Until.findObject(selector), UI_TIMEOUT_MS)
         }
-        checkNotNull(item) { "Navigation item not found: $russian / $english" }.click()
+        clickNavigationItem(checkNotNull(item) { "Navigation item not found: nav_tab_$index ($russian / $english)" })
+        device.dismissAudioLibraryRationaleIfShown()
         device.waitForIdle(UI_TIMEOUT_MS)
+    }
+
+    private fun clickNavigationItem(item: UiObject2) {
+        runCatching { item.click() }.onFailure { clickAtVisibleCenter(item, it) }
+    }
+
+    private fun clickAtVisibleCenter(item: UiObject2, originalFailure: Throwable) {
+        val bounds = runCatching { item.visibleBounds }.getOrNull()
+        if (bounds == null || bounds.isEmpty) throw originalFailure
+        device.click(bounds.centerX(), bounds.centerY())
     }
 }

@@ -69,7 +69,7 @@ object SoundCloudUrlNormalizer {
             }.getOrNull()
 
             if (!viaRoute.isNullOrBlank()) {
-                AppLogger.i(TAG, "SC_SHORTLINK_RESOLVED via=route url=$viaRoute")
+                AppLogger.i(TAG, "SC_SHORTLINK_RESOLVED via=route host=${DownloadDiagnostics.safeHost(viaRoute)}")
                 return@withContext viaRoute
             }
 
@@ -88,7 +88,7 @@ object SoundCloudUrlNormalizer {
             }.getOrNull()
 
             if (!direct.isNullOrBlank()) {
-                AppLogger.i(TAG, "SC_SHORTLINK_RESOLVED via=direct url=$direct")
+                AppLogger.i(TAG, "SC_SHORTLINK_RESOLVED via=direct host=${DownloadDiagnostics.safeHost(direct)}")
                 return@withContext direct
             }
 

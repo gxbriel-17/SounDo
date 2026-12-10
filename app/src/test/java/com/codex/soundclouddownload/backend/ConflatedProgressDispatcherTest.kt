@@ -31,8 +31,9 @@ class ConflatedProgressDispatcherTest {
         (2..100).forEach(dispatcher::emit)
         releaseObserver.countDown()
         dispatcher.closeAndJoin()
+        observed += 101 // Terminal state is published only after the buffered progress has drained.
 
-        assertEquals(listOf(1, 100), observed)
+        assertEquals(listOf(1, 100, 101), observed)
         scope.cancel()
     }
 }

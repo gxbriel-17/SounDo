@@ -107,6 +107,28 @@ class HitmoProviderTest {
     }
 
     @Test
+    fun previewOnlyHitmoEntriesAreNotReturnedAsDownloadableTracks() {
+        val html = """
+            <li class="tracks__item track mustoggler"
+                data-musmeta='{"artist":"Artist","title":"Preview","url":"https://ru.hitmoz.org/get/cuts/12/preview.mp3","id":"track-id-12345678"}'>
+                <div class="track__title">Preview</div>
+                <div class="track__desc">Artist</div>
+                <div class="track__fulltime">03:45</div>
+                <a class="track__download-btn" href="https://ru.hitmoz.org/get/cuts/12/preview.mp3"></a>
+            </li>
+        """.trimIndent()
+
+        assertTrue(HitmoHtmlParser.parseSearchPage(html).isEmpty())
+    }
+
+    @Test
+    fun isPreviewAudioUrlDetectsPreviewPathsCaseInsensitively() {
+        assertTrue(HitmoHtmlParser.isPreviewAudioUrl("https://eu.hitmoz.com/get/cuts/1/demo.mp3"))
+        assertTrue(HitmoHtmlParser.isPreviewAudioUrl("https://cdn.example.test/Preview/audio"))
+        assertFalse(HitmoHtmlParser.isPreviewAudioUrl("https://eu.hitmoz.com/get/music/track.mp3"))
+    }
+
+    @Test
     fun testHitmoTrack_Conversion() {
         val hitmoTrack = HitmoTrack(
             id = "53473653",
