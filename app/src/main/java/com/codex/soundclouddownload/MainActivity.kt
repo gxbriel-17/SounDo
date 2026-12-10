@@ -5163,16 +5163,16 @@ private fun ExpandedPlayerContent(
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s), modifier = Modifier.weight(1f, fill = false).heightIn(max = 420.dp)) {
                         itemsIndexed(
                             items = playerState.queue,
-                            key = { _, item -> item.id },
+                            key = { index, item -> "$index:${item.id}" },
                             contentType = { _, _ -> "queue_track" },
                         ) { index, item ->
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(SoundoRadius.small),
-                                color = if (playerState.currentTrack?.id == item.id) SoundoColors.surfaceElevated else SoundoColors.surface,
+                                color = if (playerState.currentIndex == index) SoundoColors.surfaceElevated else SoundoColors.surface,
                                 onClick = {
                                     SoundoHaptics.tap(view)
-                                    PlayerRepository.playTrack(context, item, playerState.queue)
+                                    PlayerRepository.playQueueItemAt(context, playerState.queue, index)
                                 },
                             ) {
                                 Column(Modifier.padding(SoundoSpacing.m)) {
@@ -5251,13 +5251,13 @@ private fun ExpandedPlayerContent(
                                                 modifier = Modifier.size(20.dp),
                                             )
                                         }
-                                        if (playerState.currentTrack?.id == item.id) {
+                                        if (playerState.currentIndex == index) {
                                             Text(stringResource(R.string.now_playing), style = SoundoTypography.caption, color = SoundoColors.primary, modifier = Modifier.padding(horizontal = 4.dp))
                                         } else {
                                             IconButton(
                                                 onClick = {
                                                     SoundoHaptics.tap(view)
-                                                    PlayerRepository.removeFromQueue(item.id)
+                                                    PlayerRepository.removeQueueItemAt(index)
                                                 },
                                                 modifier = Modifier.size(48.dp),
                                             ) {

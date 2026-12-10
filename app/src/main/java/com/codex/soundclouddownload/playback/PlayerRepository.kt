@@ -174,11 +174,18 @@ object PlayerRepository {
     }
 
     fun playTrack(context: Context, track: PlayableTrack, queueTracks: List<PlayableTrack> = listOf(track)) {
-        if (queueTracks.isEmpty() || queueTracks.none { it.id == track.id }) return
+        val queueSnapshot = queueTracks.toList()
+        val startIndex = queueSnapshot.indexOfFirst { it.id == track.id }
+        if (startIndex < 0) return
+        playQueueItemAt(context, queueSnapshot, startIndex)
+    }
+
+    fun playQueueItemAt(context: Context, queueTracks: List<PlayableTrack>, index: Int) {
+        if (index !in queueTracks.indices) return
         invalidateQueueRestore()
         connect(context)
         val queueSnapshot = queueTracks.toList()
-        val startIndex = queueSnapshot.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        val track = queueSnapshot[index]
         playRequestJob?.cancel()
         playRequestJob = scope.launch {
             cancelSleepTimer()
@@ -190,12 +197,12 @@ object PlayerRepository {
             shuffleEnabled = false
             publishPlaybackControls()
             applyPlaybackModes(player)
-            persistQueue(context, startIndex, 0L, queueContentsChanged = true)
-            player.setMediaItems(queueSnapshot.map { toMediaItem(it, context.applicationContext) }, startIndex, 0L)
+            persistQueue(context, index, 0L, queueContentsChanged = true)
+            player.setMediaItems(queueSnapshot.map { toMediaItem(it, context.applicationContext) }, index, 0L)
             player.prepare()
             player.play()
             updateState(player)
-            AppLogger.i(TAG, "PLAYER_PLAY_TRACK queue=${queueTracks.size} index=$startIndex")
+            AppLogger.i(TAG, "PLAYER_PLAY_TRACK queue=${queueSnapshot.size} index=$index")
         }
     }
 
@@ -370,40 +377,33 @@ object PlayerRepository {
         persistPlaybackPosition(player, force = true, positionMs = targetPos)
     }
 
-    fun removeFromQueue(trackId: String) {
+    fun removeQueueItemAt(index: Int) {
         val player = controller ?: return
-        val itemIndex = queue.indexOfFirst { it.id == trackId }
-        if (itemIndex < 0) return
-        val currentIndex = player.currentMediaItemIndex
-        val currentTrack = queue.getOrNull(currentIndex)
-        if (currentTrack?.id == trackId) return
+        if (index !in queue.indices || index == player.currentMediaItemIndex) return
+        val removedTrack = queue[index]
+        val updatedQueue = removeQueueOccurrenceAt(queue, index) ?: return
+        val savedQueue = originalQueue.ifEmpty { queue }
+        val updatedOriginalQueue = removeQueueOccurrenceAt(savedQueue, index) ?: return
         invalidateQueueRestore()
-        originalQueue = originalQueue.filterNot { it.id == trackId }
-        queue = queue.filterNot { it.id == trackId }
-        if (requestedNextTrackId == trackId) requestedNextTrackId = null
-        player.removeMediaItem(itemIndex)
+        queue = updatedQueue
+        originalQueue = updatedOriginalQueue
+        requestedNextTrackId = null
+        player.removeMediaItem(index)
         applyPlaybackModes(player)
         persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true, queueContentsChanged = true)
         updateState(player)
-        AppLogger.i(TAG, "PLAYER_QUEUE_REMOVE trackId=$trackId queueSize=${queue.size}")
+        AppLogger.i(TAG, "PLAYER_QUEUE_REMOVE trackId=${removedTrack.id} index=$index queueSize=${queue.size}")
     }
 
     fun moveInQueue(fromIndex: Int, toIndex: Int) {
         val player = controller ?: return
         if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) return
         invalidateQueueRestore()
-        val mutable = queue.toMutableList()
-        val item = mutable.removeAt(fromIndex)
-        mutable.add(toIndex, item)
-        queue = mutable
-        val mutableOrig = originalQueue.toMutableList()
-        val origIdx = mutableOrig.indexOfFirst { it.id == item.id }
-        if (origIdx >= 0) {
-            val origItem = mutableOrig.removeAt(origIdx)
-            val newOrigIdx = toIndex.coerceIn(0, mutableOrig.size)
-            mutableOrig.add(newOrigIdx, origItem)
-            originalQueue = mutableOrig
-        }
+        val updatedQueue = moveQueueOccurrence(queue, fromIndex, toIndex) ?: return
+        val savedQueue = originalQueue.ifEmpty { queue }
+        val updatedOriginalQueue = moveQueueOccurrence(savedQueue, fromIndex, toIndex) ?: return
+        queue = updatedQueue
+        originalQueue = updatedOriginalQueue
         player.moveMediaItem(fromIndex, toIndex)
         requestedNextTrackId = null
         applyPlaybackModes(player)
@@ -825,7 +825,7 @@ object PlayerRepository {
                 if (player.mediaItemCount > 0) player.currentMediaItemIndex else -1
             }.getOrDefault(-1)
             val track = queue.getOrNull(index)
-            val trackChanged = track?.id != _state.value.currentTrack?.id
+            val trackChanged = track?.id != _state.value.currentTrack?.id || index != _state.value.currentIndex
             if (track != null && trackChanged) {
                 val originalIndex = originalQueue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: index
                 val currentPos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
