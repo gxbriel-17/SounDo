@@ -22,6 +22,11 @@ backend-pro-worker/secrets/
 *.jks
 *.keystore
 *.log
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 __pycache__/
 *.py[cod]
 hs_err_pid*.log
@@ -51,3 +56,10 @@ capture_*.py
 generate_*.py
 inspect_*.py
 execute_*.py
+
+# Authored Android resources (all source sets) override local QA filename patterns.
+!app/src/**/res/**/*.png
+!app/src/**/res/**/*.xml
+# Approved design images are limited to reference and mockup directories.
+!docs/design/references/**/*.png
+!docs/design/mockups/**/*.png
