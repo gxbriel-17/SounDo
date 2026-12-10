@@ -13,12 +13,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 import java.util.Collections
 
 private data class ResolvedPlaylistEntries(
@@ -33,18 +35,36 @@ object PlaylistDownloadOrchestrator {
     private const val PREFETCH_WINDOW = 1
     private const val INITIAL_PREFETCH_WINDOW = 1
     private const val PREFETCH_TIMEOUT_MS = 30_000L
+    private const val CURRENT_PREFETCH_WAIT_MS = 1_000L
+    private const val PREFETCH_CANCEL_TIMEOUT_MS = 250L
     private const val METADATA_TIMEOUT_MS = 30_000L
     private const val MIN_FREE_SPACE_BYTES = 50 * 1024 * 1024L // 50 MB
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessionExecutionGate = PlaylistSessionExecutionGate()
     private val prefetchSemaphore = Semaphore(2)
-    private val metadataPrefetch = PlaylistMetadataPrefetchRegistry<String, PrefetchMetadataRoute>(maxEntries = 256)
+    private val metadataPrefetch = PlaylistMetadataPrefetchRegistry<PrefetchKey, PrefetchMetadataRoute>(maxEntries = 256)
+    private val prefetchGenerationSequence = AtomicLong()
+    private val prefetchGenerationLock = Any()
     private val sessionFailedRoutes = Collections.synchronizedSet(mutableSetOf<String>())
 
     @Volatile private var prefetchSessionRoute: ActiveRoute? = null
+    @Volatile private var currentPrefetchGeneration: Long = 0L
     @Volatile private var sessionRoutesExhausted: Boolean = false
     @Volatile private var isCancelled: Boolean = false
     @Volatile private var isPaused: Boolean = false
+
+    private fun activatePrefetchGeneration(requestedGeneration: Long): Long = synchronized(prefetchGenerationLock) {
+        val generation = requestedGeneration.takeIf { it > 0L } ?: prefetchGenerationSequence.incrementAndGet()
+        if (generation != currentPrefetchGeneration) {
+            currentPrefetchGeneration = generation
+            metadataPrefetch.cancelAllAndClear()
+            prefetchSessionRoute = null
+            sessionRoutesExhausted = false
+            sessionFailedRoutes.clear()
+        }
+        generation
+    }
 
     fun pauseDownload() {
         isPaused = true
@@ -71,17 +91,20 @@ object PlaylistDownloadOrchestrator {
     }
 
     suspend fun resolveQueue(context: Context, playlistUrl: String): PlaylistQueue = withContext(Dispatchers.IO) {
+        val generation = prefetchGenerationSequence.incrementAndGet()
+        currentPrefetchGeneration = generation
+        metadataPrefetch.cancelAllAndClear()
         prefetchSessionRoute = null
         sessionRoutesExhausted = false
         sessionFailedRoutes.clear()
 
         val activeRoute = NetworkRouteManager.activateRouteForDownload(context)
         val cleanUrl = SoundCloudUrlNormalizer.normalize(playlistUrl, activeRoute).canonicalUrl
-        AppLogger.i(TAG, "SC_FLOW_START url=$playlistUrl")
-        AppLogger.i(TAG, "SC_NORMALIZED_URL url=$cleanUrl")
-        AppLogger.i(TAG, "SC_PIPELINE_PLAYLIST_START url=$cleanUrl route=${activeRoute.strategyId} proxy=${activeRoute.proxyUrl.orEmpty()}")
+        AppLogger.i(TAG, "SC_FLOW_START host=${DownloadDiagnostics.safeHost(playlistUrl)}")
+        AppLogger.i(TAG, "SC_NORMALIZED_URL host=${DownloadDiagnostics.safeHost(cleanUrl)}")
+        AppLogger.i(TAG, "SC_PIPELINE_PLAYLIST_START host=${DownloadDiagnostics.safeHost(cleanUrl)} route=${DownloadDiagnostics.safeLabel(activeRoute.strategyId)} proxyConfigured=${!activeRoute.proxyUrl.isNullOrBlank()}")
         val resolved = runCatching {
-            AppLogger.i(TAG, "SC_GATEWAY_ATTEMPT url=$cleanUrl")
+            AppLogger.i(TAG, "SC_GATEWAY_ATTEMPT host=${DownloadDiagnostics.safeHost(cleanUrl)}")
 
             val gatewayResult = SoundCloudGatewayMetadataProvider.fetchPlaylistEntries(context, cleanUrl)
             if (gatewayResult != null && gatewayResult.second.isNotEmpty()) {
@@ -90,7 +113,7 @@ object PlaylistDownloadOrchestrator {
             }
 
             AppLogger.w(TAG, "SC_GATEWAY_FAILED reason=empty_or_disabled")
-            AppLogger.i(TAG, "SC_API_RESOLVE_ATTEMPT url=$cleanUrl")
+            AppLogger.i(TAG, "SC_API_RESOLVE_ATTEMPT host=${DownloadDiagnostics.safeHost(cleanUrl)}")
             val apiV2Result = SoundCloudResolver.resolvePlaylist(context, cleanUrl, activeRoute.proxyUrl)
             AppLogger.i(TAG, "SC_API_RESOLVE_SUCCESS entries=${apiV2Result.entries.size} artwork_present=${!apiV2Result.artworkUrl.isNullOrBlank()}")
             return@runCatching ResolvedPlaylistEntries(
@@ -100,8 +123,8 @@ object PlaylistDownloadOrchestrator {
                 route = activeRoute,
             )
         }.recoverCatching { apiError ->
-            AppLogger.w(TAG, "SC_API_RESOLVE_FAILED reason=${apiError.message}")
-            AppLogger.i(TAG, "SC_YTDLP_FALLBACK_START url=$cleanUrl")
+            AppLogger.w(TAG, "SC_API_RESOLVE_FAILED failure=${DownloadDiagnostics.failureSummary(apiError)}")
+            AppLogger.i(TAG, "SC_YTDLP_FALLBACK_START host=${DownloadDiagnostics.safeHost(cleanUrl)}")
             val ytdlpResult = resolvePlaylistViaYtDlpFallback(context, cleanUrl)
             AppLogger.i(TAG, "SC_YTDLP_EXIT_CODE=0")
             ResolvedPlaylistEntries(ytdlpResult.title, ytdlpResult.entries, ytdlpResult.artworkUrl, activeRoute)
@@ -122,11 +145,11 @@ object PlaylistDownloadOrchestrator {
         val firstEntry = resolved.entries.firstOrNull()
         AppLogger.i(
             TAG,
-            "SC_PIPELINE_PLAYLIST_RESULT entries=${resolved.entries.size} title=\"${resolved.title}\" artwork_present=${!playlistArtworkUrl.isNullOrBlank()}"
+            "SC_PIPELINE_PLAYLIST_RESULT entries=${resolved.entries.size} titlePresent=${resolved.title.isNotBlank()} artwork_present=${!playlistArtworkUrl.isNullOrBlank()}"
         )
         AppLogger.i(
             TAG,
-            "SC_PIPELINE_QUEUE_CREATED tasks=${resolved.entries.size} route=${resolved.route?.strategyId ?: "NULL"} proxy=${resolved.route?.proxyUrl.orEmpty()} first_track_url=${firstEntry?.url.orEmpty()} first_track_id=${firstEntry?.id.orEmpty()} first_track_title=\"${firstEntry?.title.orEmpty()}\" first_track_api_url=${firstEntry?.url.orEmpty()}"
+            "SC_PIPELINE_QUEUE_CREATED tasks=${resolved.entries.size} route=${DownloadDiagnostics.safeLabel(resolved.route?.strategyId)} proxyConfigured=${!resolved.route?.proxyUrl.isNullOrBlank()} first_track_host=${DownloadDiagnostics.safeHost(firstEntry?.url)}"
         )
         val items = resolved.entries.mapIndexed { index, entry ->
             TrackQueueItem(
@@ -159,6 +182,7 @@ object PlaylistDownloadOrchestrator {
             artworkUrl = playlistArtworkUrl,
             items = persistedItems,
             route = resolved.route,
+            prefetchGeneration = generation,
         )
     }
 
@@ -167,10 +191,14 @@ object PlaylistDownloadOrchestrator {
         queue: PlaylistQueue,
         onQueueUpdate: (List<TrackQueueItem>) -> Unit,
     ) {
+        val generation = activatePrefetchGeneration(queue.prefetchGeneration)
         scope.launch {
+            if (generation != currentPrefetchGeneration) return@launch
             val route = queue.route?.let { ensurePlaylistByedpiReady(context, it) }
                 ?: ensurePlaylistByedpiReady(context, NetworkRouteManager.activateRouteForDownload(context))
-            prefetchWindow(context, queue.items, 0, INITIAL_PREFETCH_WINDOW, route, onQueueUpdate)
+            if (generation == currentPrefetchGeneration) {
+                prefetchWindow(context, queue.items, 0, INITIAL_PREFETCH_WINDOW, route, generation, onQueueUpdate)
+            }
         }
     }
 
@@ -179,7 +207,17 @@ object PlaylistDownloadOrchestrator {
         queue: PlaylistQueue,
         onQueueUpdate: (List<TrackQueueItem>) -> Unit,
         onProgress: (DownloadProgress) -> Unit,
+    ): PlaylistDownloadResult = sessionExecutionGate.runExclusive {
+        downloadPlaylistSerialized(context, queue, onQueueUpdate, onProgress)
+    }
+
+    private suspend fun downloadPlaylistSerialized(
+        context: Context,
+        queue: PlaylistQueue,
+        onQueueUpdate: (List<TrackQueueItem>) -> Unit,
+        onProgress: (DownloadProgress) -> Unit,
     ): PlaylistDownloadResult = withContext(Dispatchers.IO) {
+        val generation = activatePrefetchGeneration(queue.prefetchGeneration)
         val sessionId = queue.sourceUrl ?: queue.title
         val dao = SoundoDatabase.get(context).libraryDao()
         val now = System.currentTimeMillis()
@@ -196,14 +234,26 @@ object PlaylistDownloadOrchestrator {
         isCancelled = false
 
         val mutableItems = queue.items.toMutableList()
-        // A restored or retried queue contains durable terminal states. Only queued/failed
-        // tasks participate in this run; completed and existing files remain untouched.
+        // Revalidate only terminal task URIs on resume, not the entire library.
+        // Never delete a previous recording when its task needs another attempt.
+        val persistedByPosition = dao.getTasksForSession(sessionId).associateBy { it.position }
         for (index in mutableItems.indices) {
             val item = mutableItems[index]
-            if (item.downloadState == TrackQueueState.COMPLETED || item.downloadState == TrackQueueState.SKIPPED_EXISTS) continue
-            if (item.downloadState == TrackQueueState.FAILED) {
+            val terminal = item.downloadState == TrackQueueState.COMPLETED ||
+                item.downloadState == TrackQueueState.SKIPPED_EXISTS
+            if (terminal) {
+                val task = persistedByPosition[item.position]
+                val uri = task?.fileUri?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it) }
+                val inspection = uri?.let { AudioCodecInspector.inspectAudioUri(context, it) }
+                val expected = maxOf(item.durationSeconds ?: 0, task?.durationSeconds ?: 0).toLong() * 1000L
+                val valid = inspection != null &&
+                    DownloadIntegrity.failure(inspection.actualMimeType, inspection.durationMs, expected, task?.bytes ?: 0L) == null
+                if (valid) continue
+                AppLogger.w(TAG, "PLAYLIST_RESUME_REVALIDATE_FAILED position=${item.position}")
+            }
+            if (terminal || item.downloadState == TrackQueueState.FAILED) {
                 mutableItems[index] = item.copy(downloadState = TrackQueueState.WAITING, error = null)
-                dao.updatePlaylistTaskState(sessionId, index + 1, "QUEUED", null, null, null, System.currentTimeMillis())
+                dao.updatePlaylistTaskState(sessionId, item.position, "QUEUED", null, null, null, System.currentTimeMillis())
             }
         }
         val saved = mutableListOf<DownloadResult>()
@@ -220,12 +270,12 @@ object PlaylistDownloadOrchestrator {
                 break
             }
             val position = index + 1
-            var route = prefetchSessionRoute ?: sessionRoute
+            val route = prefetchSessionRoute ?: sessionRoute
             var nextPrefetchStarted = false
 
             // Check if already completed in DB
-            if (item.downloadState == TrackQueueState.COMPLETED) {
-                AppLogger.i(TAG, "SC_PLAYLIST_ALREADY_COMPLETED position=$position url=${item.url}")
+            if (item.downloadState == TrackQueueState.COMPLETED || item.downloadState == TrackQueueState.SKIPPED_EXISTS) {
+                AppLogger.i(TAG, "SC_PLAYLIST_ALREADY_COMPLETED position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
                 continue
             }
 
@@ -241,11 +291,19 @@ object PlaylistDownloadOrchestrator {
             }
 
             val progressDispatcher = ConflatedProgressDispatcher(scope, onProgress)
+            var progressClosed = false
+            suspend fun flushProgress() {
+                if (!progressClosed) {
+                    progressClosed = true
+                    withContext(NonCancellable) { progressDispatcher.closeAndJoin() }
+                }
+            }
             try {
                 val existing = LibraryRepository.findDownloadedResultBySource(
                     context = context,
                     sourceUrl = item.url,
                     includeMediaStoreFallback = false,
+                    expectedDurationMs = (item.durationSeconds ?: 0).toLong() * 1000L,
                 )
                 AppLogger.i(TAG, "SC_DUPLICATE_CHECK id=${item.url} exists=${existing != null}")
                 if (existing != null) {
@@ -257,29 +315,40 @@ object PlaylistDownloadOrchestrator {
                     updateItem(mutableItems, index, skippedItem, onQueueUpdate)
                     dao.updatePlaylistTaskState(sessionId, position, "SKIPPED_EXISTS", "Already exists", existing.uri.toString(), existing.bytes, System.currentTimeMillis())
                     persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
-                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS title=\"${item.title ?: item.url}\" url=${item.url}")
-                    AppLogger.i(TAG, "SC_DUPLICATE_SKIPPED id=${item.url} title=\"${item.title ?: item.url}\"")
+                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
+                    AppLogger.i(TAG, "SC_DUPLICATE_SKIPPED position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
                     continue
                 }
-                AppLogger.i(TAG, "SC_DUPLICATE_MISS id=${item.url} title=\"${item.title ?: item.url}\"")
+                AppLogger.i(TAG, "SC_DUPLICATE_MISS position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
 
                 updateItem(mutableItems, index, item.copy(downloadState = TrackQueueState.DOWNLOADING), onQueueUpdate)
                 dao.updatePlaylistTaskState(sessionId, position, "DOWNLOADING", null, null, null, System.currentTimeMillis())
                 progressDispatcher.emit(DownloadProgress(trackId = item.url, phase = DownloadPhase.PREPARING, statusText = "$position/${mutableItems.size}"))
 
-                route = sessionRouteOrFallback(context, route ?: NetworkRouteManager.activateRouteForDownload(context))
+                val requestedRoute = sessionRouteOrFallback(context, route ?: NetworkRouteManager.activateRouteForDownload(context))
                 AppLogger.i(
                     TAG,
-                    "SC_TRACK_RESOLVE_ROUTE url=${item.url} route=${route.strategyId} proxy=${route.proxyUrl.orEmpty()}"
+                    "SC_TRACK_RESOLVE_ROUTE host=${DownloadDiagnostics.safeHost(item.url)} route=${DownloadDiagnostics.safeLabel(requestedRoute.strategyId)} proxyConfigured=${!requestedRoute.proxyUrl.isNullOrBlank()}"
                 )
                 AppLogger.i(
                     TAG,
-                    "SC_PIPELINE_TRACK_RESOLVE_START track_id=${item.url} url=${item.url} resolver=MusicProvider route=${route.strategyId} proxy=${route.proxyUrl.orEmpty()}"
+                    "SC_PIPELINE_TRACK_RESOLVE_START host=${DownloadDiagnostics.safeHost(item.url)} resolver=MusicProvider route=${DownloadDiagnostics.safeLabel(requestedRoute.strategyId)} proxyConfigured=${!requestedRoute.proxyUrl.isNullOrBlank()}"
                 )
-                val metadata = executeWithRetry(item.url) {
-                    metadataFor(context, mutableItems[index], route.strategyId, route.proxyUrl).metadata
+                val resolved = executeWithRetry(item.url) {
+                    metadataFor(
+                        context,
+                        mutableItems[index],
+                        requestedRoute.strategyId,
+                        requestedRoute.proxyUrl,
+                        generation,
+                    )
                 }
-                AppLogger.i(TAG, "SC_TRACK_RESOLVED id=${metadata.id} title=\"${metadata.title}\"")
+                val downloadRoute = resolved.route
+                // Keep the known playlist duration as a lower bound for validation.
+                val metadata = resolved.metadata.copy(
+                    durationSeconds = maxOf(resolved.metadata.durationSeconds, item.durationSeconds ?: 0),
+                )
+                AppLogger.i(TAG, "SC_TRACK_RESOLVED position=$position metadataReady=true")
 
                 val duplicate = LibraryRepository.findDownloadedResult(context, metadata)
                 if (duplicate != null) {
@@ -292,20 +361,20 @@ object PlaylistDownloadOrchestrator {
                     updateItem(mutableItems, index, skippedItem, onQueueUpdate)
                     dao.updatePlaylistTaskState(sessionId, position, "SKIPPED_EXISTS", "Already exists", duplicate.uri.toString(), duplicate.bytes, System.currentTimeMillis())
                     persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
-                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS title=\"${metadata.title}\" trackId=${metadata.id}")
+                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS position=$position")
                     continue
                 }
 
                 updateItem(mutableItems, index, mutableItems[index].copy(metadata = metadata, metadataState = TrackQueueState.READY_METADATA), onQueueUpdate)
-                AppLogger.i(TAG, "SC_DOWNLOAD_ROUTE route=${route.strategyId} proxy=${route.proxyUrl.orEmpty()}")
-                AppLogger.i(TAG, "SC_DOWNLOAD_START id=${metadata.id} title=\"${metadata.title}\" url_present=${!metadata.webpageUrl.isNullOrBlank() || !metadata.normalizedUrl.isNullOrBlank()}")
+                AppLogger.i(TAG, "SC_DOWNLOAD_ROUTE route=${DownloadDiagnostics.safeLabel(downloadRoute.strategyId)} proxyConfigured=${!downloadRoute.proxyUrl.isNullOrBlank()}")
+                AppLogger.i(TAG, "SC_DOWNLOAD_START position=$position url_present=${!metadata.webpageUrl.isNullOrBlank() || !metadata.normalizedUrl.isNullOrBlank()}")
                 AppLogger.i(
                     TAG,
                     "SC_PIPELINE_STREAM_START formats=${metadata.formats.size}"
                 )
                 AppLogger.i(
                     TAG,
-                    "SC_PIPELINE_DOWNLOAD_START route=${route.strategyId} proxy=${route.proxyUrl.orEmpty()} track_id=${metadata.id} title=\"${metadata.title}\""
+                    "SC_PIPELINE_DOWNLOAD_START route=${DownloadDiagnostics.safeLabel(downloadRoute.strategyId)} proxyConfigured=${!downloadRoute.proxyUrl.isNullOrBlank()}"
                 )
 
                 // JIT stream resolve with priority BACKGROUND through governor
@@ -313,7 +382,7 @@ object PlaylistDownloadOrchestrator {
                     SoundCloudDownloadEngine.executeDownload(
                         context = context,
                         metadata = metadata,
-                        proxyUrl = route.proxyUrl,
+                        proxyUrl = downloadRoute.proxyUrl,
                         priority = SoundCloudRequestPriority.BACKGROUND,
                     ) { progress ->
                         if (isCancelled) {
@@ -321,15 +390,16 @@ object PlaylistDownloadOrchestrator {
                         }
                         if (!nextPrefetchStarted && progress.phase == DownloadPhase.DOWNLOADING) {
                             nextPrefetchStarted = true
-                            prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, route, onQueueUpdate)
+                            prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, generation, onQueueUpdate)
                         }
-                        AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS title=\"${metadata.title}\" percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
+                        AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS position=$position percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
                         progressDispatcher.emit(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}"))
                     }
                 }
+                flushProgress()
                 saved += result
-                sessionRoute = route
-                prefetchSessionRoute = route
+                sessionRoute = downloadRoute
+                prefetchSessionRoute = downloadRoute
                 updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.COMPLETED, metadata = metadata), onQueueUpdate)
                 LibraryRepository.rememberSavedAudioAsync(context, result, metadata.thumbnailUrl, metadata.webpageUrl ?: metadata.originalUrl)
                 
@@ -337,10 +407,11 @@ object PlaylistDownloadOrchestrator {
                 dao.updatePlaylistTaskState(sessionId, position, "COMPLETED", null, result.uri.toString(), result.bytes, System.currentTimeMillis())
                 persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
 
-                AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS title=\"${metadata.title}\" trackId=${metadata.id}")
+                AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS position=$position")
                 AppLogger.i(TAG, "SC_PIPELINE_STREAM_READY download_url_present=${!metadata.webpageUrl.isNullOrBlank() || !metadata.normalizedUrl.isNullOrBlank()}")
                 AppLogger.i(TAG, "SC_PIPELINE_DOWNLOAD_RESULT SUCCESS reason=none")
             } catch (t: Throwable) {
+                flushProgress()
                 if (isPaused && t !is CancellationException) {
                     val pausedItem = mutableItems[index].copy(downloadState = TrackQueueState.WAITING, error = null)
                     updateItem(mutableItems, index, pausedItem, onQueueUpdate)
@@ -352,7 +423,7 @@ object PlaylistDownloadOrchestrator {
                     val queuedItem = mutableItems[index].copy(downloadState = TrackQueueState.WAITING)
                     updateItem(mutableItems, index, queuedItem, onQueueUpdate)
                     dao.updatePlaylistTaskState(sessionId, position, "QUEUED", null, null, null, System.currentTimeMillis())
-                    AppLogger.i(TAG, "SC_DOWNLOAD_CANCELLED title=\"${item.title ?: item.url}\"")
+                    AppLogger.i(TAG, "SC_DOWNLOAD_CANCELLED position=$position")
                     break
                 }
                 if (t is CancellationException) throw t
@@ -360,10 +431,10 @@ object PlaylistDownloadOrchestrator {
                 updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.FAILED, error = downloadError.message), onQueueUpdate)
                 dao.updatePlaylistTaskState(sessionId, position, "FAILED", downloadError.message, null, null, System.currentTimeMillis())
                 persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
-                AppLogger.w(TAG, "SC_DOWNLOAD_FAILED title=\"${item.title ?: item.url}\" reason=${downloadError.code} exception=${t.message}")
+                AppLogger.w(TAG, "SC_DOWNLOAD_FAILED position=$position reason=${downloadError.code} failure=${DownloadDiagnostics.failureSummary(t)}")
                 AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED reason=${downloadError.code}")
             } finally {
-                progressDispatcher.closeAndJoin()
+                flushProgress()
             }
         }
 
@@ -462,7 +533,9 @@ object PlaylistDownloadOrchestrator {
             dao.resetInterruptedTasks(session.id)
             dao.updatePlaylistSessionStatus(session.id, "PAUSED", System.currentTimeMillis())
             val tasks = dao.getTasksForSession(session.id)
-            PlaylistSessionRecovery.toQueue(session, tasks)
+            PlaylistSessionRecovery.toQueue(session, tasks).copy(
+                prefetchGeneration = prefetchGenerationSequence.incrementAndGet(),
+            )
         }
     }
 
@@ -490,7 +563,7 @@ object PlaylistDownloadOrchestrator {
     ): PlaylistResolution {
         val startMs = System.currentTimeMillis()
         YtDlpRuntimeManager.ensureInitialized(context)
-        AppLogger.i(TAG, "SC_YTDLP_FALLBACK_START url=$playlistUrl")
+        AppLogger.i(TAG, "SC_YTDLP_FALLBACK_START host=${DownloadDiagnostics.safeHost(playlistUrl)}")
         val route = NetworkRouteManager.activateRouteForDownload(context)
         val isDirect = route.strategyId == "DIRECT" || route.proxyUrl.isNullOrBlank()
         val engine = com.gxbriel.soundo.backend.ByeDpiEngine.getInstance()
@@ -499,7 +572,7 @@ object PlaylistDownloadOrchestrator {
         } else {
             route.proxyUrl ?: if (engine.isRunning()) engine.proxyEndpoint()?.toSocks5Url() else null
         }
-        AppLogger.i(TAG, "SC_PLAYLIST_FALLBACK_ROUTE isDirect=$isDirect proxy=${activeProxy.orEmpty()}")
+        AppLogger.i(TAG, "SC_PLAYLIST_FALLBACK_ROUTE isDirect=$isDirect proxyConfigured=${!activeProxy.isNullOrBlank()}")
 
         val request = com.yausername.youtubedl_android.YoutubeDLRequest(playlistUrl).apply {
             addOption("--flat-playlist")
@@ -507,8 +580,7 @@ object PlaylistDownloadOrchestrator {
             addOption("--skip-download")
             addOption("--force-ipv4")
             addOption("--socket-timeout", "20")
-            addOption("--geo-bypass")
-            addOption("--geo-bypass-country", "US")
+            addOption("--no-geo-bypass")
             addOption("--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
             addOption("--add-header", "Referer:https://soundcloud.com/")
             addOption("--add-header", "Accept-Language:en-US,en;q=0.9")
@@ -530,8 +602,7 @@ object PlaylistDownloadOrchestrator {
                         addOption("--skip-download")
                         addOption("--force-ipv4")
                         addOption("--socket-timeout", "25")
-                        addOption("--geo-bypass")
-                        addOption("--geo-bypass-country", "US")
+                        addOption("--no-geo-bypass")
                         addOption("--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                         addOption("--add-header", "Referer:https://soundcloud.com/")
                         addOption("--add-header", "Accept-Language:en-US,en;q=0.9")
@@ -542,7 +613,7 @@ object PlaylistDownloadOrchestrator {
             }
         } catch (t: Throwable) {
             if (isDirect) {
-                AppLogger.w(TAG, "SC_PLAYLIST_DIRECT_ERROR ${t.message}, attempting ByeDPI fallback...", t)
+                AppLogger.w(TAG, "SC_PLAYLIST_DIRECT_ERROR failure=${DownloadDiagnostics.failureSummary(t)} attempting ByeDPI fallback")
                 val fallbackRoute = NetworkRouteManager.activateRouteForStrategy(context, "BYEDPI_SC_01")
                 if (!fallbackRoute.proxyUrl.isNullOrBlank()) {
                     val fallbackReq = com.yausername.youtubedl_android.YoutubeDLRequest(playlistUrl).apply {
@@ -551,8 +622,7 @@ object PlaylistDownloadOrchestrator {
                         addOption("--skip-download")
                         addOption("--force-ipv4")
                         addOption("--socket-timeout", "25")
-                        addOption("--geo-bypass")
-                        addOption("--geo-bypass-country", "US")
+                        addOption("--no-geo-bypass")
                         addOption("--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                         addOption("--add-header", "Referer:https://soundcloud.com/")
                         addOption("--add-header", "Accept-Language:en-US,en;q=0.9")
@@ -599,7 +669,7 @@ object PlaylistDownloadOrchestrator {
             )
         }
         val resolvedArtwork = playlistArtworkUrl ?: entries.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
-        AppLogger.i(TAG, "SC_PLAYLIST_DIAG route=$route status=SUCCESS entries=${entries.size} artwork=${resolvedArtwork.orEmpty()} duration_ms=${System.currentTimeMillis() - startMs} error=")
+        AppLogger.i(TAG, "SC_PLAYLIST_DIAG route=${DownloadDiagnostics.safeLabel(route.strategyId)} proxyConfigured=${!route.proxyUrl.isNullOrBlank()} status=SUCCESS entries=${entries.size} artworkHost=${DownloadDiagnostics.safeHost(resolvedArtwork)} duration_ms=${System.currentTimeMillis() - startMs} error=")
         return PlaylistResolution(playlistTitle, entries, resolvedArtwork)
     }
 
@@ -609,32 +679,40 @@ object PlaylistDownloadOrchestrator {
         startIndex: Int,
         count: Int,
         route: ActiveRoute?,
+        generation: Long,
         onQueueUpdate: (List<TrackQueueItem>) -> Unit,
     ) {
-        if (sessionRoutesExhausted) return
+        if (generation != currentPrefetchGeneration || sessionRoutesExhausted) return
         items.drop(startIndex).take(count).forEach { item ->
-            if (item.url.isBlank() || metadataPrefetch.cached(item.url) != null) return@forEach
+            val key = PrefetchKey(generation, item.url)
+            if (item.url.isBlank() || metadataPrefetch.cached(key) != null) return@forEach
             metadataPrefetch.startOrJoin(
                 scope = scope,
-                key = item.url,
+                key = key,
                 work = {
                     prefetchSemaphore.withPermit {
+                        if (generation != currentPrefetchGeneration) throw CancellationException("playlist session changed")
                         val activeRoute = ensurePlaylistByedpiReady(context, prefetchSessionRoute ?: route ?: NetworkRouteManager.activateRouteForDownload(context))
-                        AppLogger.i(TAG, "SC_PLAYLIST_METADATA_PREFETCH_START track=${item.position} strategy=${activeRoute.strategyId} url=${item.url}")
+                    AppLogger.i(TAG, "SC_PLAYLIST_METADATA_PREFETCH_START track=${item.position} strategy=${DownloadDiagnostics.safeLabel(activeRoute.strategyId)} host=${DownloadDiagnostics.safeHost(item.url)}")
                         fetchPrefetchMetadata(context, item, activeRoute)
                     }
                 },
                 onSuccess = { result ->
-                    prefetchSessionRoute = result.route
-                    emitQueue(onQueueUpdate, items.map { if (it.url == item.url) it.copy(metadataState = TrackQueueState.READY_METADATA, metadata = result.metadata) else it })
+                    if (generation == currentPrefetchGeneration) {
+                        prefetchSessionRoute = result.route
+                        emitQueue(onQueueUpdate, items.map { if (it.url == item.url) it.copy(metadataState = TrackQueueState.READY_METADATA, metadata = result.metadata) else it })
+                    }
                 },
                 onFailure = { failure ->
-                    AppLogger.w(TAG, "SC_PLAYLIST_METADATA_PREFETCH_FAILED track=${item.position} reason=${failure.message.orEmpty()}")
+                    if (generation == currentPrefetchGeneration) {
+                        AppLogger.w(TAG, "SC_PLAYLIST_METADATA_PREFETCH_FAILED track=${item.position} failure=${DownloadDiagnostics.failureSummary(failure)}")
+                    }
                 },
             )
         }
     }
 
+    private data class PrefetchKey(val generation: Long, val url: String)
     private data class MetadataRoute(val metadata: SoundCloudMetadata, val route: ActiveRoute)
     private data class PrefetchMetadataRoute(val metadata: SoundCloudMetadata, val route: ActiveRoute)
 
@@ -654,23 +732,30 @@ object PlaylistDownloadOrchestrator {
         item: TrackQueueItem,
         strategyId: String,
         proxyUrl: String?,
+        generation: Long,
     ): MetadataRoute {
         val currentRoute = ActiveRoute(strategyId, proxyUrl)
-        AppLogger.i(TAG, "SC_TRACK_METADATA_REQUEST id=${item.url} url=${item.url} title=\"${item.metadata?.title ?: item.title.orEmpty()}\"")
-        metadataPrefetch.cached(item.url)?.let { return MetadataRoute(it.metadata, it.route) }
-        metadataPrefetch.inFlight(item.url)?.join()
-        metadataPrefetch.cached(item.url)?.let { return MetadataRoute(it.metadata, it.route) }
+        AppLogger.i(TAG, "SC_TRACK_METADATA_REQUEST host=${DownloadDiagnostics.safeHost(item.url)}")
+        val key = PrefetchKey(generation, item.url)
+        metadataPrefetch.cached(key)?.let { return MetadataRoute(it.metadata, it.route) }
+        val prefetchWait = metadataPrefetch.awaitOrCancel(key, CURRENT_PREFETCH_WAIT_MS, PREFETCH_CANCEL_TIMEOUT_MS)
+        if (prefetchWait == PrefetchAwaitResult.STILL_RUNNING) {
+            throw SoundCloudException(SoundCloudError.Extraction("metadata prefetch did not stop before current track deadline"))
+        }
+        if (prefetchWait != PrefetchAwaitResult.NOT_RUNNING) {
+            metadataPrefetch.cached(key)?.let { return MetadataRoute(it.metadata, it.route) }
+        }
 
         val metadata = try {
             withTimeoutOrNull(METADATA_TIMEOUT_MS) {
                 SoundCloudProvider.fetchMetadata(context, item.url, proxyUrl, routeName = strategyId, strategyId = strategyId)
             } ?: throw SoundCloudException(SoundCloudError.Extraction("metadata timeout"))
         } catch (t: Throwable) {
-            AppLogger.w(TAG, "SC_TRACK_METADATA_FAILED id=${item.url} title=\"${item.title.orEmpty()}\" reason=${t.message.orEmpty()}")
+            AppLogger.w(TAG, "SC_TRACK_METADATA_FAILED host=${DownloadDiagnostics.safeHost(item.url)} failure=${DownloadDiagnostics.failureSummary(t)}")
             throw t
         }
-        AppLogger.i(TAG, "SC_TRACK_METADATA_SUCCESS id=${item.url} title=\"${metadata.title}\" artwork_present=${!metadata.thumbnailUrl.isNullOrBlank()} duration=${metadata.durationSeconds}")
-        metadataPrefetch.cache(item.url, PrefetchMetadataRoute(metadata, currentRoute))
+        AppLogger.i(TAG, "SC_TRACK_METADATA_SUCCESS host=${DownloadDiagnostics.safeHost(item.url)} artwork_present=${!metadata.thumbnailUrl.isNullOrBlank()} duration=${metadata.durationSeconds}")
+        metadataPrefetch.cache(key, PrefetchMetadataRoute(metadata, currentRoute))
         return MetadataRoute(metadata, currentRoute)
     }
 
@@ -686,7 +771,7 @@ object PlaylistDownloadOrchestrator {
             NetworkRouteManager.activateRouteForDownload(context)
         }
         val proxy = route.proxyUrl ?: engine.proxyEndpoint()?.toSocks5Url() ?: "socks5h://127.0.0.1:10800"
-        AppLogger.i(TAG, "SC_PLAYLIST_BYEDPI_READY proxy=$proxy")
+        AppLogger.i(TAG, "SC_PLAYLIST_BYEDPI_READY proxyConfigured=${proxy.isNotBlank()} proxyHost=${DownloadDiagnostics.safeHost(proxy)}")
         return ActiveRoute(route.strategyId.ifBlank { "BYEDPI_SC_01" }, proxy)
     }
 
@@ -700,7 +785,7 @@ object PlaylistDownloadOrchestrator {
                 if (t is CancellationException || t is InterruptedException) throw t
                 last = t
                 if (attempt < attempts - 1 && NetworkRetryPolicy.shouldRetryOnSameRoute(t)) {
-                    AppLogger.w(TAG, "SC_DOWNLOAD_RETRY attempt=${attempt + 1} label=$label reason=${t.message}")
+                    AppLogger.w(TAG, "SC_DOWNLOAD_RETRY attempt=${attempt + 1} host=${DownloadDiagnostics.safeHost(label)} failure=${DownloadDiagnostics.failureSummary(t)}")
                     delay(750L * (attempt + 1))
                 } else {
                     throw t

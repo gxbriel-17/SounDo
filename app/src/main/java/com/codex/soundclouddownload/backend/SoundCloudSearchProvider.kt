@@ -46,7 +46,7 @@ object SoundCloudSearchProvider {
         var lastError: Throwable? = null
         val deadline = System.currentTimeMillis() + FALLBACK_BUDGET_MS
 
-        AppLogger.i(TAG, "SC_ROUTE_OPERATION type=SEARCH profile=$profileId pool_size=${orderedPool.size} query=\"$query\"")
+        AppLogger.i(TAG, "SC_ROUTE_OPERATION type=SEARCH pool_size=${orderedPool.size} queryPresent=${query.isNotBlank()}")
 
         for (strategy in orderedPool) {
             if (strategy.id in tried) continue
@@ -57,12 +57,12 @@ object SoundCloudSearchProvider {
             tried += strategy.id
             repo.markFingerprintTested(profileId, strategy.fingerprint)
 
-            AppLogger.i(TAG, "SC_ROUTE_ATTEMPT id=${strategy.id} fingerprint=${strategy.fingerprint}")
+            AppLogger.i(TAG, "SC_ROUTE_ATTEMPT route=${DownloadDiagnostics.safeLabel(strategy.id)} fingerprintPresent=${strategy.fingerprint.isNotBlank()}")
             val route = try {
                 NetworkRouteManager.activateRouteForStrategy(context, strategy.id)
             } catch (e: Throwable) {
                 if (e is CancellationException || e is InterruptedException) throw e
-                AppLogger.w(TAG, "SC_ROUTE_FAIL id=${strategy.id} reason=${e.message}")
+                AppLogger.w(TAG, "SC_ROUTE_FAIL route=${DownloadDiagnostics.safeLabel(strategy.id)} failure=${DownloadDiagnostics.failureSummary(e)}")
                 lastError = e
                 null
             } ?: continue
@@ -75,7 +75,7 @@ object SoundCloudSearchProvider {
                 val probe = SoundCloudProbe.probeSoundCloudTls(strategy.id, route.proxyUrl, timeoutMs = probeTimeout)
                 if (!probe.isTransportSuccess) {
                     RouteCacheManager.recordFailure(context, strategy.id, SoundCloudCapability.SEARCH)
-                    AppLogger.i(TAG, "SC_ROUTE_FAIL id=${strategy.id} probe_failed=${probe.error?.message}")
+                    AppLogger.i(TAG, "SC_ROUTE_FAIL route=${DownloadDiagnostics.safeLabel(strategy.id)} probeFailed=${probe.error != null} failure=${probe.error?.let { DownloadDiagnostics.failureSummary(it) } ?: "unknown"}")
                     lastError = probe.error ?: SoundCloudException(SoundCloudError.Extraction("Вариант подключения не прошёл проверку"))
                     continue
                 }
@@ -91,13 +91,13 @@ object SoundCloudSearchProvider {
                     latencyMs = opDuration,
                     capability = SoundCloudCapability.SEARCH,
                 )
-                AppLogger.i(TAG, "SC_ROUTE_SUCCESS id=${strategy.id} latency=${opDuration}ms results=${results.size}")
-                AppLogger.i(TAG, "SC_ROUTE_SAVE_VALIDATED id=${strategy.id} profile=$profileId")
+                AppLogger.i(TAG, "SC_ROUTE_SUCCESS route=${DownloadDiagnostics.safeLabel(strategy.id)} latency=${opDuration}ms results=${results.size}")
+                AppLogger.i(TAG, "SC_ROUTE_SAVE_VALIDATED route=${DownloadDiagnostics.safeLabel(strategy.id)} profileValidated=true")
                 return@withContext results
             } catch (t: Throwable) {
                 if (t is CancellationException || t is InterruptedException) throw t
                 if (NetworkErrorClassifier.isContentError(t)) {
-                    AppLogger.i(TAG, "SC_ROUTE_CONTENT_ERROR no_fallback strategy=${strategy.id} reason=${t.message}")
+                    AppLogger.i(TAG, "SC_ROUTE_CONTENT_ERROR no_fallback route=${DownloadDiagnostics.safeLabel(strategy.id)} failure=${DownloadDiagnostics.failureSummary(t)}")
                     throw t
                 }
                 if (!com.gxbriel.soundo.network.NetworkRetryPolicy.shouldTryAnotherRoute(t)) throw t
@@ -105,7 +105,7 @@ object SoundCloudSearchProvider {
                 RouteCacheManager.recordFailure(context, strategy.id, SoundCloudCapability.SEARCH)
                 AppLogger.i(
                     TAG,
-                    "SC_ROUTE_FAIL id=${strategy.id} latency=${opDuration}ms type=${NetworkErrorClassifier.classify(t).name} reason=${t.message}"
+                    "SC_ROUTE_FAIL route=${DownloadDiagnostics.safeLabel(strategy.id)} latency=${opDuration}ms type=${NetworkErrorClassifier.classify(t).name} failure=${DownloadDiagnostics.failureSummary(t)}"
                 )
                 lastError = t
             }

@@ -62,7 +62,7 @@ object SoundCloudResolver {
             ?.build()
             ?: throw IllegalStateException("Invalid api-v2 resolve URL")
 
-        AppLogger.i(TAG, "SC_RESOLVE_START url=$cleanUrl")
+        AppLogger.i(TAG, "SC_RESOLVE_START host=${DownloadDiagnostics.safeHost(cleanUrl)}")
         AppLogger.i(TAG, "SC_RESOLVE_HOST host=api-v2.soundcloud.com")
         AppLogger.i(TAG, "SC_RESOLVE_METHOD method=api-v2")
 
@@ -181,7 +181,7 @@ object SoundCloudResolver {
                         }
                     }
                 } catch (t: Throwable) {
-                    AppLogger.w(TAG, "SC_PLAYLIST_BATCH_FETCH_FAILED chunk_size=${chunk.size} reason=${t.message}")
+                    AppLogger.w(TAG, "SC_PLAYLIST_BATCH_FETCH_FAILED chunk_size=${chunk.size} failure=${DownloadDiagnostics.failureSummary(t)}")
                 }
             }
         }
@@ -220,7 +220,7 @@ object SoundCloudResolver {
 
         AppLogger.i(
             TAG,
-            "SC_RESOLVE_PLAYLIST_COMPLETE title=\"$title\" total_entries=${entries.size} registered_in_cache=${parsedTracks.size} artwork_present=${!playlistArtworkUrl.isNullOrBlank()}"
+            "SC_RESOLVE_PLAYLIST_COMPLETE total_entries=${entries.size} registered_in_cache=${parsedTracks.size} artwork_present=${!playlistArtworkUrl.isNullOrBlank()}"
         )
 
         val finalArtwork = playlistArtworkUrl ?: entries.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl

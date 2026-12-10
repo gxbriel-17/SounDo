@@ -86,23 +86,44 @@ internal class WaveformPcmAccumulator(
             var bSumSq = sumSq[bucket]
             var bSamples = sampleCounts[bucket]
 
-            for (f in frameIndex until rangeEnd) {
-                var frameOffset = basePos + f * frameBytes
-                var frameValid = false
-                for (ch in 0 until channelCount) {
-                    val sample = readNormalizedSample(dup, frameOffset, pcmEncoding)
-                    frameOffset += bytesPerSample
-                    if (sample.isFinite()) {
-                        val absSample = abs(sample).coerceAtMost(1f)
-                        if (absSample > bPeak) bPeak = absSample
-                        val d = absSample.toDouble()
-                        bSumSq += d * d
-                        bSamples++
-                        frameValid = true
-                    }
+            if (pcmEncoding == AudioFormat.ENCODING_PCM_16BIT) {
+                var maxAbsInt = 0
+                var sumSqInt = 0L
+                val startByte = basePos + frameIndex * frameBytes
+                val endByte = basePos + rangeEnd * frameBytes
+                var pos = startByte
+                while (pos < endByte) {
+                    val s = dup.getShort(pos).toInt()
+                    val absInt = if (s < 0) -s else s
+                    if (absInt > maxAbsInt) maxAbsInt = absInt
+                    sumSqInt += absInt.toLong() * absInt.toLong()
+                    pos += 2
                 }
-                if (frameValid) {
-                    validFrameCount++
+                val blockPeak = (maxAbsInt / 32_768f).coerceAtMost(1f)
+                if (blockPeak > bPeak) bPeak = blockPeak
+                bSumSq += sumSqInt.toDouble() * INV_PCM16_SQ
+                val framesInRange = (rangeEnd - frameIndex).toLong()
+                bSamples += framesInRange * channelCount.toLong()
+                validFrameCount += framesInRange
+            } else {
+                for (f in frameIndex until rangeEnd) {
+                    var frameOffset = basePos + f * frameBytes
+                    var frameValid = false
+                    for (ch in 0 until channelCount) {
+                        val sample = readNormalizedSample(dup, frameOffset, pcmEncoding)
+                        frameOffset += bytesPerSample
+                        if (sample.isFinite()) {
+                            val absSample = abs(sample).coerceAtMost(1f)
+                            if (absSample > bPeak) bPeak = absSample
+                            val d = absSample.toDouble()
+                            bSumSq += d * d
+                            bSamples++
+                            frameValid = true
+                        }
+                    }
+                    if (frameValid) {
+                        validFrameCount++
+                    }
                 }
             }
 
@@ -153,6 +174,7 @@ internal class WaveformPcmAccumulator(
         const val DISPLAY_BARS = 256
         const val PCM_24BIT_PACKED = 21
         const val PCM_32BIT = 22
+        private const val INV_PCM16_SQ = 1.0 / (32_768.0 * 32_768.0)
 
         fun bytesPerSample(pcmEncoding: Int): Int = when (pcmEncoding) {
             AudioFormat.ENCODING_PCM_8BIT -> 1

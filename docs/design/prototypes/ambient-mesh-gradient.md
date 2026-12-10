@@ -185,7 +185,7 @@ drawWithCache хранит Brush/геометрию, а не гарантиро�
 - Не применять blur к LazyColumn, nav, тексту, обложкам и всему экрану. Не использовать saveLayer/полноэкранный offscreen без обоснования. Один RGBA-буфер 1080×2400 — примерно 9.9 MiB без накладных расходов; несколько слоёв быстро увеличивают память. Не обещать нулевую нагрузку GPU.
 - Фон не подписывается на playback position, download progress, provider responses. Никакой новой работы на каждый элемент выдачи. Не трогать Room, MediaStore, файлы музыки, настройки, package/signing. #12 — сохранность данных при обновлении обязательна.
 - Проверить Android 7+ без API 31/33-only эффектов; разные DPI, малые/высокие экраны, планшет, landscape, IME, mini-player, release ads, Dark/Light/Mint, RU/EN, accessibility.
-- Свериться с GXBRIEL-Android-Quality-Kit-v4.0 и AGENTS.md; device actions только в согласованном scope.
+- Свериться с GXBRIEL-Android-Quality-Kit-v5.0 и AGENTS.md; device actions только в согласованном scope.
 
 ## 7. Проверки перед production
 

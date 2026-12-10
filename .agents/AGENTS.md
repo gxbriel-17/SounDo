@@ -2,7 +2,7 @@
 
 ## Performance and device safety
 
-The root `AGENTS.md` takes precedence for device access and user-data protection. For issue #48, use only `GXBRIEL-Android-Quality-Kit-v4.0/config/soundo-quality.json` and the isolated `com.gxbriel.soundo.benchmark` target. A connected benchmark must use an explicitly approved serial and an approval record bound to the exact benchmark APK SHA-256. Never install, clear, uninstall, restore, or benchmark the production package `com.gxbriel.soundo` on a data-bearing installation. Keep the checked-in device freeze enabled unless the owner explicitly approves a specific run; approval does not authorize later runs with a different APK or device.
+The root `AGENTS.md` takes precedence for device access and user-data protection. For issue #48, use only `GXBRIEL-Android-Quality-Kit-v5.0/config/soundo-quality.json` and the isolated `com.gxbriel.soundo.benchmark` target. Root AGENTS.md §6.2 permits routine, non-destructive QA on owner-provided ADB-authorized phones and emulators without per-run or APK-hash approval. Check `adb devices -l`, select the exact serial with status `device`, and use that serial for connected commands. Never clear, uninstall, restore, or benchmark the production package `com.gxbriel.soundo` on a data-bearing installation; honor any explicit owner freeze.
 
 Performance evidence must include the exact app commit and APK hash, device model/API/ABI, active refresh rate, fixture/scenario, compilation mode, iteration count, thermal/power context, and raw Macrobenchmark/trace outputs. No synthetic data, idle FPS, source scan, or debug build is a performance pass. Waveform performance and UI remain in `armora-alebarda`'s assigned workstream; coordinate before adding waveform journeys.
 

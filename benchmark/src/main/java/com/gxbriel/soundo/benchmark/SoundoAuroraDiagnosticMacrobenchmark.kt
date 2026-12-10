@@ -97,6 +97,7 @@ class SoundoAuroraDiagnosticMacrobenchmark {
         // The app has a continuous aurora animation, so global UI idleness never occurs.
         // Wait only through the tab transition that this benchmark is measuring.
         SystemClock.sleep(TAB_TRANSITION_SETTLE_MS)
+        device.dismissAudioLibraryRationaleIfShown()
     }
 
     private fun cacheNavigationCenter(index: Int, russian: String, english: String) {

@@ -31,3 +31,10 @@ internal fun UiDevice.denyRuntimePermissionDialogsIfShown() {
         wait(Until.gone(googleDenyButton), 1_000)
     }
 }
+
+/** Close the app's audio-library rationale without granting access to personal media. */
+internal fun UiDevice.dismissAudioLibraryRationaleIfShown() {
+    val later = wait(Until.findObject(By.text("Позже")), 1_000)
+        ?: wait(Until.findObject(By.text("Later")), 250)
+    later?.click()
+}

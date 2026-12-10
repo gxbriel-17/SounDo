@@ -151,4 +151,40 @@ class SoundCloudNativePipelineTest {
         assertEquals("https://api-v2.soundcloud.com/progressive_mp3", best.url)
         assertEquals("progressive", best.format.protocol)
     }
+
+    @Test
+    fun previewOnlyTranscodingsAreNeverSelected() {
+        val preview = SoundCloudTranscoding(
+            url = "https://api-v2.soundcloud.com/media/test/preview/stream/hls",
+            preset = "preview_mp3",
+            snipped = true,
+            format = SoundCloudTranscodingFormat("hls", "audio/mpeg"),
+        )
+        val media = SoundCloudMedia(transcodings = listOf(preview))
+
+        assertNull(SoundCloudTranscodingSelector.selectBest(media))
+        assertNull(SoundCloudTranscodingSelector.selectMatching(media, preview.url))
+    }
+
+    @Test
+    fun previewFormatsAreNotExposedAsDownloadChoices() {
+        val track = SoundCloudSearchTrack(
+            id = "preview-only",
+            title = "Preview",
+            canonicalUrl = "https://soundcloud.com/artist/preview",
+            durationMs = 215_000L,
+            media = SoundCloudMedia(
+                transcodings = listOf(
+                    SoundCloudTranscoding(
+                        url = "https://api-v2.soundcloud.com/media/test/preview/stream/hls",
+                        preset = "preview_mp3",
+                        snipped = true,
+                        format = SoundCloudTranscodingFormat("hls", "audio/mpeg"),
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(SoundCloudTrackRegistry.toSoundCloudMetadata(track).formats.isEmpty())
+    }
 }

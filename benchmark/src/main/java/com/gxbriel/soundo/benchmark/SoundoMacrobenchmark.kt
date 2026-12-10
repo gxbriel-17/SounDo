@@ -215,6 +215,7 @@ class SoundoMacrobenchmark {
         )
         if (taggedItem != null) {
             clickNavigationItem(taggedItem)
+            device.dismissAudioLibraryRationaleIfShown()
             device.waitForIdle(UI_TIMEOUT_MS)
             return
         }
@@ -235,6 +236,7 @@ class SoundoMacrobenchmark {
             device.wait(Until.findObject(selector), UI_TIMEOUT_MS)
         }
         clickNavigationItem(checkNotNull(item) { "Navigation item not found: nav_tab_$index ($russian / $english)" })
+        device.dismissAudioLibraryRationaleIfShown()
         device.waitForIdle(UI_TIMEOUT_MS)
     }
 

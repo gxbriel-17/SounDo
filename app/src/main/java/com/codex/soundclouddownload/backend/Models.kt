@@ -170,6 +170,7 @@ data class PlaylistQueue(
     val artworkUrl: String? = null,
     val items: List<TrackQueueItem>,
     val route: com.gxbriel.soundo.network.ActiveRoute? = null,
+    val prefetchGeneration: Long = 0L,
 )
 
 enum class DownloadStatus {

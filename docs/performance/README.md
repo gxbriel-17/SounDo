@@ -30,27 +30,27 @@ Build the isolated app and the instrumentation APK without installing anything:
 ./gradlew :app:assembleBenchmark :benchmark:assembleBenchmarkBenchmark --no-configuration-cache
 ```
 
-Generate the profile on an explicitly approved Android 13+ physical device. Set both the ADB serial and Gradle serial so the connected task is limited to that device; this task targets only the `.benchmark` package and its instrumentation APK:
+Generate the profile on an owner-provided ADB-authorized Android 13+ physical device. Check `adb devices -l` and set both the ADB serial and Gradle serial so the connected task is limited to that device; this task targets only the `.benchmark` package and its instrumentation APK:
 
 ```powershell
-$env:ANDROID_SERIAL = "<approved-serial>"
+$env:ANDROID_SERIAL = "<exact-serial>"
 ./gradlew :benchmark:collectNonMinifiedBenchmarkBaselineProfile `
-  --project-prop 'android.injected.device.serial=<approved-serial>' `
+  --project-prop 'android.injected.device.serial=<exact-serial>' `
   --no-configuration-cache
 ```
 
 The checked-in app profile is the first-party rule extract at `app/src/main/baseline-prof.txt`. Profile generation writes raw output under `benchmark/build/outputs/connected_android_test_additional_output/`; inspect and update the source profile deliberately after a new capture.
 
-Run the Macrobenchmark suite with the same explicit serial:
+Run the Macrobenchmark suite with the same selected serial:
 
 ```powershell
-$env:ANDROID_SERIAL = "<approved-serial>"
+$env:ANDROID_SERIAL = "<exact-serial>"
 ./gradlew :benchmark:connectedBenchmarkBenchmarkAndroidTest `
-  --project-prop 'android.injected.device.serial=<approved-serial>' `
+  --project-prop 'android.injected.device.serial=<exact-serial>' `
   --no-configuration-cache
 ```
 
-Before device runs, build the benchmark APK, record its SHA-256, and make an approval record bound to that exact hash and serial. Keep `device_frozen: true` in the checked-in config; do not make device authorization permanent. Never target `com.gxbriel.soundo` with benchmark install, uninstall, clear-data, or restore operations. Do not use a connected task against the production package or a user-data installation.
+Root AGENTS.md §6.2 permanently permits routine, non-destructive QA on owner-provided ADB-authorized phones and emulators. No per-run approval, backup, or APK-hash authorization is required. Run `adb devices -l`, select the exact connected serial with status `device`, and pass it to every ADB/Gradle connected command. Record the APK SHA-256 as reproducibility evidence. Keep serials and personal data out of public reports. The project config sets `device_frozen: false`; honor any later explicit owner freeze. Keep the benchmark package isolated from `com.gxbriel.soundo`; never clear, replace, or restore a production install or user data.
 
 Macrobenchmark produces per-iteration metrics and traces under `benchmark/build/outputs/connected_android_test_additional_output/` and test reports under the module build directory. Preserve unmodified raw artifacts locally; before attaching anything to GitHub, remove personal identifiers and inspect trace metadata. Record exact device model/API/ABI, active refresh rate, brightness, thermal/power state, language/theme, app commit and APK hash, scenario version, compilation mode, iteration count, and any excluded iterations.
 
@@ -59,12 +59,12 @@ The benchmark fixture explicitly denies `READ_MEDIA_AUDIO` to its isolated packa
 
 ## Quality Kit
 
-Use the single project config at [`GXBRIEL-Android-Quality-Kit-v4.0/config/soundo-quality.json`](../../GXBRIEL-Android-Quality-Kit-v4.0/config/soundo-quality.json). The generic `android-quality.json` remains an upstream/example config and must not be used for SounDo. The project config intentionally has no performance budgets yet and keeps the device frozen by default.
+Use the single project config at [`GXBRIEL-Android-Quality-Kit-v5.0/config/soundo-quality.json`](../../GXBRIEL-Android-Quality-Kit-v5.0/config/soundo-quality.json). The generic `android-quality.json` remains an upstream/example config and must not be used for SounDo. The project config intentionally has no performance budgets and allows routine non-destructive QA under root AGENTS.md §6.2. Select an exact connected serial and use the isolated benchmark package. The Quality Kit's generic device defaults do not override the SounDo root AGENTS.md.
 
 Validate the project config as JSON before using it. `config-audit` is for comparing two independently maintained configs (for example, two host copies), not a one-file self-test. Useful offline source scan:
 
 ```powershell
-python GXBRIEL-Android-Quality-Kit-v4.0/tools/android-quality/quality4.py source . --out $env:TEMP/soundo-source.json
+python GXBRIEL-Android-Quality-Kit-v5.0/tools/android-quality/quality4.py source . --out $env:TEMP/soundo-source.json
 ```
 
 Source scan output is heuristic only. Synthetic Kit examples are not device evidence. Do not run `connected` tasks through the Quality Kit build runner.
