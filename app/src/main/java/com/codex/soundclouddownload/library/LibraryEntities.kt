@@ -42,7 +42,7 @@ object TrackOrigin {
     fun canDeleteFile(origin: String): Boolean = origin == SOUNDO_DOWNLOAD
 }
 
-data class TrackUpdateStamp(val id: String, val updatedAt: Long)
+data class TrackUpdateStamp(val id: String, val updatedAt: Long, val origin: String)
 
 @Immutable
 data class TrackUiModel(

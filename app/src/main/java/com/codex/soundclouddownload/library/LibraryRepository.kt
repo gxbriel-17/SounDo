@@ -686,13 +686,9 @@ object LibraryRepository {
                 libraryDao.getTracks()
             }
             val existingById = existingTracks.associateBy { it.id }
-            val existingByIdentity = existingTracks
-                .filter { !it.artworkUrl.isNullOrBlank() || !it.localArtworkUri.isNullOrBlank() || !it.sourceUrl.isNullOrBlank() }
-                .associateBy { identityKey(it.title, it.artist) }
             val tracks: List<TrackEntity> = files.map { saved: SavedAudioFile ->
                 val base = saved.toTrackEntity(localArtworkUri = null)
                 val existing = existingById[base.id]
-                val identityMatch = existingByIdentity[identityKey(base.title, base.artist)]
                 val effectiveDuration = if (base.durationMs > 0L) {
                     base.durationMs
                 } else {
@@ -700,10 +696,10 @@ object LibraryRepository {
                 }
                 base.copy(
                     durationMs = effectiveDuration,
-                    artworkUrl = base.artworkUrl ?: existing?.artworkUrl ?: identityMatch?.artworkUrl,
-                    localArtworkUri = existing?.localArtworkUri ?: identityMatch?.localArtworkUri,
-                    sourceUrl = existing?.sourceUrl ?: identityMatch?.sourceUrl,
-                    soundcloudId = existing?.soundcloudId ?: identityMatch?.soundcloudId,
+                    artworkUrl = base.artworkUrl ?: existing?.artworkUrl,
+                    localArtworkUri = existing?.localArtworkUri,
+                    sourceUrl = existing?.sourceUrl,
+                    soundcloudId = existing?.soundcloudId,
                     origin = existing?.origin ?: TrackOrigin.UNKNOWN,
                 )
             }
@@ -725,7 +721,9 @@ object LibraryRepository {
             }
             val currentIds = tracks.map { it.id }.toSet()
             val idsToDelete = tracksMissingFromStorageScan(
-                existingTrackUpdatedAt = existingTracks.associate { it.id to it.updatedAt },
+                existingTrackUpdatedAt = existingTracks
+                    .filter { TrackOrigin.canDeleteFile(it.origin) }
+                    .associate { it.id to it.updatedAt },
                 scannedTrackIds = currentIds,
                 scanComplete = scan.isComplete,
                 scanStartedAtMs = scanStartedAtMs,
