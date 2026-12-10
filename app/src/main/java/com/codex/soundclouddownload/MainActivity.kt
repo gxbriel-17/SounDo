@@ -3169,7 +3169,7 @@ private fun LibraryScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().testTag("library_scroll_list"),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = SoundoSpacing.outerHorizontal,
                 top = SoundoSpacing.headerTopGap,
@@ -3183,7 +3183,6 @@ private fun LibraryScreen(
                 contentType = "library_sticky_header",
             ) {
                 SoundoHeroHeader(
-                    modifier = Modifier.testTag("library_sticky_header"),
                     onSettingsClick = onSettingsClick,
                     title = stringResource(R.string.library),
                     isProActive = isProActive,
