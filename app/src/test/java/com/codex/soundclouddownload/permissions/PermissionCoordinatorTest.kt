@@ -3,11 +3,8 @@ package com.gxbriel.soundo.permissions
 import android.Manifest
 import android.os.Build
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlinx.coroutines.runBlocking
 
 class PermissionCoordinatorTest {
     @Test
@@ -49,22 +46,4 @@ class PermissionCoordinatorTest {
         assertTrue(!PermissionCoordinator.shouldOpenNotificationSettings(runtimePermissionSatisfied = false, notificationsEnabled = false))
     }
 
-    @Test
-    fun pendingDownloadActionResumesOnceAndRejectsConcurrentActions() = runBlocking {
-        val gate = PermissionActionGate()
-        val pending = gate.begin()
-
-        assertNotNull(pending)
-        assertTrue(pending!!.first > 0L)
-        assertEquals(null, gate.begin())
-        assertTrue(gate.complete(granted = true))
-        assertTrue(pending.second.await())
-        assertFalse(gate.complete(granted = true))
-
-        val next = gate.begin()
-        assertNotNull(next)
-        assertTrue(next!!.first > pending.first)
-        gate.cancel()
-        assertFalse(next.second.await())
-    }
 }

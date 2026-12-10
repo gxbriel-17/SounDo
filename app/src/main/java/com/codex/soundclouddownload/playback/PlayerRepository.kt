@@ -325,16 +325,14 @@ object PlayerRepository {
         if (queue.isEmpty() || player.mediaItemCount == 0) return null
         val context = appContextRef ?: return null
         val index = player.currentMediaItemIndex.coerceAtLeast(0)
-        val currentTrack = queue.getOrNull(index)
-        val originalIndex = currentTrack?.let { track ->
-            originalQueue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 }
-        } ?: index
+        val savedQueue = originalQueue.ifEmpty { queue }
+        val savedIndex = alignedQueueOccurrenceIndex(queue, savedQueue, index) { it.id } ?: return null
         return enqueueDurablePersistence(
             QueuePersistenceRequest(
                 context = context,
-                tracks = originalQueue.ifEmpty { queue },
+                tracks = savedQueue,
                 writeQueue = true,
-                index = originalIndex,
+                index = savedIndex,
                 positionMs = player.currentPosition.coerceAtLeast(0L),
                 writeCursor = true,
                 shuffleEnabled = shuffleEnabled,
@@ -827,9 +825,10 @@ object PlayerRepository {
             val track = queue.getOrNull(index)
             val trackChanged = track?.id != _state.value.currentTrack?.id || index != _state.value.currentIndex
             if (track != null && trackChanged) {
-                val originalIndex = originalQueue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: index
                 val currentPos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
-                persistQueue(null, originalIndex, currentPos, force = true)
+                val savedQueue = originalQueue.ifEmpty { queue }
+                val savedIndex = alignedQueueOccurrenceIndex(queue, savedQueue, index) { it.id }
+                if (savedIndex != null) persistQueue(null, savedIndex, currentPos, force = true)
             }
             val isPlaying = isPlaybackActive(player)
             val posMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
@@ -1068,11 +1067,12 @@ object PlayerRepository {
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastProgressPersistElapsedMs < 5_000L) return
 
-        val originalIndex = originalQueue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: index
+        val savedQueue = originalQueue.ifEmpty { queue }
+        val savedIndex = alignedQueueOccurrenceIndex(queue, savedQueue, index) { it.id } ?: return
         enqueuePersistence(
             QueuePersistenceRequest(
                 context = context,
-                index = originalIndex,
+                index = savedIndex,
                 positionMs = positionMs.coerceAtLeast(0L),
                 writeCursor = true,
             ),

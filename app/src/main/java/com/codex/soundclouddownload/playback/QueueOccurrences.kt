@@ -14,3 +14,14 @@ internal fun <T> moveQueueOccurrence(items: List<T>, fromIndex: Int, toIndex: In
     mutable.add(toIndex, mutable.removeAt(fromIndex))
     return mutable
 }
+
+/** Returns the saved cursor only when both queue views still refer to the same occurrence at that index. */
+internal fun <T> alignedQueueOccurrenceIndex(
+    activeQueue: List<T>,
+    savedQueue: List<T>,
+    index: Int,
+    idOf: (T) -> String,
+): Int? {
+    if (index !in activeQueue.indices || index !in savedQueue.indices) return null
+    return index.takeIf { idOf(activeQueue[index]) == idOf(savedQueue[index]) }
+}
