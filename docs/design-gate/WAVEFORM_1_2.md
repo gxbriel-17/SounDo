@@ -1,6 +1,6 @@
 # Waveform 1.2 — approved direction
 
-**Decision:** armora-alebarda approved variant 01, separate bars, on 2026-12-07. The waveform uses the orange played section, a muted unplayed section, a restrained mirrored reflection, and a visible position cursor.
+**Historical decision:** armora-alebarda approved variant 01, separate bars, on 2026-12-07. Since 2026-12-10, gxbriel-17 owns all waveform work; his agents may implement and visually validate changes under current AGENTS.md §3.1 without Anya's approval. The waveform uses the orange played section, a muted unplayed section, a restrained mirrored reflection, and a visible position cursor.
 
 ## Reference data and preview
 
