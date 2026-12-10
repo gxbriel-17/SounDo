@@ -54,7 +54,7 @@ Root AGENTS.md §6.2 permanently permits routine, non-destructive QA on owner-pr
 
 Macrobenchmark produces per-iteration metrics and traces under `benchmark/build/outputs/connected_android_test_additional_output/` and test reports under the module build directory. Preserve unmodified raw artifacts locally; before attaching anything to GitHub, remove personal identifiers and inspect trace metadata. Record exact device model/API/ABI, active refresh rate, brightness, thermal/power state, language/theme, app commit and APK hash, scenario version, compilation mode, iteration count, and any excluded iterations.
 
-The initial navigation case is a smoke-sized CUJ and the app's newly isolated library is empty. It does **not** substitute for the issue's populated-library, search-results, player morph, queue, settings/theme, long-session, audio-underrun, or waveform cases. The waveform implementation remains owned by `armora-alebarda`; extend the benchmark only after coordinating the stable waveform contract and fixture.
+The initial navigation case is a smoke-sized CUJ and the app's newly isolated library is empty. It does **not** substitute for the issue's populated-library, search-results, player morph, queue, settings/theme, long-session, audio-underrun, or waveform cases. The waveform implementation is owned by `gxbriel-17`; his agents may extend the benchmark using the stable waveform contract and fixture, coordinating concurrent edits.
 The benchmark fixture explicitly denies `READ_MEDIA_AUDIO` to its isolated package and dismisses any first-run permission dialog by denying it. This prevents the profile run from reading files from the connected phone's personal audio library.
 
 ## Quality Kit
