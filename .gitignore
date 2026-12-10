@@ -33,9 +33,6 @@ hs_err_pid*.log
 
 # Device UI dumps, screenshots, and ad-hoc QA artifacts
 *.png
-# Keep authored product images and approved design references versionable.
-!docs/design/references/**/*.png
-!docs/design/mockups/**/*.png
 *.db
 ui_*.xml
 device_*.xml
@@ -64,5 +61,7 @@ execute_*.py
 !app/src/**/res/**/*.png
 !app/src/**/res/**/*.xml
 # Keep approved design assets narrow: avoid tracking arbitrary QA captures.
+!docs/design/references/**/*.png
+!docs/design/mockups/**/*.png
 !docs/design/references/**/*.xml
 !docs/design/mockups/**/*.xml
