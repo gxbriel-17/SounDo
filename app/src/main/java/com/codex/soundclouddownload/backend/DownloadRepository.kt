@@ -115,7 +115,7 @@ object DownloadRepository {
                     val isRutube = RutubeProvider.isRutubeUrl(result.canonicalUrl)
                     val isHitmo = result.source == SearchSource.HITMO ||
                         com.gxbriel.soundo.backend.hitmo.HitmoProvider.isHitmoUrl(result.canonicalUrl)
-                    val metadata: SoundCloudMetadata = if (isRutube) {
+                    val resolvedMetadata: SoundCloudMetadata = if (isRutube) {
                         RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                     } else if (isHitmo) {
                         com.gxbriel.soundo.backend.hitmo.HitmoProvider.fetchMetadata(context, result.canonicalUrl)
@@ -134,6 +134,15 @@ object DownloadRepository {
                             alreadyTried = mutableSetOf(),
                         ).first
                     }
+
+                    // Search knows the catalog duration, while a provider URL may resolve to a preview.
+                    // Keep the search duration as a lower bound so a preview cannot validate as complete audio.
+                    val metadata = resolvedMetadata.copy(
+                        durationSeconds = maxOf(
+                            resolvedMetadata.durationSeconds,
+                            ((result.durationMs ?: 0L) / 1000L).toInt(),
+                        ),
+                    )
 
                     // Duplicate check
                     val duplicate = withContext(Dispatchers.IO) {
