@@ -145,9 +145,7 @@ object DownloadRepository {
                     )
 
                     // Duplicate check
-                    val duplicate = withContext(Dispatchers.IO) {
-                        LibraryRepository.findDownloadedResult(context, metadata)
-                    }
+                    val duplicate = findVerifiedDuplicate(context, metadata)
 
                     if (duplicate != null) {
                         AppLogger.i(TAG, "QUICK_DOWNLOAD_DUPLICATE_SKIPPED existing=true")
@@ -512,9 +510,7 @@ object DownloadRepository {
             }
 
             try {
-                val duplicate = withContext(Dispatchers.IO) {
-                    LibraryRepository.findDownloadedResult(context, metadata)
-                }
+                val duplicate = findVerifiedDuplicate(context, metadata)
                 AppLogger.i(TAG, "SC_DUPLICATE_CHECK id=${metadata.id} exists=${duplicate != null}")
                 if (duplicate != null) {
                     _state.update {
@@ -697,6 +693,19 @@ object DownloadRepository {
 
     private fun setError(value: String?) {
         _state.update { it.copy(error = value) }
+    }
+
+    private suspend fun findVerifiedDuplicate(
+        context: Context,
+        metadata: SoundCloudMetadata,
+    ): DownloadResult? {
+        if (metadata.durationSeconds <= 0) {
+            AppLogger.w(TAG, "DOWNLOAD_DUPLICATE_CHECK_SKIPPED reason=unknown_expected_duration")
+            return null
+        }
+        return withContext(Dispatchers.IO) {
+            LibraryRepository.findDownloadedResult(context, metadata)
+        }
     }
 
     private suspend fun buildPlaylistTasks(context: Context, queue: PlaylistQueue): List<DownloadTask> = withContext(Dispatchers.IO) {
