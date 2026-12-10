@@ -115,7 +115,7 @@ object DownloadRepository {
                     val isRutube = RutubeProvider.isRutubeUrl(result.canonicalUrl)
                     val isHitmo = result.source == SearchSource.HITMO ||
                         com.gxbriel.soundo.backend.hitmo.HitmoProvider.isHitmoUrl(result.canonicalUrl)
-                    val metadata: SoundCloudMetadata = if (isRutube) {
+                    val resolvedMetadata: SoundCloudMetadata = if (isRutube) {
                         RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                     } else if (isHitmo) {
                         com.gxbriel.soundo.backend.hitmo.HitmoProvider.fetchMetadata(context, result.canonicalUrl)
@@ -135,10 +135,17 @@ object DownloadRepository {
                         ).first
                     }
 
+                    // Search knows the catalog duration, while a provider URL may resolve to a preview.
+                    // Keep the search duration as a lower bound so a preview cannot validate as complete audio.
+                    val metadata = resolvedMetadata.copy(
+                        durationSeconds = DownloadIntegrity.expectedDurationSeconds(
+                            resolvedMetadata.durationSeconds,
+                            result.durationMs,
+                        ),
+                    )
+
                     // Duplicate check
-                    val duplicate = withContext(Dispatchers.IO) {
-                        LibraryRepository.findDownloadedResult(context, metadata)
-                    }
+                    val duplicate = findVerifiedDuplicate(context, metadata)
 
                     if (duplicate != null) {
                         AppLogger.i(TAG, "QUICK_DOWNLOAD_DUPLICATE_SKIPPED existing=true")
@@ -503,9 +510,7 @@ object DownloadRepository {
             }
 
             try {
-                val duplicate = withContext(Dispatchers.IO) {
-                    LibraryRepository.findDownloadedResult(context, metadata)
-                }
+                val duplicate = findVerifiedDuplicate(context, metadata)
                 AppLogger.i(TAG, "SC_DUPLICATE_CHECK id=${metadata.id} exists=${duplicate != null}")
                 if (duplicate != null) {
                     _state.update {
@@ -688,6 +693,19 @@ object DownloadRepository {
 
     private fun setError(value: String?) {
         _state.update { it.copy(error = value) }
+    }
+
+    private suspend fun findVerifiedDuplicate(
+        context: Context,
+        metadata: SoundCloudMetadata,
+    ): DownloadResult? {
+        if (metadata.durationSeconds <= 0) {
+            AppLogger.w(TAG, "DOWNLOAD_DUPLICATE_CHECK_SKIPPED reason=unknown_expected_duration")
+            return null
+        }
+        return withContext(Dispatchers.IO) {
+            LibraryRepository.findDownloadedResult(context, metadata)
+        }
     }
 
     private suspend fun buildPlaylistTasks(context: Context, queue: PlaylistQueue): List<DownloadTask> = withContext(Dispatchers.IO) {
