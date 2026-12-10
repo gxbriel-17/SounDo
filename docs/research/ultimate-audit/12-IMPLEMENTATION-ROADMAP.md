@@ -4,7 +4,7 @@ Owners follow repository `AGENTS.md`: technical workstreams to gxbriel-17; visua
 
 ## P0 — current release blockers
 
-1. **Download integrity / recovery** — #99/#100 are closed as superseded, not merged; selected fixes and compatible regression coverage are candidates in [#109](https://github.com/gxbriel-17/SounDo/pull/109), which must pass on the updated master before adoption is complete. #110's bounded prefetch wait/session-generation handling is already merged. #98 stays open. The #109 branch retains decoded-to-EOS completeness, cancellation, sanitized diagnostics, non-destructive storage, and safe preview/short-track regressions. The old head passed 189 unit tests, benchmark build and a synthetic MP3 decode instrumentation test on API 34. Following merge with current master, local `:app:compileDebugKotlin` and `:app:testDebugUnitTest` pass (199 tests, 0 failures/errors/skips), as does `:app:assembleBenchmark --no-configuration-cache`; updated PR CI is still pending. Full authorized provider E2E remains unproven until fixture URLs are supplied.
+1. **Download integrity / recovery — adopted in master.** Selected #99/#100 fixes and compatible regression coverage were merged through [#109](https://github.com/gxbriel-17/SounDo/pull/109), SHA `499263e3a1bd2cf298b6a70b3c9d450b62ae726d`; #99/#100 themselves were closed as superseded, not merged. #110 bounded prefetch/session-generation handling and #106 were also merged. Updated-branch Kotlin compile, 199 unit tests (0 failures/errors/skips), benchmark assembly and GitHub CI passed. The synthetic API 34 decoder test ran on an earlier head and was not repeated after master sync. Authorized full-length provider E2E remains unverified; keep #98 open until fixtures and results exist.
 2. **Playlist session reliability** — #67: task-owned state, cancellation semantics, bounded prefetch and deterministic 1/10/50/500 task simulations. Do not invent route fallback or increase network rate without evidence.
 3. **Waveform release behavior** — #94/#103 owned by Anya; await the actual renderer/decoder A/B and visual review. No competing implementation.
 
@@ -21,9 +21,9 @@ Owners follow repository `AGENTS.md`: technical workstreams to gxbriel-17; visua
 9. Coil 3.7.0 upgrade experiment and Media3 stable upgrade separately; compare API/behavior, resolved dependency graph, APK and same device scenarios.
 10. Repository decomposition only when a specific seam has regression tests and reduces coupling in that flow.
 
-## Open GitHub snapshot (2026-12-10)
+## Historical GitHub snapshot (2026-12-10, before #109 merge)
 
-Open draft PRs observed include [#110](https://github.com/gxbriel-17/SounDo/pull/110) playlist bounded prefetch/progress, [#109](https://github.com/gxbriel-17/SounDo/pull/109) provider integrity consolidation, [#103](https://github.com/gxbriel-17/SounDo/pull/103) waveform latency, [#102](https://github.com/gxbriel-17/SounDo/pull/102) Quality Kit V5 migration, [#93](https://github.com/gxbriel-17/SounDo/pull/93) library header, and [#89](https://github.com/gxbriel-17/SounDo/pull/89) tab transition. #99/#100 are closed as superseded by #109. Active open issues include #104 permission center, #98 download integrity, #94 waveform, #92 library UI, #83 player audit, #67 playlist reliability, #63 graphics, #58 local library, #54 startup, #48 performance, #21–#23 waveform. Asked Anya for visual direction on #7 and an update on FFmpeg coverage in #94; both replies pending at report update.
+At audit start, open drafts included #110, #109, #103, #102, #93, and #89. This is a historical snapshot, not current PR status. After #109 merge, the last checked open PRs were #93 (visual acceptance) and #89 (conflict and performance evidence). Check GitHub before acting. Active issues include #104 permission center, #98 provider E2E, #94 waveform, #92 library UI, #83 player audit, #67 playlist reliability, #63 graphics, #58 local library, #54 startup, #48 performance, #21–#23 waveform.
 
 ## Acceptance discipline
 

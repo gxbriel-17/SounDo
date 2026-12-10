@@ -1,6 +1,10 @@
 # SounDo — Ultimate Open Source Audit
 
-**Аудитный срез кода:** `origin/master` `c7d858cf90f1de8a60fc7e92668e72eebf863539` (10.12.2026). **Рабочая ветка:** `research/ultimate-audit`. После аудита открыт consolidation draft PR #109 (head `3b664f5`): 189 unit tests, benchmark build и один synthetic decoder device test пройдены. Реальных SoundCloud/Hitmo/RuTube загрузок и performance measurements пока нет. См. [evidence](13-BENCHMARK-EVIDENCE.md).
+**Аудитный срез кода:** `origin/master` `c7d858cf90f1de8a60fc7e92668e72eebf863539` (10.12.2026). Это исторический срез начала аудита, не текущее состояние. См. обновление реализации ниже.
+
+## Реализация — обновление 2026-12-10
+
+PR [#106](https://github.com/gxbriel-17/SounDo/pull/106), [#109](https://github.com/gxbriel-17/SounDo/pull/109) и [#110](https://github.com/gxbriel-17/SounDo/pull/110) влиты в `master`; актуальный merge SHA для #109 — `499263e3a1bd2cf298b6a70b3c9d450b62ae726d`. Выбранные integrity/recovery исправления из #99/#100 приняты через #109; сами #99/#100 закрыты как superseded, а не merged. На обновлённом PR branch прошли Kotlin compile, 199 unit tests, benchmark assembly и GitHub CI. Синтетический API 34 decoder test был выполнен на более раннем head и после синхронизации с master не повторялся. Разрешённые full-length SoundCloud/Hitmo/RuTube E2E fixtures пока не предоставлены, поэтому #98 остаётся открытым. Остальные предложения Adoption Matrix по-прежнему требуют экспериментов или не исследованы. См. [evidence](13-BENCHMARK-EVIDENCE.md) и [матрицу](11-ADOPTION-MATRIX.md).
 
 ## Результат
 
@@ -15,9 +19,9 @@
 5. **Слишком крупные singleton-репозитории** (`PlayerRepository` 1,166 строк, `LibraryRepository` 1,215, `DownloadRepository` 935) — подтверждённая стоимость сопровождения и риск смешения state/orchestration. Это не само по себе доказательство ANR или дефекта; декомпозицию делать по уже тестируемым границам.
 6. **Аудио/дизайн сравнение статическое.** Smoke подтвердил только запуск benchmark variant. Не ранжировать UX/производительность без сопоставимых сценариев. Визуальные решения и waveform принадлежат Ане; отчет предлагает направления, не утверждает редизайн.
 
-## Уже открытые workstreams
+## Workstreams из исторического аудиторского среза
 
-Связывать доказательства с [#98](https://github.com/gxbriel-17/SounDo/issues/98), [#67](https://github.com/gxbriel-17/SounDo/issues/67), [#48](https://github.com/gxbriel-17/SounDo/issues/48), [#63](https://github.com/gxbriel-17/SounDo/issues/63), [#54](https://github.com/gxbriel-17/SounDo/issues/54), [#58](https://github.com/gxbriel-17/SounDo/issues/58), [#83](https://github.com/gxbriel-17/SounDo/issues/83), [#94](https://github.com/gxbriel-17/SounDo/issues/94), [#21–#23](https://github.com/gxbriel-17/SounDo/issues/23). Открытый consolidation PR #109 — downloads; #103 — waveform, #102 — quality-kit, #93 — library UI, #89 — tabs. Полный PR triage в [12-IMPLEMENTATION-ROADMAP](12-IMPLEMENTATION-ROADMAP.md).
+Существующие issues для дальнейшей работы: [#98](https://github.com/gxbriel-17/SounDo/issues/98), [#67](https://github.com/gxbriel-17/SounDo/issues/67), [#48](https://github.com/gxbriel-17/SounDo/issues/48), [#63](https://github.com/gxbriel-17/SounDo/issues/63), [#54](https://github.com/gxbriel-17/SounDo/issues/54), [#58](https://github.com/gxbriel-17/SounDo/issues/58), [#83](https://github.com/gxbriel-17/SounDo/issues/83), [#94](https://github.com/gxbriel-17/SounDo/issues/94), [#21–#23](https://github.com/gxbriel-17/SounDo/issues/23). Текущий PR triage — в [12-IMPLEMENTATION-ROADMAP](12-IMPLEMENTATION-ROADMAP.md).
 
 ## Ограничения
 
