@@ -2083,8 +2083,12 @@ fun SoundoAnimatedAuroraBackground(
     }
 
     // Benchmark-only control for attributing GPU cost; never changes production variants.
-    val disableAuroraForBenchmark = BuildConfig.BUILD_TYPE == "benchmark" &&
-        context.findActivity()?.intent?.getBooleanExtra(BENCHMARK_DISABLE_AURORA_EXTRA, false) == true
+    val disableAuroraForBenchmark = remember(context) {
+        BuildConfig.BUILD_TYPE == "benchmark" &&
+            (context.findActivity()?.intent?.getBooleanExtra(BENCHMARK_DISABLE_AURORA_EXTRA, false) == true ||
+                context.applicationContext.getSharedPreferences(BENCHMARK_PREFERENCES, Context.MODE_PRIVATE)
+                    .getBoolean(BENCHMARK_DISABLE_AURORA_KEY, false))
+    }
     if (disableAuroraForBenchmark) {
         Box(modifier = modifier.background(baseBg))
         return
@@ -2380,6 +2384,8 @@ private fun SoundoAnimatedAuroraLegacy(
 
 private const val BENCHMARK_DISABLE_AURORA_EXTRA =
     "com.gxbriel.soundo.benchmark.extra.DISABLE_AURORA"
+private const val BENCHMARK_PREFERENCES = "soundo_benchmark_preferences"
+private const val BENCHMARK_DISABLE_AURORA_KEY = "disable_aurora"
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
