@@ -22,12 +22,21 @@ backend-pro-worker/secrets/
 *.jks
 *.keystore
 *.log
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 __pycache__/
 *.py[cod]
 hs_err_pid*.log
 
 # Device UI dumps, screenshots, and ad-hoc QA artifacts
 *.png
+# Keep authored product images and approved design references versionable.
+!app/src/main/res/**/*.png
+!docs/design/references/**/*.png
+!docs/design/mockups/**/*.png
 *.db
 ui_*.xml
 device_*.xml
