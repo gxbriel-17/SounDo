@@ -3071,7 +3071,7 @@ private fun LibraryScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().testTag("library_scroll_list"),
             contentPadding = PaddingValues(
                 start = SoundoSpacing.outerHorizontal,
                 top = SoundoSpacing.headerTopGap,
@@ -3080,8 +3080,12 @@ private fun LibraryScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
-            stickyHeader(key = "library_top_header") {
+            stickyHeader(
+                key = "library_top_header",
+                contentType = "library_sticky_header",
+            ) {
                 SoundoHeroHeader(
+                    modifier = Modifier.testTag("library_sticky_header"),
                     onSettingsClick = onSettingsClick,
                     title = stringResource(R.string.library),
                     isProActive = isProActive,
@@ -3089,7 +3093,10 @@ private fun LibraryScreen(
                     horizontalPadding = 0.dp,
                 )
             }
-            item(key = "library_header_content") {
+            item(
+                key = "library_header_content",
+                contentType = "library_header_content",
+            ) {
                 val tracksLabel = stringResource(R.string.tracks)
                 val playlistsLabel = stringResource(R.string.playlists)
                 val artistsLabel = stringResource(R.string.artists)
@@ -3136,7 +3143,10 @@ private fun LibraryScreen(
             }
             when (tab) {
                 LibraryTab.Tracks -> {
-                    item {
+                    item(
+                        key = "library_tracks_actions",
+                        contentType = "library_tracks_actions",
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3236,7 +3246,10 @@ private fun LibraryScreen(
                         }
                     }
                     if (filteredTracks.isEmpty()) {
-                        item {
+                        item(
+                            key = "library_tracks_empty",
+                            contentType = "library_tracks_empty",
+                        ) {
                             if (!audioAccessGranted) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = SoundoSpacing.xl),
@@ -3277,7 +3290,10 @@ private fun LibraryScreen(
                     }
                 }
                 LibraryTab.Playlists -> {
-                    item {
+                    item(
+                        key = "library_playlists_actions",
+                        contentType = "library_playlists_actions",
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3324,7 +3340,10 @@ private fun LibraryScreen(
                         }
                     }
                     if (filteredPlaylists.isEmpty()) {
-                        item {
+                        item(
+                            key = "library_playlists_empty",
+                            contentType = "library_playlists_empty",
+                        ) {
                             SoundoSectionHeader(
                                 title = stringResource(R.string.playlist_empty_title),
                                 subtitle = stringResource(R.string.playlist_empty_subtitle),
@@ -3356,7 +3375,10 @@ private fun LibraryScreen(
                 }
                 LibraryTab.Artists -> {
                     if (filteredArtists.isEmpty()) {
-                        item {
+                        item(
+                            key = "library_artists_empty",
+                            contentType = "library_artists_empty",
+                        ) {
                             SoundoSectionHeader(
                                 title = stringResource(R.string.artists_empty_title),
                                 subtitle = stringResource(R.string.artists_empty_subtitle),
@@ -3615,7 +3637,11 @@ private fun LibraryScreen(
                     Text(stringResource(R.string.playlist_none_created), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs), modifier = Modifier.heightIn(max = 300.dp)) {
-                        items(customPlaylists, key = { it.id }) { pl ->
+                        items(
+                            items = customPlaylists,
+                            key = { it.id },
+                            contentType = { "playlist_select" },
+                        ) { pl ->
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
