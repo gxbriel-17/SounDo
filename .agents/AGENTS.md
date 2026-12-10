@@ -4,7 +4,7 @@
 
 The root `AGENTS.md` takes precedence for device access and user-data protection. For issue #48, use only `GXBRIEL-Android-Quality-Kit-v5.0/config/soundo-quality.json` and the isolated `com.gxbriel.soundo.benchmark` target. Root AGENTS.md §6.2 permits routine, non-destructive QA on owner-provided ADB-authorized phones and emulators without per-run or APK-hash approval. Check `adb devices -l`, select the exact serial with status `device`, and use that serial for connected commands. Never clear, uninstall, restore, or benchmark the production package `com.gxbriel.soundo` on a data-bearing installation; honor any explicit owner freeze.
 
-Performance evidence must include the exact app commit and APK hash, device model/API/ABI, active refresh rate, fixture/scenario, compilation mode, iteration count, thermal/power context, and raw Macrobenchmark/trace outputs. No synthetic data, idle FPS, source scan, or debug build is a performance pass. Waveform performance and UI remain in `armora-alebarda`'s assigned workstream; coordinate before adding waveform journeys.
+Performance evidence must include the exact app commit and APK hash, device model/API/ABI, active refresh rate, fixture/scenario, compilation mode, iteration count, thermal/power context, and raw Macrobenchmark/trace outputs. No synthetic data, idle FPS, source scan, or debug build is a performance pass. All workstreams, including waveform performance and UI, are owned by `gxbriel-17`; his agents may implement and validate them under root AGENTS.md §§3–3.1. Coordinate concurrent edits.
 
 This file provides reference information for AI agents (and automated test runners) interacting with, testing, or building this Android application.
 
