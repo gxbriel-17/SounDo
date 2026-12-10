@@ -1,0 +1,89 @@
+package com.gxbriel.soundo.library
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LibraryDaoOriginSafetyTest {
+    private lateinit var database: SoundoDatabase
+    private lateinit var dao: LibraryDao
+
+    @Before fun createDatabase() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, SoundoDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        dao = database.libraryDao()
+    }
+
+    @After fun closeDatabase() {
+        database.close()
+    }
+
+    @Test fun completeEmptyStorageScanRemovesOnlyConfirmedManagedDownloads() = runBlocking {
+        dao.upsertTracks(
+            listOf(
+                track("managed", TrackOrigin.SOUNDO_DOWNLOAD),
+                track("legacy-or-device", TrackOrigin.UNKNOWN),
+            ),
+        )
+
+        val deleted = dao.reconcileStorageScan(
+            tracks = emptyList(),
+            trackIds = emptyList(),
+            scanStartedAtMs = 100L,
+            scanComplete = true,
+        )
+
+        assertEquals(1, deleted)
+        assertEquals(listOf("legacy-or-device"), dao.getTracks().map { it.id })
+    }
+
+    @Test fun reconciliationDoesNotReplaceNewerTrackWrittenAfterScanStarted() = runBlocking {
+        dao.upsertTrack(track("managed", TrackOrigin.SOUNDO_DOWNLOAD, updatedAt = 200L))
+
+        dao.reconcileStorageScan(
+            tracks = listOf(track("managed", TrackOrigin.UNKNOWN, title = "stale scan")),
+            trackIds = listOf("managed"),
+            scanStartedAtMs = 100L,
+            scanComplete = true,
+        )
+
+        val stored = dao.getTracks().single()
+        assertEquals("Managed managed", stored.title)
+        assertEquals(TrackOrigin.SOUNDO_DOWNLOAD, stored.origin)
+    }
+
+    private fun track(
+        id: String,
+        origin: String,
+        title: String = "Managed $id",
+        updatedAt: Long = 10L,
+    ) = TrackEntity(
+        id = id,
+        soundcloudId = null,
+        title = title,
+        artist = "QA",
+        artworkUrl = null,
+        localArtworkUri = null,
+        fileUri = "content://test/$id",
+        displayName = "$id.mp3",
+        relativePath = null,
+        bytes = 100L,
+        durationMs = 1_000L,
+        sourceUrl = null,
+        downloadState = "DOWNLOADED",
+        origin = origin,
+        createdAt = 1L,
+        updatedAt = updatedAt,
+    )
+}
