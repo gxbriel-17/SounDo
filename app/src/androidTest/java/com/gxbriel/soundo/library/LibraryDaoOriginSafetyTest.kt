@@ -29,6 +29,30 @@ class LibraryDaoOriginSafetyTest {
         database.close()
     }
 
+    @Test fun incompleteScanDoesNotUpsertPartialRowsOrDeleteExistingRows() = runBlocking {
+        dao.upsertTracks(
+            listOf(
+                track("managed", TrackOrigin.SOUNDO_DOWNLOAD),
+                track("legacy-or-device", TrackOrigin.UNKNOWN),
+            ),
+        )
+
+        val deleted = dao.reconcileStorageScan(
+            tracks = listOf(
+                track("managed", TrackOrigin.UNKNOWN, title = "stale partial update"),
+                track("partial-only", TrackOrigin.UNKNOWN),
+            ),
+            trackIds = listOf("managed", "partial-only"),
+            scanStartedAtMs = 100L,
+            scanComplete = false,
+        )
+
+        val stored = dao.getTracks().associateBy { it.id }
+        assertEquals(0, deleted)
+        assertEquals(setOf("managed", "legacy-or-device"), stored.keys)
+        assertEquals("Managed managed", stored.getValue("managed").title)
+        assertEquals(TrackOrigin.SOUNDO_DOWNLOAD, stored.getValue("managed").origin)
+    }
     @Test fun completeEmptyStorageScanRemovesOnlyConfirmedManagedDownloads() = runBlocking {
         dao.upsertTracks(
             listOf(
