@@ -15,7 +15,7 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks ORDER BY createdAt DESC")
     suspend fun getTracks(): List<TrackEntity>
 
-    @Query("SELECT id, updatedAt FROM tracks")
+    @Query("SELECT id, updatedAt, origin FROM tracks")
     suspend fun getTrackUpdateStamps(): List<TrackUpdateStamp>
 
     @Query("SELECT COUNT(*) FROM tracks")
@@ -34,10 +34,10 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
-    @Query("DELETE FROM tracks WHERE id IN (:ids) AND updatedAt < :scanStartedAtMs")
+    @Query("DELETE FROM tracks WHERE id IN (:ids) AND origin = 'SOUNDO_DOWNLOAD' AND updatedAt < :scanStartedAtMs")
     suspend fun deleteTracksByIdsBeforeScan(ids: List<String>, scanStartedAtMs: Long): Int
 
-    @Query("DELETE FROM tracks WHERE updatedAt < :scanStartedAtMs")
+    @Query("DELETE FROM tracks WHERE origin = 'SOUNDO_DOWNLOAD' AND updatedAt < :scanStartedAtMs")
     suspend fun deleteTracksNotInEmptyScan(scanStartedAtMs: Long): Int
 
     @Transaction
@@ -50,9 +50,9 @@ interface LibraryDao {
         // A failed/partial query is not authoritative. Never let it upsert partial results
         // or interpret a missing row as removed from storage.
         if (!scanComplete) return 0
-        val latestUpdateById = getTrackUpdateStamps().associate { it.id to it.updatedAt }
+        val latestUpdateById = getTrackUpdateStamps().associateBy { it.id }
         val safeTracks = tracks.filter { track ->
-            latestUpdateById[track.id]?.let { it < scanStartedAtMs } ?: true
+            latestUpdateById[track.id]?.updatedAt?.let { it < scanStartedAtMs } ?: true
         }
         if (safeTracks.isNotEmpty()) upsertTracks(safeTracks)
         if (trackIds.isEmpty()) return deleteTracksNotInEmptyScan(scanStartedAtMs)
@@ -60,7 +60,10 @@ interface LibraryDao {
         val scannedIdSet = trackIds.toHashSet()
         val staleIds = latestUpdateById.entries
             .asSequence()
-            .filter { (id, updatedAt) -> updatedAt < scanStartedAtMs && id !in scannedIdSet }
+            .filter { (id, stamp) ->
+                stamp.origin == TrackOrigin.SOUNDO_DOWNLOAD &&
+                    stamp.updatedAt < scanStartedAtMs && id !in scannedIdSet
+            }
             .map { it.key }
             .toList()
         if (staleIds.isEmpty()) return 0
