@@ -27,11 +27,22 @@ data class TrackEntity(
     val durationMs: Long,
     val sourceUrl: String?,
     val downloadState: String,
+    /** Provenance used to gate destructive actions; migrated legacy rows remain UNKNOWN. */
+    val origin: String = TrackOrigin.UNKNOWN,
     val createdAt: Long,
     val updatedAt: Long,
 )
 
-data class TrackUpdateStamp(val id: String, val updatedAt: Long)
+object TrackOrigin {
+    const val UNKNOWN = "UNKNOWN"
+    const val SOUNDO_DOWNLOAD = "SOUNDO_DOWNLOAD"
+    const val DEVICE_AUDIO = "DEVICE_AUDIO"
+    const val SAF_REFERENCE = "SAF_REFERENCE"
+
+    fun canDeleteFile(origin: String): Boolean = origin == SOUNDO_DOWNLOAD
+}
+
+data class TrackUpdateStamp(val id: String, val updatedAt: Long, val origin: String)
 
 @Immutable
 data class TrackUiModel(

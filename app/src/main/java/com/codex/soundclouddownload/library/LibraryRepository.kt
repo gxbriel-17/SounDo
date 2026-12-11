@@ -3,7 +3,6 @@
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.tracing.trace
@@ -252,7 +251,7 @@ object LibraryRepository {
     suspend fun deleteDownloadedTrack(context: Context, trackId: String) = withContext(Dispatchers.IO) {
         val libraryDao = dao(context)
         val track = libraryDao.getTracks().firstOrNull { it.id == trackId }
-        if (track != null) {
+        if (track != null && TrackOrigin.canDeleteFile(track.origin)) {
             val deleted = StorageManager.deleteSavedAudio(context, Uri.parse(track.fileUri))
             if (deleted) {
                 libraryDao.deleteTrack(trackId)
@@ -290,47 +289,23 @@ object LibraryRepository {
     suspend fun deleteAllDownloadedAudio(context: Context): DeleteAllAudioResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val libraryDao = dao(appContext)
-        val allTracks = libraryDao.getTracks()
+        val allTracks = libraryDao.getTracks().filter { TrackOrigin.canDeleteFile(it.origin) }
 
-        var deletedCount = 0
+        // Delete once, then remove the matching index row only after file deletion succeeds.
+        // Device/SAF and legacy rows are preserved by the managed-origin policy.
+        val deletedCount = deleteManagedAudioTracks(
+            tracks = allTracks,
+            deleteAudio = { track ->
+                StorageManager.deleteSavedAudio(appContext, Uri.parse(track.fileUri))
+            },
+            deleteTrack = { track -> libraryDao.deleteTrack(track.id) },
+            onDeleted = { track ->
+                deleteCachedArtworkIfUnreferenced(appContext, track.localArtworkUri, track.fileUri)
+            },
+        )
 
-        // 1. Delete each track in Room DB by its stored URI and file path
-        allTracks.forEach { track ->
-            runCatching {
-                val uri = Uri.parse(track.fileUri)
-                if (StorageManager.deleteSavedAudio(appContext, uri)) {
-                    deletedCount++
-                }
-            }
-        }
-
-        // 2. Query all audio files in MediaStore across all app relative paths and delete
-        val files = StorageManager.listSavedAudioFiles(appContext)
-        files.forEach { file ->
-            if (StorageManager.deleteSavedAudio(appContext, file.uri)) {
-                deletedCount++
-            }
-        }
-
-        // 3. Clear public Music directory folders if accessible
-        runCatching {
-            val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
-            listOf("SaunDo", "SounDo").forEach { dirName ->
-                File(musicDir, dirName).listFiles()?.forEach { it.delete() }
-            }
-        }
-
-        // 4. Wipe Room DB completely
-        libraryDao.deleteAllPlaylistTracks()
-        libraryDao.deleteAllPlaylists()
-        libraryDao.deleteAllDownloadHistory()
-        libraryDao.deleteAllPlaylistTasks()
-        libraryDao.deleteAllPlaylistSessions()
-        libraryDao.deleteAllTracks()
-        StorageManager.deleteSavedPlaylistManifest(appContext)
-
-        AppLogger.i(TAG, "LIBRARY_DELETE_ALL_AUDIO dbTracks=${allTracks.size} mediaFiles=${files.size} deleted=$deletedCount roomCleared=true")
-        DeleteAllAudioResult(allTracks.size.coerceAtLeast(files.size), deletedCount.coerceAtLeast(allTracks.size))
+        AppLogger.i(TAG, "LIBRARY_DELETE_ALL_AUDIO managedTracks=${allTracks.size} deleted=$deletedCount")
+        DeleteAllAudioResult(allTracks.size, deletedCount)
     }
 
     suspend fun markDownloadedTrackMissingByUri(context: Context, uri: Uri) = withContext(Dispatchers.IO) {
@@ -699,13 +674,9 @@ object LibraryRepository {
                 libraryDao.getTracks()
             }
             val existingById = existingTracks.associateBy { it.id }
-            val existingByIdentity = existingTracks
-                .filter { !it.artworkUrl.isNullOrBlank() || !it.localArtworkUri.isNullOrBlank() || !it.sourceUrl.isNullOrBlank() }
-                .associateBy { identityKey(it.title, it.artist) }
             val tracks: List<TrackEntity> = files.map { saved: SavedAudioFile ->
                 val base = saved.toTrackEntity(localArtworkUri = null)
                 val existing = existingById[base.id]
-                val identityMatch = existingByIdentity[identityKey(base.title, base.artist)]
                 val effectiveDuration = if (base.durationMs > 0L) {
                     base.durationMs
                 } else {
@@ -713,10 +684,11 @@ object LibraryRepository {
                 }
                 base.copy(
                     durationMs = effectiveDuration,
-                    artworkUrl = base.artworkUrl ?: existing?.artworkUrl ?: identityMatch?.artworkUrl,
-                    localArtworkUri = existing?.localArtworkUri ?: identityMatch?.localArtworkUri,
-                    sourceUrl = existing?.sourceUrl ?: identityMatch?.sourceUrl,
-                    soundcloudId = existing?.soundcloudId ?: identityMatch?.soundcloudId,
+                    artworkUrl = base.artworkUrl ?: existing?.artworkUrl,
+                    localArtworkUri = existing?.localArtworkUri,
+                    sourceUrl = existing?.sourceUrl,
+                    soundcloudId = existing?.soundcloudId,
+                    origin = existing?.origin ?: TrackOrigin.UNKNOWN,
                 )
             }
             val tracksToUpsert = tracks.filter { track ->
@@ -733,10 +705,13 @@ object LibraryRepository {
                     existing.soundcloudId != track.soundcloudId ||
                     existing.sourceUrl != track.sourceUrl ||
                     existing.downloadState != track.downloadState
+                    || existing.origin != track.origin
             }
             val currentIds = tracks.map { it.id }.toSet()
             val idsToDelete = tracksMissingFromStorageScan(
-                existingTrackUpdatedAt = existingTracks.associate { it.id to it.updatedAt },
+                existingTrackUpdatedAt = existingTracks
+                    .filter { TrackOrigin.canDeleteFile(it.origin) }
+                    .associate { it.id to it.updatedAt },
                 scannedTrackIds = currentIds,
                 scanComplete = scan.isComplete,
                 scanStartedAtMs = scanStartedAtMs,
@@ -829,6 +804,7 @@ object LibraryRepository {
             durationMs = durationMs,
             sourceUrl = null,
             downloadState = "DOWNLOADED",
+            origin = TrackOrigin.UNKNOWN,
             createdAt = dateAddedSeconds.takeIf { it > 0L }?.let { it * 1000L } ?: now,
             updatedAt = now,
         )
@@ -855,6 +831,7 @@ object LibraryRepository {
             durationMs = durationMs,
             sourceUrl = sourceUrl,
             downloadState = "DOWNLOADED",
+            origin = TrackOrigin.SOUNDO_DOWNLOAD,
             createdAt = now,
             updatedAt = now,
         )

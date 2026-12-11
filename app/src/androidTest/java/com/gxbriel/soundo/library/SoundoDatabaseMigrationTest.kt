@@ -22,7 +22,7 @@ class SoundoDatabaseMigrationTest {
 
     @Test
     fun migratesVersionOneLibraryToLatestWithoutLosingRowsOrPlaylistOrder() {
-        val dbName = "migration_v1_to_v6_${System.nanoTime()}"
+        val dbName = "migration_v1_to_v7_${System.nanoTime()}"
         helper.createDatabase(dbName, 1).apply {
             execSQL(trackInsert("legacy_track", "content://media/legacy", "Legacy"))
             execSQL(playlistInsert("legacy_playlist"))
@@ -30,11 +30,12 @@ class SoundoDatabaseMigrationTest {
             close()
         }
 
-        helper.runMigrationsAndValidate(dbName, 6, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
-            db.query("SELECT title, downloadState FROM tracks WHERE id = 'legacy_track'").use { cursor ->
+        helper.runMigrationsAndValidate(dbName, 7, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+            db.query("SELECT title, downloadState, origin FROM tracks WHERE id = 'legacy_track'").use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals("Legacy", cursor.getString(0))
                 assertEquals("DOWNLOADED", cursor.getString(1))
+                assertEquals(TrackOrigin.UNKNOWN, cursor.getString(2))
             }
             db.query("SELECT trackId, position FROM playlist_tracks WHERE playlistId = 'legacy_playlist'").use { cursor ->
                 assertTrue(cursor.moveToFirst())
