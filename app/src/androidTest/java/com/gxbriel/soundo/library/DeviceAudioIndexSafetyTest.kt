@@ -1,0 +1,98 @@
+package com.gxbriel.soundo.library
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class DeviceAudioIndexSafetyTest {
+    private lateinit var database: SoundoDatabase
+    private lateinit var dao: LibraryDao
+
+    @Before fun createDatabase() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, SoundoDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        dao = database.libraryDao()
+    }
+
+    @After fun closeDatabase() = database.close()
+
+    @Test fun incompleteScanPreservesPreviouslyIndexedDeviceAudio() = runBlocking {
+        dao.upsertDeviceAudio(listOf(audio("content://media/old", "Old")))
+        dao.insertDeviceAudioStaging(listOf(stage("scan-incomplete", "content://media/partial", "Partial")))
+
+        val published = dao.commitDeviceAudioScan("scan-incomplete", scanComplete = false)
+
+        assertEquals(0, published)
+        assertEquals(listOf("content://media/old"), dao.getDeviceAudioPage(100, 0).map { it.contentUri })
+    }
+
+    @Test fun completeScanReplacesOnlyTheSeparateDeviceIndex() = runBlocking {
+        dao.upsertTrack(download())
+        dao.upsertDeviceAudio(listOf(audio("content://media/old", "Old")))
+        dao.insertDeviceAudioStaging(listOf(stage("scan-complete", "content://media/new", "New")))
+
+        val published = dao.commitDeviceAudioScan("scan-complete", scanComplete = true)
+
+        assertEquals(1, published)
+        assertEquals(listOf("New"), dao.getDeviceAudioPage(100, 0).map { it.title })
+        assertEquals(listOf("download"), dao.getTracks().map { it.id })
+    }
+
+    private fun audio(uri: String, title: String) = DeviceAudioEntity(
+        contentUri = uri,
+        volumeName = "external_primary",
+        title = title,
+        artist = "QA",
+        album = "Fixture",
+        durationMs = 1_000L,
+        sizeBytes = 100L,
+        mimeType = "audio/mpeg",
+        dateModifiedSeconds = 1L,
+        generationModified = null,
+        indexedAtMs = 1L,
+    )
+
+    private fun stage(scanId: String, uri: String, title: String) = DeviceAudioScanStageEntity(
+        scanId = scanId,
+        contentUri = uri,
+        volumeName = "external_primary",
+        title = title,
+        artist = "QA",
+        album = "Fixture",
+        durationMs = 1_000L,
+        sizeBytes = 100L,
+        mimeType = "audio/mpeg",
+        dateModifiedSeconds = 1L,
+        generationModified = null,
+        indexedAtMs = 1L,
+    )
+
+    private fun download() = TrackEntity(
+        id = "download",
+        soundcloudId = null,
+        title = "Download",
+        artist = "QA",
+        artworkUrl = null,
+        localArtworkUri = null,
+        fileUri = "content://soundo/download",
+        displayName = "download.mp3",
+        relativePath = null,
+        bytes = 100L,
+        durationMs = 1_000L,
+        sourceUrl = null,
+        downloadState = "DOWNLOADED",
+        origin = TrackOrigin.SOUNDO_DOWNLOAD,
+        createdAt = 1L,
+        updatedAt = 1L,
+    )
+}

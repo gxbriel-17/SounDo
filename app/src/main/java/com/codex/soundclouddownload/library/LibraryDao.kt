@@ -18,6 +18,50 @@ interface LibraryDao {
     @Query("SELECT id, updatedAt, origin FROM tracks")
     suspend fun getTrackUpdateStamps(): List<TrackUpdateStamp>
 
+    @Query("SELECT * FROM device_audio_index ORDER BY title ASC, contentUri ASC LIMIT :limit OFFSET :offset")
+    suspend fun getDeviceAudioPage(limit: Int, offset: Int): List<DeviceAudioEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDeviceAudio(tracks: List<DeviceAudioEntity>)
+
+    @Query("SELECT DISTINCT volumeName FROM device_audio_index WHERE volumeName IS NOT NULL")
+    suspend fun getIndexedDeviceAudioVolumes(): List<String>
+
+    @Query("DELETE FROM device_audio_scan_staging")
+    suspend fun clearDeviceAudioStaging()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDeviceAudioStaging(batch: List<DeviceAudioScanStageEntity>)
+
+    @Query("DELETE FROM device_audio_scan_staging WHERE scanId = :scanId")
+    suspend fun deleteDeviceAudioStaging(scanId: String)
+
+    @Query("SELECT COUNT(*) FROM device_audio_scan_staging WHERE scanId = :scanId")
+    suspend fun deviceAudioStagingCount(scanId: String): Int
+
+    @Query("DELETE FROM device_audio_index")
+    suspend fun clearDeviceAudioIndex()
+
+    @Query("""
+        INSERT INTO device_audio_index (
+            contentUri, volumeName, title, artist, album, durationMs, sizeBytes,
+            mimeType, dateModifiedSeconds, generationModified, indexedAtMs
+        )
+        SELECT contentUri, volumeName, title, artist, album, durationMs, sizeBytes,
+            mimeType, dateModifiedSeconds, generationModified, indexedAtMs
+        FROM device_audio_scan_staging WHERE scanId = :scanId
+    """)
+    suspend fun publishDeviceAudioStaging(scanId: String)
+
+    @Transaction
+    suspend fun commitDeviceAudioScan(scanId: String, scanComplete: Boolean): Int {
+        if (!scanComplete) return 0
+        val count = deviceAudioStagingCount(scanId)
+        clearDeviceAudioIndex()
+        publishDeviceAudioStaging(scanId)
+        deleteDeviceAudioStaging(scanId)
+        return count
+    }
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun trackCount(): Int
 
