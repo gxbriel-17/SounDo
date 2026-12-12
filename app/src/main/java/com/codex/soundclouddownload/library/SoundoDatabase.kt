@@ -10,13 +10,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [
         TrackEntity::class,
+        DeviceAudioEntity::class,
+        DeviceAudioScanStageEntity::class,
         PlaylistEntity::class,
         PlaylistTrackEntity::class,
         DownloadHistoryEntity::class,
         PlaylistDownloadSessionEntity::class,
         PlaylistDownloadTaskEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class SoundoDatabase : RoomDatabase() {
@@ -247,6 +249,15 @@ abstract class SoundoDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS device_audio_index (contentUri TEXT NOT NULL PRIMARY KEY, volumeName TEXT, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, durationMs INTEGER NOT NULL, sizeBytes INTEGER NOT NULL, mimeType TEXT, dateModifiedSeconds INTEGER NOT NULL, generationModified INTEGER, indexedAtMs INTEGER NOT NULL)""",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_device_audio_index_title_contentUri ON device_audio_index(title, contentUri)")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS device_audio_scan_staging (scanId TEXT NOT NULL, contentUri TEXT NOT NULL, volumeName TEXT, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, durationMs INTEGER NOT NULL, sizeBytes INTEGER NOT NULL, mimeType TEXT, dateModifiedSeconds INTEGER NOT NULL, generationModified INTEGER, indexedAtMs INTEGER NOT NULL, PRIMARY KEY(scanId, contentUri))""")
+            }
+        }
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -254,6 +265,7 @@ abstract class SoundoDatabase : RoomDatabase() {
             MIGRATION_4_5,
             MIGRATION_5_6,
             MIGRATION_6_7,
+            MIGRATION_7_8,
         )
     }
 }
