@@ -100,19 +100,20 @@ class PlaylistRoomAndDedupInstrumentationTest {
     @Test
     fun mediaStoreDeduplicationPreventsPhysicalDuplicates() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val temp = File(context.cacheDir, "playlist-dedup-fixture-${System.nanoTime()}.mp3")
-        temp.writeBytes(ByteArray(32 * 1024) { (it % 199).toByte() })
+        val temp = File(context.cacheDir, "playlist-dedup-fixture-${System.nanoTime()}.wav")
+        writeShortWav(temp, durationMs = 2_000L)
 
-        val fileName = "SounDo QA Dedup - Fixture Track.mp3"
+        val fileName = "SounDo QA Dedup - Fixture Track.wav"
         var createdUri: android.net.Uri? = null
         try {
             val first = StorageManager.saveAudioFileAtomic(
                 context = context,
                 sourceFile = temp,
                 desiredFileName = fileName,
-                mimeType = "audio/mpeg",
+                mimeType = "audio/wav",
                 artist = "SounDo QA Dedup",
                 title = "Fixture Track",
+                durationMs = 2_000L,
                 sourceTrackId = "qa_playlist_dedup_fixture_1",
             )
             assertTrue(first is SaveResult.Created)
@@ -122,9 +123,10 @@ class PlaylistRoomAndDedupInstrumentationTest {
                 context = context,
                 sourceFile = temp,
                 desiredFileName = fileName,
-                mimeType = "audio/mpeg",
+                mimeType = "audio/wav",
                 artist = "SounDo QA Dedup",
                 title = "Fixture Track",
+                durationMs = 2_000L,
                 sourceTrackId = "qa_playlist_dedup_fixture_1",
             )
             assertTrue(second is SaveResult.Existing)
@@ -132,6 +134,21 @@ class PlaylistRoomAndDedupInstrumentationTest {
         } finally {
             temp.delete()
             createdUri?.let { StorageManager.deleteSavedAudio(context, it) }
+        }
+    }
+
+    private fun writeShortWav(file: File, durationMs: Long) {
+        val sampleRate = 8_000
+        val sampleCount = (sampleRate * durationMs / 1_000L).toInt()
+        val dataSize = sampleCount * 2
+        val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(dataSize + 36).put("WAVEfmt ".toByteArray())
+            .putInt(16).putShort(1.toShort()).putShort(1.toShort()).putInt(sampleRate)
+            .putInt(sampleRate * 2).putShort(2.toShort()).putShort(16.toShort())
+            .put("data".toByteArray()).putInt(dataSize).array()
+        file.outputStream().use { output ->
+            output.write(header)
+            output.write(ByteArray(dataSize))
         }
     }
 }
