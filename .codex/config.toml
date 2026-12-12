@@ -1,0 +1,16 @@
+# Project-scoped orchestration; no model, secret, sandbox or approval overrides.
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 3
+
+[features]
+hooks = true
+
+# Public documentation only. Never send private code, personal data or credentials in tool queries.
+[mcp_servers.openaiDeveloperDocs]
+url = "https://developers.openai.com/mcp"
+required = false
+
+[mcp_servers.cloudflareDocs]
+url = "https://docs.mcp.cloudflare.com/mcp"
+required = false
