@@ -596,6 +596,11 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                     if (!storageGranted && settingsCapability == PermissionCapability.DOWNLOAD_STORAGE) {
                         permissionActionViewModel.cancelPendingAction()
                     }
+                    if (settingsCapability == PermissionCapability.AUDIO_LIBRARY &&
+                        PermissionCoordinator.isGranted(context, PermissionCapability.AUDIO_LIBRARY)
+                    ) {
+                        LibraryRepository.syncFromStorageAsync(context, force = true)
+                    }
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
