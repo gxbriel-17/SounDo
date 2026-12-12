@@ -22,7 +22,7 @@ class SoundoDatabaseMigrationTest {
 
     @Test
     fun migratesVersionOneLibraryToLatestWithoutLosingRowsOrPlaylistOrder() {
-        val dbName = "migration_v1_to_v8_${System.nanoTime()}"
+        val dbName = "migration_v1_to_v10_${System.nanoTime()}"
         helper.createDatabase(dbName, 1).apply {
             execSQL(trackInsert("legacy_track", "content://media/legacy", "Legacy"))
             execSQL(playlistInsert("legacy_playlist"))
@@ -30,7 +30,7 @@ class SoundoDatabaseMigrationTest {
             close()
         }
 
-        helper.runMigrationsAndValidate(dbName, 8, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+        helper.runMigrationsAndValidate(dbName, 10, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
             db.query("SELECT title, downloadState, origin FROM tracks WHERE id = 'legacy_track'").use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals("Legacy", cursor.getString(0))
@@ -45,6 +45,49 @@ class SoundoDatabaseMigrationTest {
                 assertTrue(cursor.moveToFirst())
                 assertEquals("legacy_track", cursor.getString(0))
                 assertEquals(7, cursor.getInt(1))
+            }
+        }
+    }
+
+    @Test
+    fun migratesReleaseVersionFiveToLatestPreservingDownloadedRowsAndPlaylistOrder() {
+        val dbName = "migration_release_v5_to_v10_${System.nanoTime()}"
+        helper.createDatabase(dbName, 5).apply {
+            execSQL(trackInsert("release_track_a", "content://media/release-a", "Release A", includeDownloadState = true))
+            execSQL(trackInsert("release_track_b", "content://media/release-b", "Release B", includeDownloadState = true))
+            execSQL(playlistInsert("release_playlist"))
+            execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('release_playlist', 'release_track_b', 4)")
+            execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('release_playlist', 'release_track_a', 9)")
+            close()
+        }
+
+        helper.runMigrationsAndValidate(dbName, 10, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+            db.query("SELECT id, fileUri, displayName, bytes, durationMs, downloadState, origin FROM tracks ORDER BY id").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("release_track_a", cursor.getString(0))
+                assertEquals("content://media/release-a", cursor.getString(1))
+                assertEquals("Release A.mp3", cursor.getString(2))
+                assertEquals(123L, cursor.getLong(3))
+                assertEquals(456L, cursor.getLong(4))
+                assertEquals("DOWNLOADED", cursor.getString(5))
+                assertEquals(TrackOrigin.UNKNOWN, cursor.getString(6))
+                assertTrue(cursor.moveToNext())
+                assertEquals("release_track_b", cursor.getString(0))
+                assertEquals("content://media/release-b", cursor.getString(1))
+                assertEquals(false, cursor.moveToNext())
+            }
+            db.query("SELECT trackId, position FROM playlist_tracks WHERE playlistId = 'release_playlist' ORDER BY position").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("release_track_b", cursor.getString(0))
+                assertEquals(4, cursor.getInt(1))
+                assertTrue(cursor.moveToNext())
+                assertEquals("release_track_a", cursor.getString(0))
+                assertEquals(9, cursor.getInt(1))
+                assertEquals(false, cursor.moveToNext())
+            }
+            db.query("SELECT COUNT(*) FROM device_audio_index").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0, cursor.getInt(0))
             }
         }
     }

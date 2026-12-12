@@ -172,6 +172,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -247,6 +248,7 @@ import com.gxbriel.soundo.backend.DownloadPhase
 import com.gxbriel.soundo.backend.DownloadRequestOptions
 import com.gxbriel.soundo.backend.DownloadResult
 import com.gxbriel.soundo.backend.DownloadService
+import com.gxbriel.soundo.backend.DownloadIntegrity
 import com.gxbriel.soundo.backend.CompletedSingleDownloadCache
 import com.gxbriel.soundo.backend.SingleDownloadIdentity
 import com.gxbriel.soundo.backend.PlaylistDownloadOrchestrator
@@ -803,14 +805,6 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
             }
         }
 
-        LaunchedEffect(Unit) {
-            withFrameNanos { }
-            val firstRunMissing = PermissionCoordinator.firstLaunchPermissions(Build.VERSION.SDK_INT)
-                .filter { PermissionCoordinator.attempts(context, it) == 0 }
-                .let { PermissionCoordinator.missing(context, it) }
-            if (firstRunMissing.isNotEmpty()) launchPermissionRequest(firstRunMissing)
-        }
-
         LaunchedEffect(selectedTab) {
             if (selectedTab == AppTab.Download && !mainBannerReady) {
                 delay(POST_TAB_TRANSITION_WORK_DELAY_MS)
@@ -863,7 +857,6 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                                     val targetTab = if (it == 0) AppTab.Download else AppTab.Library
                                     if (targetTab == AppTab.Library) hasVisitedLibrary = true
                                     selectedTab = targetTab
-                                    if (targetTab == AppTab.Library) requestCapability(PermissionCapability.AUDIO_LIBRARY)
                                 },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
@@ -1793,13 +1786,19 @@ private fun DownloadScreen(
                             metadata = null
                             downloadedResult = null
                             try {
-                                val meta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
+                                val resolvedMeta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
                                     RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
                                     HitmoProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else {
                                     SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
+                                val meta = resolvedMeta.copy(
+                                    durationSeconds = DownloadIntegrity.expectedDurationSeconds(
+                                        providerSeconds = resolvedMeta.durationSeconds,
+                                        catalogMs = result.durationMs,
+                                    ),
+                                )
                                 metadata = meta
                                 downloadedResult = DownloadScreenState.completedSingleDownload(
                                     DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl),
@@ -1830,13 +1829,19 @@ private fun DownloadScreen(
                             error = null
                             quickQueueIds = quickQueueIds + quickKeys
                             try {
-                                val meta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
+                                val resolvedMeta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
                                     RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
                                     HitmoProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else {
                                     SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
+                                val meta = resolvedMeta.copy(
+                                    durationSeconds = DownloadIntegrity.expectedDurationSeconds(
+                                        providerSeconds = resolvedMeta.durationSeconds,
+                                        catalogMs = result.durationMs,
+                                    ),
+                                )
                                 val downloadKeys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
                                 DownloadScreenState.addActiveSingleDownloadKeys(downloadKeys)
                                 if (metadata?.id == meta.id) {
@@ -4844,7 +4849,9 @@ private fun UnifiedPlayerHost(
                 previous.sleepTimerEndOfTrack == next.sleepTimerEndOfTrack
         }
     }
-    val playerState by playerChromeFlow.collectAsState(PlayerRepository.hostState.value)
+    val playerState by playerChromeFlow.collectAsStateWithLifecycle(
+        initialValue = PlayerUiState(),
+    )
     val track = playerState.currentTrack ?: return
     val context = LocalContext.current
     val density = LocalDensity.current

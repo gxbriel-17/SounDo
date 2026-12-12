@@ -67,7 +67,7 @@ internal object FfmpegWaveformDecoder {
             if (directFile == null) {
                 val inputStream = context.contentResolver.openInputStream(audioUri)
                 if (inputStream == null) {
-                    process.destroyForcibly()
+                    process.destroy()
                     return null
                 }
                 val procOut = process.outputStream
@@ -142,7 +142,7 @@ internal object FfmpegWaveformDecoder {
             return null
         } finally {
             runCatching { feederThread?.interrupt() }
-            runCatching { process?.destroyForcibly() }
+            runCatching { process?.destroy() }
         }
     }
 

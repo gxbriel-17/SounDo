@@ -8,26 +8,30 @@ import org.junit.Test
 
 class PermissionCoordinatorTest {
     @Test
-    fun firstLaunchRequestsOnlyRuntimePermissionsRequiredByApi() {
+    fun capabilitiesRequestOnlyTheirRelevantPermissionsAcrossApiLevels() {
         assertEquals(
-            listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
-            PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.N),
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+            PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION_CODES.N),
         )
         assertEquals(
-            listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
-            PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.P),
+            listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+            PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION_CODES.P),
         )
         assertEquals(
             listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
-            PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.Q),
+            PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION_CODES.Q),
         )
         assertEquals(
-            listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
-            PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.TIRAMISU - 1),
+            emptyList<String>(),
+            PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION_CODES.Q),
         )
         assertEquals(
-            listOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS),
-            PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.TIRAMISU),
+            listOf(Manifest.permission.READ_MEDIA_AUDIO),
+            PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION_CODES.TIRAMISU),
+        )
+        assertEquals(
+            listOf(Manifest.permission.POST_NOTIFICATIONS),
+            PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_NOTIFICATIONS, Build.VERSION_CODES.TIRAMISU),
         )
     }
 

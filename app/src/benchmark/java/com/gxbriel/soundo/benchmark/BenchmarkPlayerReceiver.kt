@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Trace
 import com.gxbriel.soundo.playback.PlayableTrack
 import com.gxbriel.soundo.playback.PlayerRepository
+import com.gxbriel.soundo.permissions.PermissionCapability
 import com.gxbriel.soundo.permissions.PermissionCoordinator
 import java.io.File
 import java.nio.ByteBuffer
@@ -52,7 +53,9 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
         // denied access to shared audio; this records only an attempt in its private prefs.
         PermissionCoordinator.recordRequest(
             context,
-            PermissionCoordinator.firstLaunchPermissions(Build.VERSION.SDK_INT),
+            PermissionCapability.values()
+                .flatMap { capability -> PermissionCoordinator.permissionsFor(capability, Build.VERSION.SDK_INT) }
+                .distinct(),
         )
         check(
             context.getSharedPreferences(BENCHMARK_PREFERENCES, Context.MODE_PRIVATE)

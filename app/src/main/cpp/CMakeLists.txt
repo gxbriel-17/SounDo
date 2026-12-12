@@ -19,6 +19,7 @@ target_link_libraries(
     yutudo_net_transport
     ${log-lib}
 )
+target_link_options(yutudo_net_transport PRIVATE "-Wl,-z,max-page-size=16384")
 
 # 2. libbyedpi.so native shared library
 file(GLOB BYE_DPI_SRC third_party/byedpi/*.c)
@@ -37,6 +38,7 @@ target_link_libraries(
     byedpi
     ${log-lib}
 )
+target_link_options(byedpi PRIVATE "-Wl,-z,max-page-size=16384")
 
 # 3. ByeDPI (ciadpi) native executable
 add_executable(
@@ -84,6 +86,7 @@ target_link_libraries(
     ${log-lib}
     ZLIB::ZLIB
 )
+target_link_options(tpws PRIVATE "-Wl,-z,max-page-size=16384")
 
 # 4. Native fast waveform decoder (dr_mp3, MIT-0 / Public Domain)
 add_library(
@@ -98,3 +101,4 @@ target_link_libraries(
     ${log-lib}
     m
 )
+target_link_options(soundo_waveform PRIVATE "-Wl,-z,max-page-size=16384")
