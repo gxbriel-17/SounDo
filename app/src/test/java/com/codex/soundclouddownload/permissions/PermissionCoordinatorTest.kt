@@ -25,7 +25,19 @@ class PermissionCoordinatorTest {
 
     @Test
     fun appOwnedMediaStoreDownloadsDoNotRequireBroadStoragePermission() {
-        assertTrue(PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION_CODES.Q).isEmpty())
+        listOf(
+            Build.VERSION_CODES.Q,
+            Build.VERSION_CODES.R,
+            Build.VERSION_CODES.S,
+            Build.VERSION_CODES.TIRAMISU,
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            Build.VERSION_CODES.VANILLA_ICE_CREAM,
+        ).forEach { sdk ->
+            assertTrue(
+                "App-owned MediaStore writes must not request broad storage on API $sdk",
+                PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, sdk).isEmpty(),
+            )
+        }
         assertEquals(
             listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
             PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION_CODES.P),
