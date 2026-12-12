@@ -3,7 +3,9 @@ package com.gxbriel.soundo
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.gxbriel.soundo.playback.PlayableTrack
@@ -11,6 +13,8 @@ import com.gxbriel.soundo.playback.PlayerRepository
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -98,22 +102,24 @@ class PlayerSeekRegressionTest {
 
     @Test
     fun seekOnRealVariableBitrateMp3UsesMediaStoreContentUri() {
-        val track = queryOwnerMp3Fixture("fixture-03.mp3") ?: return
-        assertTrue("Expected a MediaStore content URI, got ${track.uri}", track.uri.scheme == "content")
-        assertTrue("Expected a long MP3 fixture, duration=${track.durationMs}", track.durationMs > 180_000L)
+        val track = queryOwnerMp3Fixture("fixture-03.mp3")
+        assumeTrue("Owner-provided fixture-03.mp3 is not indexed", track != null)
+        val fixture = checkNotNull(track)
+        assertTrue("Expected a MediaStore content URI, got ${fixture.uri}", fixture.uri.scheme == "content")
+        assertTrue("Expected a long MP3 fixture, duration=${fixture.durationMs}", fixture.durationMs > 180_000L)
 
         try {
-            instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(track)) }
+            instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(fixture)) }
             await("real MP3 becomes seekable") {
                 val progress = PlayerRepository.playerProgressState.value
-                PlayerRepository.state.value.currentTrack?.id == track.id && progress.isSeekable &&
-                    progress.mediaId == track.id && progress.mediaUri == track.uri.toString()
+                PlayerRepository.state.value.currentTrack?.id == fixture.id && progress.isSeekable &&
+                    progress.mediaId == fixture.id && progress.mediaUri == fixture.uri.toString()
             }
 
-            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(10_000L, track.id, track.uri.toString(), 0)) }
-            awaitPosition(track.id, 10_000L, mediaItemIndex = 0)
-            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(90_000L, track.id, track.uri.toString(), 0)) }
-            awaitPosition(track.id, 90_000L, mediaItemIndex = 0)
+            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(10_000L, fixture.id, fixture.uri.toString(), 0)) }
+            awaitPosition(fixture.id, 10_000L, mediaItemIndex = 0)
+            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(90_000L, fixture.id, fixture.uri.toString(), 0)) }
+            awaitPosition(fixture.id, 90_000L, mediaItemIndex = 0)
         } finally {
             instrumentation.runOnMainSync { PlayerRepository.clearQueue(context) }
         }
@@ -121,23 +127,63 @@ class PlayerSeekRegressionTest {
 
     @Test
     fun seekOnRealConstantBitrateMp3UsesMediaStoreContentUri() {
-        val track = queryOwnerMp3Fixture("fixture-01.mp3") ?: return
-        assertTrue("Expected a MediaStore content URI, got ${track.uri}", track.uri.scheme == "content")
-        assertTrue("Expected a seekable MP3 fixture, duration=${track.durationMs}", track.durationMs > 30_000L)
+        val track = queryOwnerMp3Fixture("fixture-01.mp3")
+        assumeTrue("Owner-provided fixture-01.mp3 is not indexed", track != null)
+        val fixture = checkNotNull(track)
+        assertTrue("Expected a MediaStore content URI, got ${fixture.uri}", fixture.uri.scheme == "content")
+        assertTrue("Expected a seekable MP3 fixture, duration=${fixture.durationMs}", fixture.durationMs > 30_000L)
 
         try {
-            instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(track)) }
+            instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(fixture)) }
             await("real CBR MP3 becomes seekable") {
                 val progress = PlayerRepository.playerProgressState.value
-                PlayerRepository.state.value.currentTrack?.id == track.id && progress.isSeekable &&
-                    progress.mediaId == track.id && progress.mediaUri == track.uri.toString()
+                PlayerRepository.state.value.currentTrack?.id == fixture.id && progress.isSeekable &&
+                    progress.mediaId == fixture.id && progress.mediaUri == fixture.uri.toString()
             }
-            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(10_000L, track.id, track.uri.toString(), 0)) }
-            awaitPosition(track.id, 10_000L, mediaItemIndex = 0)
-            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(30_000L, track.id, track.uri.toString(), 0)) }
-            awaitPosition(track.id, 30_000L, mediaItemIndex = 0)
+            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(10_000L, fixture.id, fixture.uri.toString(), 0)) }
+            awaitPosition(fixture.id, 10_000L, mediaItemIndex = 0)
+            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(30_000L, fixture.id, fixture.uri.toString(), 0)) }
+            awaitPosition(fixture.id, 30_000L, mediaItemIndex = 0)
         } finally {
             instrumentation.runOnMainSync { PlayerRepository.clearQueue(context) }
+        }
+    }
+
+    @Test
+    fun media3SeekTargetsPlayTheirDistinctAudioMarkers() = runBlocking {
+        val audio = createMarkedWav(context, "seek-audible-markers.wav")
+        val track = PlayableTrack(
+            id = "seek-audible-markers",
+            title = "Seek audible markers",
+            artist = "SounDo test fixture",
+            uri = Uri.fromFile(audio),
+            durationMs = 55_000L,
+        )
+        try {
+            instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(track)) }
+            await("marked WAV becomes seekable") {
+                val progress = PlayerRepository.playerProgressState.value
+                PlayerRepository.state.value.currentTrack?.id == track.id && progress.isSeekable
+            }
+            delay(600L)
+
+            listOf(10_000L, 30_000L, 40_000L).forEach { targetMs ->
+                val requestElapsedMs = SystemClock.elapsedRealtime()
+                instrumentation.runOnMainSync {
+                    assertTrue(PlayerRepository.seekTo(targetMs, track.id, track.uri.toString(), 0))
+                }
+                Log.i("PlayerSeekAudioMarkers", "marker_seek targetMs=$targetMs requestElapsedMs=$requestElapsedMs")
+                await("Media3 approaches marker at ${targetMs}ms", timeoutMs = 2_000L) {
+                    val progress = PlayerRepository.playerProgressState.value
+                    progress.mediaId == track.id && progress.mediaItemIndex == 0 &&
+                        progress.positionMs in targetMs..(targetMs + 900L)
+                }
+                // The 3 s tone lets host playback capture identify output after each real seek.
+                delay(1_500L)
+            }
+        } finally {
+            instrumentation.runOnMainSync { PlayerRepository.clearQueue(context) }
+            audio.delete()
         }
     }
 
@@ -207,6 +253,37 @@ class PlayerSeekRegressionTest {
             output.write(header)
             val silence = ByteArray(sampleRate * 2)
             repeat(durationSeconds) { output.write(silence) }
+        }
+        return file
+    }
+
+    private fun createMarkedWav(context: Context, name: String): File {
+        val sampleRate = 8_000
+        val durationSeconds = 55
+        val dataSize = sampleRate * 2 * durationSeconds
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(dataSize + 36).put("WAVEfmt ".toByteArray())
+            .putInt(16).putShort(1.toShort()).putShort(1.toShort()).putInt(sampleRate)
+            .putInt(sampleRate * 2).putShort(2.toShort()).putShort(16.toShort())
+            .put("data".toByteArray()).putInt(dataSize).array()
+        val file = File(context.cacheDir, name)
+        file.outputStream().use { output ->
+            output.write(header)
+            val pcm = ByteBuffer.allocate(dataSize).order(ByteOrder.LITTLE_ENDIAN)
+            for (sampleIndex in 0 until sampleRate * durationSeconds) {
+                val frequency = when {
+                    sampleIndex in sampleRate..<(sampleRate * 4) -> 250.0
+                    sampleIndex in (sampleRate * 10)..<(sampleRate * 13) -> 440.0
+                    sampleIndex in (sampleRate * 30)..<(sampleRate * 33) -> 880.0
+                    sampleIndex in (sampleRate * 40)..<(sampleRate * 43) -> 1_320.0
+                    else -> null
+                }
+                val sample = frequency?.let {
+                    (12_000.0 * kotlin.math.sin(2.0 * Math.PI * it * sampleIndex / sampleRate)).toInt()
+                } ?: 0
+                pcm.putShort(sample.toShort())
+            }
+            output.write(pcm.array())
         }
         return file
     }

@@ -17,6 +17,10 @@ import com.gxbriel.soundo.playback.PlayerRepository
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import android.os.SystemClock
+import android.util.Log
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlin.math.PI
 import kotlin.math.sin
 import org.junit.Assert.assertTrue
@@ -30,7 +34,7 @@ class PlayerSeekGestureRegressionTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun waveformTapAndRapidTapsCommitTheirOwnPositions() {
+    fun waveformTapAndRapidTapsCommitTheirOwnPositions() = runBlocking {
         compose.mainClock.autoAdvance = false
         advanceAnimations()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -49,8 +53,6 @@ class PlayerSeekGestureRegressionTest {
             compose.waitUntil(15_000L) {
                 PlayerRepository.state.value.currentTrack?.id == track.id && PlayerRepository.state.value.isPlaying
             }
-            compose.runOnIdle { PlayerRepository.playPause() }
-            compose.waitUntil(5_000L) { !PlayerRepository.state.value.isPlaying }
             advanceAnimations()
 
             compose.onNodeWithTag("mini_player").assertIsDisplayed().performClick()
@@ -60,17 +62,23 @@ class PlayerSeekGestureRegressionTest {
                     .fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithTag("player_waveform", useUnmergedTree = true).assertIsDisplayed()
-            val seek = compose.onNodeWithTag("player_seek").performScrollTo().assertIsDisplayed()
-            val width = seek.fetchSemanticsNode().size.width.toFloat()
+            val waveform = compose.onNodeWithTag("player_waveform", useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed()
+            val width = waveform.fetchSemanticsNode().size.width.toFloat()
 
             // The 1/6 point is exactly 00:10 in this one-minute PCM fixture.
-            seek.performTouchInput { click(Offset(width / 6f, centerY)) }
+            Log.i("PlayerSeekAudioMarkers", "waveform_tap targetMs=10000 elapsedMs=${SystemClock.elapsedRealtime()}")
+            waveform.performTouchInput { click(Offset(width / 6f, centerY)) }
             assertPositionNear(10_000L)
+            delay(1_500L)
 
             // The older 00:45 request must not win over the later 00:30 tap.
-            seek.performTouchInput { click(Offset(width * 0.75f, centerY)) }
-            seek.performTouchInput { click(Offset(width * 0.5f, centerY)) }
+            Log.i("PlayerSeekAudioMarkers", "waveform_tap targetMs=45000 elapsedMs=${SystemClock.elapsedRealtime()}")
+            waveform.performTouchInput { click(Offset(width * 0.75f, centerY)) }
+            Log.i("PlayerSeekAudioMarkers", "waveform_tap targetMs=30000 elapsedMs=${SystemClock.elapsedRealtime()}")
+            waveform.performTouchInput { click(Offset(width * 0.5f, centerY)) }
             assertPositionNear(30_000L)
+            delay(1_500L)
         } finally {
             compose.runOnIdle { PlayerRepository.clearQueue(context) }
             audio.delete()
