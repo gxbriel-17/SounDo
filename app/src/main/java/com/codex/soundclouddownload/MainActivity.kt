@@ -4145,11 +4145,6 @@ private fun PlaylistDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
-                if (onDeletePlaylist != null) {
-                    TextButton(onClick = { showDeleteConfirm = true }) {
-                        Text(stringResource(R.string.delete_playlist), color = SoundoColors.error)
-                    }
-                }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 val cover = playlist.localCoverUri ?: playlist.coverUrl
@@ -4172,6 +4167,15 @@ private fun PlaylistDetailScreen(
                 Spacer(Modifier.height(SoundoSpacing.l))
                 Text(playlist.title, style = SoundoTypography.screenTitle, color = SoundoColors.textPrimary, textAlign = TextAlign.Center)
                 Text(pluralStringResource(R.plurals.track_count, tracks.size, tracks.size), style = SoundoTypography.body, color = SoundoColors.textSecondary)
+                if (onDeletePlaylist != null) {
+                    Spacer(Modifier.height(SoundoSpacing.xs))
+                    TextButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier = Modifier.testTag("playlist_delete"),
+                    ) {
+                        Text(stringResource(R.string.delete_playlist), color = SoundoColors.error)
+                    }
+                }
             }
         }
         item {
