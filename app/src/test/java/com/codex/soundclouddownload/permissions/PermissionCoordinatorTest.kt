@@ -11,7 +11,15 @@ class PermissionCoordinatorTest {
     fun firstLaunchRequestsOnlyRuntimePermissionsRequiredByApi() {
         assertEquals(
             listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
+            PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.N),
+        )
+        assertEquals(
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
             PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.P),
+        )
+        assertEquals(
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+            PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.Q),
         )
         assertEquals(
             listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
