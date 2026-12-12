@@ -44,9 +44,11 @@ class PlayerArtworkQualityUiTest {
                 SoundoPlayerArtwork(requests[0], requests[1], SoundoArtworkImageLoaders.get(context), "Cover", Modifier.size(160.dp))
             }
             compose.waitUntil(10000) {
-                listOf("player_artwork_local_loaded", "player_artwork_candidate_loaded").all { tag ->
-                    compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-                }
+                // The component exposes the loaded tag before AsyncImage's onSuccess;
+                // wait for Coil to report the decoded sizes instead of merely composition.
+                compose.onAllNodesWithTag("player_artwork_local_loaded", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithTag("player_artwork_candidate_loaded", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithTag("player_artwork_candidate_loading", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
             }
             compose.mainClock.advanceTimeBy(1000)
             compose.waitForIdle()

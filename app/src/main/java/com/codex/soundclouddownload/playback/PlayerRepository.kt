@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -182,6 +183,7 @@ object PlayerRepository {
 
     fun playQueueItemAt(context: Context, queueTracks: List<PlayableTrack>, index: Int) {
         if (index !in queueTracks.indices) return
+        pendingSeek = null
         invalidateQueueRestore()
         connect(context)
         val queueSnapshot = queueTracks.toList()
@@ -208,6 +210,7 @@ object PlayerRepository {
 
     fun playQueue(context: Context, tracks: List<PlayableTrack>, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
+        pendingSeek = null
         invalidateQueueRestore()
         connect(context)
         // Media3 owns shuffle order; the timeline and the visible/saved queue share indices.
@@ -345,6 +348,7 @@ object PlayerRepository {
 
     private fun resetConnection() {
         invalidateQueueRestore()
+        pendingSeek = null
         controller = null
         connecting = false
         tickerJob?.cancel()
@@ -359,20 +363,38 @@ object PlayerRepository {
         _playerProgressState.value = PlayerProgressState()
     }
 
-    @Volatile
-    private var pendingSeekTargetMs: Long = -1L
-    @Volatile
-    private var pendingSeekUntilMs: Long = 0L
+    private var pendingSeek: PendingPlayerSeek? = null
 
-    fun seekTo(positionMs: Long) {
-        val targetPos = positionMs.coerceAtLeast(0L)
-        val player = controller ?: return
-        pendingSeekTargetMs = targetPos
-        pendingSeekUntilMs = android.os.SystemClock.elapsedRealtime() + 600L
+    fun seekTo(
+        positionMs: Long,
+        expectedMediaId: String,
+        expectedMediaUri: String,
+        expectedMediaItemIndex: Int,
+    ): Boolean {
+        val player = controller ?: return false
+        val itemIdentity = playerItemIdentity(player) ?: return false
+        val expectedIdentity = PlayerItemIdentity(expectedMediaItemIndex, expectedMediaId, expectedMediaUri)
+        val durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        val canSeek = player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) &&
+            player.isCurrentMediaItemSeekable
+        val targetPos = resolvePlayerSeekTarget(
+            requestedPositionMs = positionMs,
+            expectedItemIdentity = expectedIdentity,
+            currentItemIdentity = itemIdentity,
+            isSeekable = canSeek,
+            durationMs = durationMs,
+        ) ?: return false
+
+        val request = PendingPlayerSeek(
+            itemIdentity = itemIdentity,
+            targetPositionMs = targetPos,
+            expiresAtElapsedMs = SystemClock.elapsedRealtime() + 600L,
+        )
+        pendingSeek = request
         player.seekTo(targetPos)
-        _state.update { it.copy(positionMs = targetPos) }
-        _playerProgressState.update { it.copy(positionMs = targetPos) }
-        persistPlaybackPosition(player, force = true, positionMs = targetPos)
+        AppLogger.i(TAG, "PLAYER_SEEK_DISPATCH index=${itemIdentity.mediaItemIndex} durationMs=$durationMs targetMs=$targetPos")
+        updateState(player)
+        return true
     }
 
     fun removeQueueItemAt(index: Int) {
@@ -471,6 +493,7 @@ object PlayerRepository {
     }
 
     fun clearQueue(context: Context? = appContextRef): Deferred<Boolean> {
+        pendingSeek = null
         invalidateQueueRestore()
         playRequestJob?.cancel()
         cancelSleepTimer()
@@ -726,7 +749,38 @@ object PlayerRepository {
             runCatching { updateState(player) }
         }
 
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            val player = controller ?: return
+            val request = pendingSeek ?: return
+            val itemIdentity = playerItemIdentity(player)
+            if (itemIdentity != request.itemIdentity) {
+                pendingSeek = null
+                return
+            }
+            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                val actualPositionMs = player.currentPosition.coerceAtLeast(0L)
+                if (kotlin.math.abs(actualPositionMs - request.targetPositionMs) <= 1_000L) {
+                    pendingSeek = null
+                }
+                AppLogger.i(
+                    TAG,
+                    "PLAYER_SEEK_DISCONTINUITY index=${itemIdentity.mediaItemIndex} reason=$reason " +
+                        "targetMs=${request.targetPositionMs} actualMs=$actualPositionMs",
+                )
+            }
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            controller?.let { player ->
+                val request = pendingSeek
+                if (request != null && playerItemIdentity(player) != request.itemIdentity) {
+                    pendingSeek = null
+                }
+            }
             if (requestedNextTrackId != null &&
                 (mediaItem?.mediaId == requestedNextTrackId || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
             ) {
@@ -773,6 +827,23 @@ object PlayerRepository {
         }.getOrDefault(false)
     }
 
+    private fun playerItemIdentity(player: Player): PlayerItemIdentity? {
+        val index = player.currentMediaItemIndex
+        val mediaItem = player.currentMediaItem ?: return null
+        if (index < 0 || mediaItem.mediaId.isBlank()) return null
+        return PlayerItemIdentity(
+            mediaItemIndex = index,
+            mediaId = mediaItem.mediaId,
+            mediaUri = mediaItem.localConfiguration?.uri?.toString(),
+        )
+    }
+
+    private fun playerDurationMs(player: Player): Long =
+        player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+
+    private fun playerCanSeek(player: Player): Boolean =
+        player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) && player.isCurrentMediaItemSeekable
+
     private fun startTicker() {
         tickerJob?.cancel()
         tickerJob = scope.launch {
@@ -791,22 +862,27 @@ object PlayerRepository {
     private fun updateProgress(player: Player) {
         runCatching {
             val index = if (player.mediaItemCount > 0) player.currentMediaItemIndex else -1
-            val track = queue.getOrNull(index)
+            val itemIdentity = playerItemIdentity(player)
             val rawPositionMs = player.currentPosition.coerceAtLeast(0L)
-            if (isPlaybackActive(player)) {
-                persistPlaybackPosition(player, positionMs = rawPositionMs)
-            }
             val projection = projectPlayerPosition(
                 rawPositionMs = rawPositionMs,
-                pendingTargetMs = pendingSeekTargetMs,
-                pendingUntilMs = pendingSeekUntilMs,
+                itemIdentity = itemIdentity,
+                pendingSeek = pendingSeek,
                 nowMs = SystemClock.elapsedRealtime(),
             )
-            pendingSeekTargetMs = projection.pendingTargetMs
+            pendingSeek = projection.pendingSeek
+            if (isPlaybackActive(player) && projection.pendingSeek == null) {
+                persistPlaybackPosition(player, positionMs = rawPositionMs)
+            }
+            val durationMs = playerDurationMs(player)
             val next = PlayerProgressState(
                 positionMs = projection.positionMs,
-                durationMs = runCatching { player.duration.takeIf { it > 0 } }.getOrNull() ?: track?.durationMs ?: 0L,
+                durationMs = durationMs,
                 bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
+                mediaItemIndex = itemIdentity?.mediaItemIndex ?: -1,
+                mediaId = itemIdentity?.mediaId,
+                mediaUri = itemIdentity?.mediaUri,
+                isSeekable = playerCanSeek(player) && durationMs > 0L,
             )
             if (_playerProgressState.value != next) {
                 _playerProgressState.value = next
@@ -832,23 +908,25 @@ object PlayerRepository {
             }
             val isPlaying = isPlaybackActive(player)
             val posMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+            val itemIdentity = playerItemIdentity(player)
+            val projection = projectPlayerPosition(
+                rawPositionMs = posMs,
+                itemIdentity = itemIdentity,
+                pendingSeek = pendingSeek,
+                nowMs = SystemClock.elapsedRealtime(),
+            )
+            pendingSeek = projection.pendingSeek
             val pausedPositionChanged = !isPlaying && posMs != _state.value.positionMs
-            if (isPlaying || _state.value.isPlaying || pausedPositionChanged) {
+            if (projection.pendingSeek == null && (isPlaying || _state.value.isPlaying || pausedPositionChanged)) {
                 persistPlaybackPosition(
                     player,
                     force = (_state.value.isPlaying && !isPlaying) || pausedPositionChanged,
                     positionMs = posMs,
                 )
             }
-            val projection = projectPlayerPosition(
-                rawPositionMs = posMs,
-                pendingTargetMs = pendingSeekTargetMs,
-                pendingUntilMs = pendingSeekUntilMs,
-                nowMs = SystemClock.elapsedRealtime(),
-            )
-            pendingSeekTargetMs = projection.pendingTargetMs
             val effectivePosMs = projection.positionMs
-            val durMs = runCatching { player.duration.takeIf { it > 0 } }.getOrNull() ?: track?.durationMs ?: 0L
+            val actualDurationMs = playerDurationMs(player)
+            val durMs = actualDurationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L
             val bufMs = runCatching { player.bufferedPosition.coerceAtLeast(0L) }.getOrDefault(0L)
 
             val nextTrackState = CurrentTrackState(
@@ -861,8 +939,12 @@ object PlayerRepository {
 
             val nextProgressState = PlayerProgressState(
                 positionMs = effectivePosMs,
-                durationMs = durMs,
+                durationMs = actualDurationMs,
                 bufferedPositionMs = bufMs,
+                mediaItemIndex = itemIdentity?.mediaItemIndex ?: -1,
+                mediaId = itemIdentity?.mediaId,
+                mediaUri = itemIdentity?.mediaUri,
+                isSeekable = playerCanSeek(player) && actualDurationMs > 0L,
             )
             if (_playerProgressState.value != nextProgressState) {
                 _playerProgressState.value = nextProgressState
@@ -1065,6 +1147,13 @@ object PlayerRepository {
         val index = player.currentMediaItemIndex
         val track = queue.getOrNull(index) ?: return
         val now = SystemClock.elapsedRealtime()
+        val request = pendingSeek
+        if (request != null && request.itemIdentity == playerItemIdentity(player) &&
+            now < request.expiresAtElapsedMs &&
+            kotlin.math.abs(player.currentPosition.coerceAtLeast(0L) - request.targetPositionMs) > 1_000L
+        ) {
+            return
+        }
         if (!force && now - lastProgressPersistElapsedMs < 5_000L) return
 
         val savedQueue = originalQueue.ifEmpty { queue }

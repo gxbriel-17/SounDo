@@ -3,12 +3,14 @@ package com.gxbriel.soundo.waveform
 import android.media.AudioFormat
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.io.File
 import kotlin.math.sqrt
 
 class WaveformV2Test {
@@ -148,5 +150,38 @@ class WaveformV2Test {
         val corrupted = encoded.copyOf()
         corrupted[corrupted.size - 1] = (corrupted.last().toInt() xor 0xFF).toByte()
         assertNull(WaveformDiskCache.decode(corrupted, digest))
+    }
+
+    @Test
+    fun localFileRevisionSeparatesEqualMetadataFilesWithoutPersistingTheirPaths() {
+        val directory = kotlin.io.path.createTempDirectory("soundo-waveform-revision").toFile()
+        try {
+            val first = File(directory, "first.mp3").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+            val second = File(directory, "second.mp3").apply { writeBytes(byteArrayOf(4, 3, 2, 1)) }
+            val sameModifiedTime = 1_700_000_000_000L
+            assertTrue(first.setLastModified(sameModifiedTime))
+            assertTrue(second.setLastModified(sameModifiedTime))
+            assertEquals(first.length(), second.length())
+            assertEquals(first.lastModified(), second.lastModified())
+
+            val firstIdentity = WaveformDiskCache.fileRevisionIdentity(first, 10_000L)
+            val secondIdentity = WaveformDiskCache.fileRevisionIdentity(second, 10_000L)
+            assertNotNull(firstIdentity)
+            assertNotNull(secondIdentity)
+            val firstDigest = WaveformDiskCache.revisionDigest(firstIdentity!!)
+            val secondDigest = WaveformDiskCache.revisionDigest(secondIdentity!!)
+            assertFalse(firstDigest.contentEquals(secondDigest))
+            assertFalse(WaveformDiskCache.cacheKeyHex(firstDigest).contains(directory.canonicalPath))
+
+            val changedFileIdentity = WaveformDiskCache.fileRevisionIdentity(first, 10_000L)
+            assertTrue(first.setLastModified(sameModifiedTime + 2_000L))
+            assertFalse(
+                WaveformDiskCache.revisionDigest(changedFileIdentity!!).contentEquals(
+                    WaveformDiskCache.revisionDigest(WaveformDiskCache.fileRevisionIdentity(first, 10_000L)!!),
+                ),
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 }

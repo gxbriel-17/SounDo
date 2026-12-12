@@ -57,6 +57,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +77,7 @@ import androidx.compose.ui.platform.testTag
 import com.gxbriel.soundo.ui.theme.SoundoHaptics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -139,7 +141,7 @@ fun SoundoPlayerControls(
     onNext: () -> Unit,
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
-    onSeek: (Long) -> Unit,
+    onSeek: (positionMs: Long, mediaId: String, mediaUri: String, mediaItemIndex: Int) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val track = state.currentTrack ?: return
@@ -239,11 +241,10 @@ fun SoundoPlayerControls(
                 }
                 // Recreating the gesture when the track changes prevents a drag seeking the next track.
                 Column(Modifier.padding(top = 8.dp)) {
-                    key(track.id) {
+                    key(track.id, track.uri, state.currentIndex) {
                         val context = LocalContext.current
                         var waveformPeaks by remember(track.id, track.uri) {
-                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri, peakCount = 256)
-                            mutableStateOf(localCached?.let(WaveformPeaks::copyOf))
+                            mutableStateOf<WaveformPeaks?>(null)
                         }
                         LaunchedEffect(track.id, track.uri) {
                             if (waveformPeaks == null) {
@@ -257,7 +258,14 @@ fun SoundoPlayerControls(
                                 waveformPeaks = peaks?.let(WaveformPeaks::copyOf)
                             }
                         }
-                        SoundoPlayerTimeline(state.durationMs, waveformPeaks, onSeek)
+                        SoundoPlayerTimeline(
+                            fallbackDurationMs = track.durationMs,
+                            expectedMediaId = track.id,
+                            expectedMediaUri = track.uri.toString(),
+                            expectedMediaItemIndex = state.currentIndex,
+                            waveformPeaks = waveformPeaks,
+                            onSeek = onSeek,
+                        )
                     }
                 }
 
@@ -368,57 +376,82 @@ private fun PlayerTool(
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun SoundoPlayerTimeline(
     fallbackDurationMs: Long,
+    expectedMediaId: String,
+    expectedMediaUri: String,
+    expectedMediaItemIndex: Int,
     waveformPeaks: WaveformPeaks?,
-    onSeek: (Long) -> Unit,
+    onSeek: (positionMs: Long, mediaId: String, mediaUri: String, mediaItemIndex: Int) -> Boolean,
 ) {
     val progressState by PlayerRepository.playerProgressState.collectAsState()
     val view = LocalView.current
-    var dragging by remember { mutableStateOf(false) }
+    var dragMode by remember(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) { mutableStateOf<SeekInputMode?>(null) }
     var dragRatio by remember { mutableFloatStateOf(0f) }
+    var dragDurationMs by remember { mutableLongStateOf(0L) }
+    var dragWidthPx by remember { mutableIntStateOf(0) }
     var lastTickRatio by remember { mutableFloatStateOf(0f) }
     var lastTickAtMs by remember { mutableLongStateOf(0L) }
-    val duration = (if (progressState.durationMs > 0L) progressState.durationMs else fallbackDurationMs).coerceAtLeast(0L)
-    val position = progressState.positionMs.coerceIn(0L, duration)
+    val progressMatchesItem = progressState.mediaItemIndex == expectedMediaItemIndex &&
+        progressState.mediaId == expectedMediaId && progressState.mediaUri == expectedMediaUri
+    val duration = (if (progressMatchesItem && progressState.durationMs > 0L) {
+        progressState.durationMs
+    } else {
+        fallbackDurationMs
+    }).coerceAtLeast(0L)
+    val position = if (progressMatchesItem) progressState.positionMs.coerceIn(0L, duration) else 0L
+    val canSeek = progressMatchesItem && progressState.isSeekable && progressState.durationMs > 0L && expectedMediaItemIndex >= 0
     val ratio = if (duration > 0L) position.toFloat() / duration else 0f
+    val dragging = dragMode != null
     val displayedRatio = if (dragging) dragRatio else ratio
     val displayedRatioState = rememberUpdatedState(displayedRatio)
-    val displayedPosition = if (dragging) (dragRatio * duration).toLong() else position
+    val displayedPosition = if (dragging) (dragRatio * dragDurationMs).toLong() else position
     val seekLabel = stringResource(R.string.player_seek)
 
     val currentDuration by rememberUpdatedState(duration)
+    val currentCanSeek by rememberUpdatedState(canSeek)
     val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentItemIndex by rememberUpdatedState(expectedMediaItemIndex)
 
-    if (waveformPeaks != null && !waveformPeaks.isEmpty) {
+    val showWaveform = waveformPeaks != null && !waveformPeaks.isEmpty && dragMode != SeekInputMode.SLIDER
+
+    if (showWaveform) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(72.dp)
                 .semantics {
                     contentDescription = seekLabel
-                    progressBarRangeInfo = ProgressBarRangeInfo(displayedRatio, 0f..1f)
-                    if (currentDuration > 0L) {
+                    if (duration > 0L) progressBarRangeInfo = ProgressBarRangeInfo(displayedRatio, 0f..1f)
+                    if (canSeek) {
                         setProgress { target ->
                             val clamped = target.coerceIn(0f, 1f)
-                            currentOnSeek((clamped * currentDuration).toLong().coerceIn(0L, currentDuration))
-                            true
+                            currentOnSeek(
+                                (clamped * currentDuration).toLong().coerceIn(0L, currentDuration),
+                                expectedMediaId,
+                                expectedMediaUri,
+                                currentItemIndex,
+                            )
                         }
+                    } else {
+                        disabled()
                     }
                 }
                 .testTag("player_seek")
-                .pointerInput(Unit) {
+                .pointerInput(expectedMediaId, expectedMediaUri, expectedMediaItemIndex, duration, canSeek) {
                     detectTapGestures { offset ->
                         val dur = currentDuration
-                        if (dur <= 0L) return@detectTapGestures
+                        if (!currentCanSeek || dur <= 0L) return@detectTapGestures
                         val tapRatio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         SoundoHaptics.gestureEnd(view)
-                        currentOnSeek((tapRatio * dur).toLong().coerceIn(0L, dur))
+                        currentOnSeek((tapRatio * dur).toLong().coerceIn(0L, dur), expectedMediaId, expectedMediaUri, currentItemIndex)
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(expectedMediaId, expectedMediaUri, expectedMediaItemIndex, duration, canSeek) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
-                            if (currentDuration <= 0L) return@detectHorizontalDragGestures
-                            dragging = true
+                            if (!currentCanSeek || currentDuration <= 0L) return@detectHorizontalDragGestures
+                            dragMode = SeekInputMode.WAVEFORM
+                            dragDurationMs = currentDuration
+                            dragWidthPx = size.width
                             val r = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                             dragRatio = r
                             lastTickRatio = r
@@ -426,7 +459,11 @@ private fun SoundoPlayerTimeline(
                             SoundoHaptics.tick(view)
                         },
                         onHorizontalDrag = { change, _ ->
-                            if (!dragging) return@detectHorizontalDragGestures
+                            if (dragMode != SeekInputMode.WAVEFORM) return@detectHorizontalDragGestures
+                            if (size.width != dragWidthPx) {
+                                dragMode = null
+                                return@detectHorizontalDragGestures
+                            }
                             change.consume()
                             val now = SystemClock.uptimeMillis()
                             val r = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -438,15 +475,15 @@ private fun SoundoPlayerTimeline(
                             }
                         },
                         onDragEnd = {
-                            val dur = currentDuration
-                            if (dragging && dur > 0L) {
+                            val dur = dragDurationMs
+                            if (dragMode == SeekInputMode.WAVEFORM && currentCanSeek && size.width == dragWidthPx && dur > 0L) {
                                 SoundoHaptics.gestureEnd(view)
-                                currentOnSeek((dragRatio * dur).toLong().coerceIn(0L, dur))
+                                currentOnSeek((dragRatio * dur).toLong().coerceIn(0L, dur), expectedMediaId, expectedMediaUri, currentItemIndex)
                             }
-                            dragging = false
+                            dragMode = null
                         },
                         onDragCancel = {
-                            dragging = false
+                            dragMode = null
                         },
                     )
                 },
@@ -456,11 +493,12 @@ private fun SoundoPlayerTimeline(
     } else {
         Slider(
             value = displayedRatio,
-            enabled = duration > 0L,
+            enabled = canSeek,
             onValueChange = {
                 val now = SystemClock.uptimeMillis()
-                if (!dragging) {
-                    dragging = true
+                if (dragMode != SeekInputMode.SLIDER) {
+                    dragMode = SeekInputMode.SLIDER
+                    dragDurationMs = duration
                     lastTickRatio = it
                     lastTickAtMs = now
                     SoundoHaptics.tick(view)
@@ -473,11 +511,16 @@ private fun SoundoPlayerTimeline(
                 }
             },
             onValueChangeFinished = {
-                if (dragging && duration > 0L) {
+                if (dragMode == SeekInputMode.SLIDER && canSeek && dragDurationMs > 0L) {
                     SoundoHaptics.gestureEnd(view)
-                    onSeek((dragRatio * duration).toLong().coerceIn(0L, duration))
+                    onSeek(
+                        (dragRatio * dragDurationMs).toLong().coerceIn(0L, dragDurationMs),
+                        expectedMediaId,
+                        expectedMediaUri,
+                        expectedMediaItemIndex,
+                    )
                 }
-                dragging = false
+                dragMode = null
             },
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel }.testTag("player_seek"),
             colors = SliderDefaults.colors(
@@ -499,6 +542,11 @@ private fun SoundoPlayerTimeline(
         Text(playerTime(displayedPosition), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
         Text(playerTime(duration), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
     }
+}
+
+private enum class SeekInputMode {
+    WAVEFORM,
+    SLIDER,
 }
 
 private fun playerTime(milliseconds: Long): String {

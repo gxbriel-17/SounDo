@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
@@ -74,7 +75,7 @@ class PlayerQueueRegressionTest {
 
     @Test fun renameUpdatesSessionAndSurvivesReconnectIncludingWhilePlayerIsClosed() = withSession { tracks ->
         main {
-            PlayerRepository.seekTo(23000L)
+            seekCurrentItem(23000L)
             PlayerRepository.updateTrackMetadata(tracks[0].id, "Renamed", "New artist")
         }
         await {
@@ -96,7 +97,7 @@ class PlayerQueueRegressionTest {
     @Test fun artworkUpgradeUpdatesCurrentAndClosedPlayerWithoutChangingCursor() = withSession { tracks ->
         val artwork = Uri.parse("file:///artwork-qa-upgraded.jpg")
         main {
-            PlayerRepository.seekTo(23000L)
+            seekCurrentItem(23000L)
             PlayerRepository.updateTrackArtwork(context, tracks[0].id, artwork)
         }
         await { PlayerRepository.state.value.currentTrack?.artworkUri == artwork }
@@ -175,11 +176,74 @@ class PlayerQueueRegressionTest {
         }
     }
 
+    @Test fun transportAndPlaybackModesStayAlignedWithMedia3AcrossReconnect() = withSession { tracks ->
+        main { PlayerRepository.playPause() }
+        await { PlayerRepository.state.value.isPlaying }
+        main { assertTrue(probe.playWhenReady) }
+
+        main { PlayerRepository.next() }
+        await { PlayerRepository.state.value.currentTrack?.id == tracks[1].id && PlayerRepository.state.value.isPlaying }
+        awaitActualTrack(tracks[1].id)
+
+        main { PlayerRepository.previous() }
+        await { PlayerRepository.state.value.currentTrack?.id == tracks[0].id && PlayerRepository.state.value.isPlaying }
+        awaitActualTrack(tracks[0].id)
+
+        android.os.SystemClock.sleep(1_600L)
+        main { seekCurrentItem(20_000L) }
+        await { PlayerRepository.state.value.positionMs >= 19_000L }
+        main { PlayerRepository.previous() }
+        await { PlayerRepository.state.value.currentTrack?.id == tracks[0].id && PlayerRepository.state.value.positionMs <= 1_000L }
+        main { PlayerRepository.previous() }
+        await { PlayerRepository.state.value.currentTrack?.id == tracks.last().id }
+        awaitActualTrack(tracks.last().id)
+
+        main { PlayerRepository.toggleShuffle() }
+        await {
+            var enabled = false
+            main { enabled = probe.shuffleModeEnabled }
+            enabled
+        }
+
+        main { PlayerRepository.cycleRepeatMode() }
+        await {
+            var mode = Player.REPEAT_MODE_OFF
+            main { mode = probe.repeatMode }
+            mode == Player.REPEAT_MODE_ALL
+        }
+        main { PlayerRepository.cycleRepeatMode() }
+        await {
+            var mode = Player.REPEAT_MODE_OFF
+            main { mode = probe.repeatMode }
+            mode == Player.REPEAT_MODE_ONE
+        }
+
+        reconnect()
+        assertTrue(PlayerRepository.state.value.shuffleEnabled)
+        assertEquals(RepeatMode.ONE, PlayerRepository.state.value.repeatMode)
+        main {
+            assertTrue(probe.shuffleModeEnabled)
+            assertEquals(Player.REPEAT_MODE_ONE, probe.repeatMode)
+        }
+
+        main { PlayerRepository.cycleRepeatMode() }
+        await { PlayerRepository.state.value.repeatMode == RepeatMode.OFF }
+        main { PlayerRepository.playPause() }
+        await { PlayerRepository.state.value.isPlaying }
+        main { assertTrue(probe.playWhenReady) }
+        main { PlayerRepository.playPause() }
+        await { !PlayerRepository.state.value.isPlaying }
+        main {
+            assertEquals(Player.REPEAT_MODE_OFF, probe.repeatMode)
+            assertFalse(probe.playWhenReady)
+        }
+    }
+
     @Test fun endOfTrackTimerPausesEvenWithRepeatOne() = withSession {
         main {
             while (PlayerRepository.state.value.repeatMode != RepeatMode.ONE) PlayerRepository.cycleRepeatMode()
             PlayerRepository.setSleepTimerEndOfTrack()
-            PlayerRepository.seekTo(119800L)
+            seekCurrentItem(119800L)
             PlayerRepository.playPause()
         }
         await { !PlayerRepository.state.value.sleepTimerEndOfTrack && !PlayerRepository.state.value.isPlaying }
@@ -234,6 +298,12 @@ class PlayerQueueRegressionTest {
     }
 
     private fun saved() = context.getSharedPreferences("player_state", Context.MODE_PRIVATE)
+    private fun seekCurrentItem(positionMs: Long) {
+        val progress = PlayerRepository.playerProgressState.value
+        val mediaId = checkNotNull(progress.mediaId)
+        val mediaUri = checkNotNull(progress.mediaUri)
+        check(PlayerRepository.seekTo(positionMs, mediaId, mediaUri, progress.mediaItemIndex))
+    }
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
     private fun await(condition: () -> Boolean) {
         val deadline = android.os.SystemClock.elapsedRealtime() + 20000

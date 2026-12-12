@@ -5266,6 +5266,7 @@ private fun CollapsedPlayerBar(
 ) {
     val track = playerState.currentTrack ?: return
     val view = LocalView.current
+    val artistLineHeight = with(LocalDensity.current) { 14.sp.toDp() }
     var playPulseTrigger by remember { mutableIntStateOf(0) }
     val playPulseScale = remember { Animatable(1f) }
 
@@ -5311,6 +5312,8 @@ private fun CollapsedPlayerBar(
                     color = SoundoColors.textSecondary,
                     modifier = Modifier.testTag("mini_player_artist"),
                 )
+            } else {
+                Spacer(Modifier.height(artistLineHeight))
             }
         }
         IconButton(
@@ -5403,7 +5406,9 @@ private fun ExpandedPlayerContent(
         onRepeat = {
             PlayerRepository.cycleRepeatMode()
         },
-        onSeek = { position -> PlayerRepository.seekTo(position) },
+        onSeek = { position, mediaId, mediaUri, mediaItemIndex ->
+            PlayerRepository.seekTo(position, mediaId, mediaUri, mediaItemIndex)
+        },
     )
 
     if (showQueueSheet) {

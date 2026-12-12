@@ -1,0 +1,146 @@
+package com.gxbriel.soundo
+
+import android.net.Uri
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.gxbriel.soundo.playback.PlayableTrack
+import com.gxbriel.soundo.playback.PlayerRepository
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import android.os.SystemClock
+import android.util.Log
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlin.math.PI
+import kotlin.math.sin
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class PlayerSeekGestureRegressionTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun waveformTapAndRapidTapsCommitTheirOwnPositions() = runBlocking {
+        compose.mainClock.autoAdvance = false
+        advanceAnimations()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val audio = createMarkedWav(File(context.cacheDir, "seek-gesture-markers.wav"))
+        val track = PlayableTrack(
+            id = "seek-gesture-markers",
+            title = "Seek marker fixture",
+            artist = "SounDo test audio",
+            uri = Uri.fromFile(audio),
+            durationMs = DURATION_MS,
+            bytes = audio.length(),
+        )
+
+        try {
+            compose.runOnIdle { PlayerRepository.playQueue(context, listOf(track)) }
+            compose.waitUntil(15_000L) {
+                PlayerRepository.state.value.currentTrack?.id == track.id && PlayerRepository.state.value.isPlaying
+            }
+            advanceAnimations()
+
+            compose.onNodeWithTag("mini_player").assertIsDisplayed().performClick()
+            advanceAnimations()
+            compose.waitUntil(15_000L) {
+                compose.onAllNodesWithTag("player_waveform", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("player_waveform", useUnmergedTree = true).assertIsDisplayed()
+            val waveform = compose.onNodeWithTag("player_waveform", useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed()
+            val width = waveform.fetchSemanticsNode().size.width.toFloat()
+
+            // The 1/6 point is exactly 00:10 in this one-minute PCM fixture.
+            Log.i("PlayerSeekAudioMarkers", "waveform_tap targetMs=10000 elapsedMs=${SystemClock.elapsedRealtime()}")
+            waveform.performTouchInput { click(Offset(width / 6f, centerY)) }
+            assertPositionNear(10_000L)
+            delay(1_500L)
+
+            // The older 00:45 request must not win over the later 00:30 tap.
+            Log.i("PlayerSeekAudioMarkers", "waveform_tap targetMs=45000 elapsedMs=${SystemClock.elapsedRealtime()}")
+            waveform.performTouchInput { click(Offset(width * 0.75f, centerY)) }
+            Log.i("PlayerSeekAudioMarkers", "waveform_tap targetMs=30000 elapsedMs=${SystemClock.elapsedRealtime()}")
+            waveform.performTouchInput { click(Offset(width * 0.5f, centerY)) }
+            assertPositionNear(30_000L)
+            delay(1_500L)
+        } finally {
+            compose.runOnIdle { PlayerRepository.clearQueue(context) }
+            audio.delete()
+        }
+    }
+
+    private fun assertPositionNear(targetMs: Long) {
+        compose.waitUntil(5_000L) {
+            val progress = PlayerRepository.playerProgressState.value
+            progress.isSeekable && progress.positionMs in (targetMs - 1_500L)..(targetMs + 1_500L)
+        }
+        val actual = PlayerRepository.playerProgressState.value.positionMs
+        assertTrue("Expected a confirmed seek near $targetMs ms, got $actual ms", kotlin.math.abs(actual - targetMs) <= 1_500L)
+    }
+
+    private fun advanceAnimations() {
+        compose.mainClock.advanceTimeBy(1_000L)
+        compose.waitForIdle()
+    }
+
+    private fun createMarkedWav(file: File): File {
+        val bytesPerSecond = SAMPLE_RATE * CHANNELS * BITS_PER_SAMPLE / 8
+        val dataBytes = bytesPerSecond * (DURATION_MS / 1_000L).toInt()
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(dataBytes + 36).put("WAVEfmt ".toByteArray())
+            .putInt(16).putShort(1.toShort()).putShort(CHANNELS.toShort()).putInt(SAMPLE_RATE)
+            .putInt(bytesPerSecond).putShort((BITS_PER_SAMPLE / 8).toShort()).putShort(BITS_PER_SAMPLE.toShort())
+            .put("data".toByteArray()).putInt(dataBytes).array()
+        file.outputStream().buffered().use { output ->
+            output.write(header)
+            val samples = ByteArray(64 * 1024)
+            var sampleIndex = 0
+            while (sampleIndex < dataBytes / 2) {
+                val count = minOf(samples.size / 2, dataBytes / 2 - sampleIndex)
+                for (offset in 0 until count) {
+                    val absoluteSample = sampleIndex + offset
+                    val seconds = absoluteSample / SAMPLE_RATE
+                    val markerFrequency = when (seconds / 10) {
+                        0 -> 220.0
+                        1 -> 440.0 // 00:10 marker
+                        2 -> 660.0 // 00:20 marker
+                        3 -> 880.0 // 00:30 marker
+                        4 -> 1_100.0 // 00:40 marker
+                        else -> 1_320.0
+                    }
+                    val phase = 2.0 * PI * markerFrequency * absoluteSample / SAMPLE_RATE
+                    val value = (sin(phase) * Short.MAX_VALUE * 0.25).toInt().toShort()
+                    val byteOffset = offset * 2
+                    samples[byteOffset] = (value.toInt() and 0xff).toByte()
+                    samples[byteOffset + 1] = (value.toInt() shr 8).toByte()
+                }
+                output.write(samples, 0, count * 2)
+                sampleIndex += count
+            }
+        }
+        return file
+    }
+
+    private companion object {
+        const val SAMPLE_RATE = 8_000
+        const val CHANNELS = 1
+        const val BITS_PER_SAMPLE = 16
+        const val DURATION_MS = 60_000L
+    }
+}

@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.gxbriel.soundo.ui.theme.SoundoColors
 
@@ -42,6 +43,7 @@ internal fun SoundoWaveform(
 
     Canvas(
         modifier = modifier
+            .testTag("player_waveform")
             .clipToBounds()
             .drawWithCache {
             val count = peaks.size
