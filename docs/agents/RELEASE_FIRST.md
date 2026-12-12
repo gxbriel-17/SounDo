@@ -27,3 +27,6 @@ The hook records only fixed categories (session/edit/shell/mcp/subagent/other), 
 
 ## Deferred until after release
 Large library fixtures and stress tests, extensive optional screenshot matrices, extra automated review services, new DSP/features and broad toolchain migrations. Do not create issues now just for deferred items. Revisit only when 1.2 is released or evidence shows a real release blocker.
+
+## Direct execution (12 December)
+Follow root AGENTS.md §0. A direct owner prompt is sufficient; issue is tracking, not authorization. Existing checkout/branch and normal debug/QA build by default. Group related accepted fixes in one PR; benchmark isolation only for actual benchmark/data-safety needs. No optional setup blocker, no repeating full audit, no new worktrees or special APKs by default. Continue independent tasks when one action is truly blocked. Preserve signing, migration, data, payment and genuine release gates.
