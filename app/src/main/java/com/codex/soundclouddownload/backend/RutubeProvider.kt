@@ -3,6 +3,7 @@ package com.gxbriel.soundo.backend
 import android.content.Context
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.mapper.VideoInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -150,6 +151,7 @@ object RutubeProvider {
             metadataCache[cleanUrl] = CachedMetadata(metadata, System.currentTimeMillis())
             metadata
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             val rawMsg = t.message.orEmpty().lowercase()
             AppLogger.e(
                 TAG,
