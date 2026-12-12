@@ -177,7 +177,8 @@ class PlayerPlaybackFlowTest {
             val miniBounds = compose.onNodeWithTag("mini_player").fetchSemanticsNode().boundsInRoot
             val footerBounds = compose.onNodeWithTag("bottom_chrome").fetchSemanticsNode().boundsInRoot
             assertTrue("Mini player must stay above navigation and ads", miniBounds.bottom <= footerBounds.top)
-            val miniTags = listOf("mini_player_title", "mini_player_artist", "mini_player_play_pause", "mini_player_next")
+            // The artist node is intentionally absent for the short fixture with blank artist metadata.
+            val miniTags = listOf("mini_player_title", "mini_player_play_pause", "mini_player_next")
             fun miniGeometry(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot().let { bounds ->
                 val host = compose.onNodeWithTag("mini_player").getUnclippedBoundsInRoot()
                 listOf(bounds.left - host.left, bounds.top - host.top, bounds.right - bounds.left, bounds.bottom - bounds.top)
