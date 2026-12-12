@@ -41,10 +41,6 @@ object PermissionCoordinator {
         } else emptyList()
     }
 
-    fun firstLaunchPermissions(sdk: Int): List<String> = PermissionCapability.values()
-        .flatMap { permissionsFor(it, sdk) }
-        .distinct()
-
     fun isGranted(context: Context, capability: PermissionCapability, sdk: Int = Build.VERSION.SDK_INT): Boolean {
         val runtimeGranted = permissionsFor(capability, sdk).all {
             context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED

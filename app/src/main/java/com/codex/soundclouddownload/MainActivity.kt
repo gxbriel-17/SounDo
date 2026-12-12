@@ -805,14 +805,6 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
             }
         }
 
-        LaunchedEffect(Unit) {
-            withFrameNanos { }
-            val firstRunMissing = PermissionCoordinator.firstLaunchPermissions(Build.VERSION.SDK_INT)
-                .filter { PermissionCoordinator.attempts(context, it) == 0 }
-                .let { PermissionCoordinator.missing(context, it) }
-            if (firstRunMissing.isNotEmpty()) launchPermissionRequest(firstRunMissing)
-        }
-
         LaunchedEffect(selectedTab) {
             if (selectedTab == AppTab.Download && !mainBannerReady) {
                 delay(POST_TAB_TRANSITION_WORK_DELAY_MS)
@@ -865,7 +857,6 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                                     val targetTab = if (it == 0) AppTab.Download else AppTab.Library
                                     if (targetTab == AppTab.Library) hasVisitedLibrary = true
                                     selectedTab = targetTab
-                                    if (targetTab == AppTab.Library) requestCapability(PermissionCapability.AUDIO_LIBRARY)
                                 },
                                 downloadLabel = stringResource(R.string.home_tab),
                             )
