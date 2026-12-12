@@ -57,12 +57,49 @@ class PlayerSeekRegressionTest {
         }
     }
 
-    private fun awaitPosition(mediaId: String, targetMs: Long) {
+    @Test
+    fun seekDistinguishesRepeatedQueueOccurrenceWithSameIdAndUri() {
+        val audio = createSilentWav(context, "seek-duplicate-occurrence-fixture.wav", durationSeconds = 180)
+        val uri = Uri.fromFile(audio)
+        val repeated = PlayableTrack("seek-repeated", "Repeated", "Test", uri, durationMs = 180_000L)
+
+        try {
+            instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(repeated, repeated)) }
+            await("first repeated occurrence becomes seekable") {
+                val progress = PlayerRepository.playerProgressState.value
+                progress.isSeekable && progress.mediaItemIndex == 0 && progress.mediaId == repeated.id &&
+                    progress.mediaUri == uri.toString()
+            }
+            instrumentation.runOnMainSync {
+                assertFalse(PlayerRepository.seekTo(10_000L, repeated.id, uri.toString(), 1))
+                assertTrue(PlayerRepository.seekTo(18_000L, repeated.id, uri.toString(), 0))
+            }
+            awaitPosition(repeated.id, 18_000L, mediaItemIndex = 0)
+
+            instrumentation.runOnMainSync { PlayerRepository.next() }
+            await("second repeated occurrence becomes current") {
+                val progress = PlayerRepository.playerProgressState.value
+                progress.isSeekable && progress.mediaItemIndex == 1 && progress.mediaId == repeated.id &&
+                    progress.mediaUri == uri.toString()
+            }
+            instrumentation.runOnMainSync {
+                assertFalse(PlayerRepository.seekTo(10_000L, repeated.id, uri.toString(), 0))
+                assertTrue(PlayerRepository.seekTo(42_000L, repeated.id, uri.toString(), 1))
+            }
+            awaitPosition(repeated.id, 42_000L, mediaItemIndex = 1)
+        } finally {
+            instrumentation.runOnMainSync { PlayerRepository.clearQueue(context) }
+            audio.delete()
+        }
+    }
+
+    private fun awaitPosition(mediaId: String, targetMs: Long, mediaItemIndex: Int = -1) {
         // Let the pending visual target expire, then assert the position Media3 reports.
         Thread.sleep(900L)
         await("Media3 confirms the requested seek position") {
             val progress = PlayerRepository.playerProgressState.value
             progress.mediaId == mediaId && progress.isSeekable &&
+                (mediaItemIndex == -1 || progress.mediaItemIndex == mediaItemIndex) &&
                 progress.positionMs in (targetMs - 1_000L)..(targetMs + 4_000L)
         }
     }

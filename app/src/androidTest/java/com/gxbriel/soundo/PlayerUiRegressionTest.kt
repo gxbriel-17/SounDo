@@ -147,6 +147,11 @@ class PlayerPlaybackFlowTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test fun miniPlayerExpansionSeekingAndSpeedControlUseExistingPlaybackSession() {
+        // Aurora deliberately requests frames forever with withFrameNanos. Auto-advancing
+        // until idle therefore cannot finish, even before playback starts. Control only
+        // this test's animation clock; Android draw/layout and Espresso idlers stay enabled.
+        compose.mainClock.autoAdvance = false
+        advanceUiAnimations()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         // A local silent WAV exercises the real Media3 session without a network dependency.
         val audio = File(context.cacheDir, "player-ui-fixture.wav")
@@ -167,6 +172,7 @@ class PlayerPlaybackFlowTest {
         try {
             compose.runOnIdle { PlayerRepository.playQueue(context, listOf(first, second)) }
             compose.waitUntil(15000) { PlayerRepository.state.value.currentTrack?.id == first.id && PlayerRepository.state.value.isPlaying }
+            advanceUiAnimations()
             compose.onNodeWithTag("mini_player").assertIsDisplayed()
             val miniBounds = compose.onNodeWithTag("mini_player").fetchSemanticsNode().boundsInRoot
             val footerBounds = compose.onNodeWithTag("bottom_chrome").fetchSemanticsNode().boundsInRoot
@@ -179,32 +185,48 @@ class PlayerPlaybackFlowTest {
             val miniMetadataBounds = miniTags.associateWith(::miniGeometry)
             compose.onNodeWithTag("mini_player_next").performClick()
             compose.waitUntil(5000) { PlayerRepository.state.value.currentTrack?.id == second.id }
+            advanceUiAnimations()
             miniTags.forEach { tag ->
                 assertEquals("$tag moved when switching to short metadata", miniMetadataBounds.getValue(tag), miniGeometry(tag))
             }
             compose.onNodeWithTag("mini_player").performClick()
+            advanceUiAnimations()
             compose.onNodeWithTag("player_play_pause").performScrollTo().assertIsDisplayed().performClick()
             compose.waitUntil(5000) { !PlayerRepository.state.value.isPlaying }
+            advanceUiAnimations()
             compose.onNodeWithTag("player_seek").performScrollTo().performTouchInput {
                 swipe(androidx.compose.ui.geometry.Offset(width * 0.3f, centerY), androidx.compose.ui.geometry.Offset(width * 0.65f, centerY), 500)
             }
+            advanceUiAnimations()
             compose.waitUntil(5000) { PlayerRepository.state.value.positionMs > 30000L }
+            advanceUiAnimations()
             // This cursor must survive process death even when the queue itself did not change.
             val savedPlayer = context.getSharedPreferences("player_state", android.content.Context.MODE_PRIVATE)
             compose.waitUntil(5000) { savedPlayer.getLong("position", 0L) > 30000L }
             assertEquals(1, savedPlayer.getInt("index", -1))
             compose.onNodeWithTag("player_previous").performScrollTo().performClick()
             compose.waitUntil(5000) { PlayerRepository.state.value.positionMs < 5000L }
+            advanceUiAnimations()
             val screenshot = File(context.getExternalFilesDir(null), "player-qa-expanded.png")
             screenshot.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
             compose.onNodeWithTag("player_tool_speed").performScrollTo().performClick()
+            advanceUiAnimations()
             compose.onNodeWithText("1.25x").performClick()
             compose.waitUntil(5000) { PlayerRepository.state.value.playbackSpeed == 1.25f }
+            advanceUiAnimations()
             compose.onNodeWithTag("player_collapse").performClick()
+            advanceUiAnimations()
             compose.onNodeWithTag("mini_player").assertIsDisplayed()
             assertEquals(2, PlayerRepository.state.value.queueSize)
         } finally {
             compose.runOnIdle { PlayerRepository.setPlaybackSpeed(1f); PlayerRepository.clearQueue() }
         }
+    }
+
+    private fun advanceUiAnimations() {
+        // A bounded virtual interval drives the existing morph/sheet transitions and
+        // recomposition. It does not advance Media3, disk I/O or the wall-clock waits above.
+        compose.mainClock.advanceTimeBy(1_000L)
+        compose.waitForIdle()
     }
 }
