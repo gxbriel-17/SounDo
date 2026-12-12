@@ -247,6 +247,7 @@ import com.gxbriel.soundo.backend.DownloadPhase
 import com.gxbriel.soundo.backend.DownloadRequestOptions
 import com.gxbriel.soundo.backend.DownloadResult
 import com.gxbriel.soundo.backend.DownloadService
+import com.gxbriel.soundo.backend.DownloadIntegrity
 import com.gxbriel.soundo.backend.CompletedSingleDownloadCache
 import com.gxbriel.soundo.backend.SingleDownloadIdentity
 import com.gxbriel.soundo.backend.PlaylistDownloadOrchestrator
@@ -1786,13 +1787,19 @@ private fun DownloadScreen(
                             metadata = null
                             downloadedResult = null
                             try {
-                                val meta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
+                                val resolvedMeta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
                                     RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
                                     HitmoProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else {
                                     SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
+                                val meta = resolvedMeta.copy(
+                                    durationSeconds = DownloadIntegrity.expectedDurationSeconds(
+                                        providerSeconds = resolvedMeta.durationSeconds,
+                                        catalogMs = result.durationMs,
+                                    ),
+                                )
                                 metadata = meta
                                 downloadedResult = DownloadScreenState.completedSingleDownload(
                                     DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl),
@@ -1823,13 +1830,19 @@ private fun DownloadScreen(
                             error = null
                             quickQueueIds = quickQueueIds + quickKeys
                             try {
-                                val meta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
+                                val resolvedMeta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
                                     RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
                                     HitmoProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else {
                                     SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
+                                val meta = resolvedMeta.copy(
+                                    durationSeconds = DownloadIntegrity.expectedDurationSeconds(
+                                        providerSeconds = resolvedMeta.durationSeconds,
+                                        catalogMs = result.durationMs,
+                                    ),
+                                )
                                 val downloadKeys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
                                 DownloadScreenState.addActiveSingleDownloadKeys(downloadKeys)
                                 if (metadata?.id == meta.id) {
