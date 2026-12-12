@@ -57,6 +57,9 @@ data class TrackUiModel(
     val bytes: Long = 0L,
     val createdAt: Long,
     val waveformUrl: String? = null,
+    val origin: String = TrackOrigin.UNKNOWN,
+    val storageKey: String? = null,
+    val mediaStoreAliasUri: String? = null,
 )
 
 fun TrackEntity.toTrackUiModel(): TrackUiModel {
@@ -74,7 +77,77 @@ fun TrackEntity.toTrackUiModel(): TrackUiModel {
         bytes = bytes,
         createdAt = createdAt,
         waveformUrl = soundcloudId?.let { SoundCloudTrackRegistry.get(it)?.waveformUrl },
+        origin = origin,
+        storageKey = storageKey(
+            relativePath = relativePath,
+            displayName = displayName,
+            volumeName = if (origin == TrackOrigin.SOUNDO_DOWNLOAD) "external_primary" else fileUriVolume(fileUri),
+        ),
     )
+}
+
+fun DeviceAudioEntity.toTrackUiModel(): TrackUiModel {
+    val seconds = durationMs / 1000L
+    val itemUri = android.net.Uri.parse(contentUri)
+    val mediaStoreAliasUri = if (
+        volumeName == "external_primary" && itemUri.authority == "media" &&
+        itemUri.pathSegments.firstOrNull() == "external_primary"
+    ) {
+        itemUri.lastPathSegment?.toLongOrNull()?.let { id ->
+            android.content.ContentUris.withAppendedId(
+                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                id,
+            ).toString()
+        }
+    } else null
+    val stableId = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(contentUri.toByteArray(Charsets.UTF_8))
+        .take(16)
+        .joinToString("") { "%02x".format(it) }
+    return TrackUiModel(
+        id = "device_$stableId",
+        title = title.takeUnless { it.isBlank() || it.equals("<unknown>", ignoreCase = true) }
+            ?: "Unknown title",
+        artist = artist.trim().takeUnless {
+            it.isEmpty() || it.equals("<unknown>", ignoreCase = true) || it.equals("unknown", ignoreCase = true)
+        }.orEmpty(),
+        artworkSource = artworkUri,
+        durationText = if (seconds > 0L) "%d:%02d".format(seconds / 60L, seconds % 60L) else "",
+        durationMs = durationMs,
+        fileUri = contentUri,
+        bytes = sizeBytes,
+        createdAt = dateModifiedSeconds.takeIf { it > 0L }?.times(1_000L) ?: indexedAtMs,
+        origin = TrackOrigin.DEVICE_AUDIO,
+        storageKey = storageKey(relativePath, displayName, volumeName),
+        mediaStoreAliasUri = mediaStoreAliasUri,
+    )
+}
+
+private fun storageKey(relativePath: String?, displayName: String?, volumeName: String?): String? {
+    val directory = relativePath?.replace('\\', '/')?.trim('/')?.takeIf(String::isNotBlank) ?: return null
+    val name = displayName?.trim()?.takeIf(String::isNotBlank) ?: return null
+    val segments = directory.split('/').filter(String::isNotBlank)
+    val absoluteStorageRoot = segments.firstOrNull() == "storage"
+    val resolvedVolume: String
+    val resolvedDirectory: String
+    if (absoluteStorageRoot) {
+        if (segments.size < 3) return null
+        resolvedVolume = if (segments.getOrNull(1) == "emulated" && segments.getOrNull(2) == "0") {
+            "external_primary"
+        } else segments[1]
+        val pathStart = if (segments.getOrNull(1) == "emulated" && segments.getOrNull(2) == "0") 3 else 2
+        resolvedDirectory = segments.drop(pathStart).joinToString("/")
+    } else {
+        resolvedVolume = volumeName?.takeIf(String::isNotBlank) ?: return null
+        resolvedDirectory = segments.joinToString("/")
+    }
+    return "$resolvedVolume/$resolvedDirectory/$name"
+}
+
+private fun fileUriVolume(fileUri: String): String? {
+    val uri = android.net.Uri.parse(fileUri)
+    if (uri.authority != "media") return null
+    return uri.pathSegments.firstOrNull()?.takeUnless { it == "external" || it == "audio" }
 }
 
 fun TrackUiModel.toPlayableTrack(): com.gxbriel.soundo.playback.PlayableTrack =
@@ -99,6 +172,9 @@ data class DeviceAudioEntity(
     val title: String,
     val artist: String,
     val album: String,
+    val artworkUri: String? = null,
+    val displayName: String? = null,
+    val relativePath: String? = null,
     val durationMs: Long,
     val sizeBytes: Long,
     val mimeType: String?,
@@ -115,6 +191,9 @@ data class DeviceAudioScanStageEntity(
     val title: String,
     val artist: String,
     val album: String,
+    val artworkUri: String? = null,
+    val displayName: String? = null,
+    val relativePath: String? = null,
     val durationMs: Long,
     val sizeBytes: Long,
     val mimeType: String?,

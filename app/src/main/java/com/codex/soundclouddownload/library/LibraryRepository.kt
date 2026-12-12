@@ -226,6 +226,41 @@ object LibraryRepository {
         }
     }
 
+    /** Adds a device audio row to the shared Room playlist model without taking file ownership. */
+    suspend fun ensureDeviceTrackInLibrary(context: Context, track: TrackUiModel): String = withContext(Dispatchers.IO) {
+        require(track.origin == TrackOrigin.DEVICE_AUDIO)
+        val libraryDao = dao(context)
+        libraryDao.getTrackByFileUri(track.fileUri)?.let { return@withContext it.id }
+        val now = System.currentTimeMillis()
+        libraryDao.insertTrackIfMissing(
+            TrackEntity(
+                id = track.id,
+                soundcloudId = null,
+                title = track.title,
+                artist = track.artist,
+                artworkUrl = track.artworkUrl,
+                localArtworkUri = track.artworkSource,
+                fileUri = track.fileUri,
+                displayName = track.title,
+                relativePath = null,
+                bytes = track.bytes,
+                durationMs = track.durationMs,
+                sourceUrl = null,
+                downloadState = "DEVICE_AUDIO",
+                origin = TrackOrigin.DEVICE_AUDIO,
+                createdAt = track.createdAt,
+                updatedAt = now,
+            ),
+        )
+        libraryDao.getTrackByFileUri(track.fileUri)?.id
+            ?: error("device_audio_track_insert_failed")
+    }
+
+    suspend fun addDeviceTrackToPlaylist(context: Context, playlistId: String, track: TrackUiModel) {
+        val libraryId = ensureDeviceTrackInLibrary(context, track)
+        addTrackToPlaylist(context, playlistId, libraryId)
+    }
+
     suspend fun removeTrackFromPlaylist(context: Context, playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
         val dao = dao(context)
         dao.removeTrackFromPlaylist(playlistId, trackId)

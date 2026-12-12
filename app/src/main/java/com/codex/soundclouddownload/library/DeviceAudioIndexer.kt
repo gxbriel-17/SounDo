@@ -30,6 +30,8 @@ internal object LocalAudioIndexRepository {
     suspend fun getPage(context: Context, limit: Int, offset: Int) =
         SoundoDatabase.get(context).libraryDao().getDeviceAudioPage(limit.coerceIn(1, 250), offset.coerceAtLeast(0))
 
+    suspend fun getCount(context: Context): Int = SoundoDatabase.get(context).libraryDao().getDeviceAudioCount()
+
     suspend fun scanAndStore(context: Context): DeviceAudioScanResult = scanMutex.withLock {
         val appContext = context.applicationContext
         val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -114,6 +116,14 @@ internal object LocalAudioIndexRepository {
             val titleIndex = c.getColumnIndex(MediaStore.Audio.Media.TITLE)
             val artistIndex = c.getColumnIndex(MediaStore.Audio.Media.ARTIST)
             val albumIndex = c.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+            val albumIdIndex = c.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
+            val displayNameIndex = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+            val relativePathIndex = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+            } else -1
+            val legacyDataIndex = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                c.getColumnIndex(MediaStore.Audio.Media.DATA)
+            } else -1
             val durationIndex = c.getColumnIndex(MediaStore.Audio.Media.DURATION)
             val sizeIndex = c.getColumnIndex(MediaStore.Audio.Media.SIZE)
             val mimeIndex = c.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
@@ -125,6 +135,7 @@ internal object LocalAudioIndexRepository {
                 coroutineContext.ensureActive()
                 val id = c.getLong(idIndex)
                 val volume = if (volumeIndex >= 0) c.getString(volumeIndex) else null
+                val albumId = if (albumIdIndex >= 0 && !c.isNull(albumIdIndex)) c.getLong(albumIdIndex) else 0L
                 val itemUri = if (!volume.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume), id)
                 } else {
@@ -137,6 +148,15 @@ internal object LocalAudioIndexRepository {
                     title = c.stringOrEmpty(titleIndex),
                     artist = c.stringOrEmpty(artistIndex),
                     album = c.stringOrEmpty(albumIndex),
+                    artworkUri = if (albumId > 0L) {
+                        val albums = if (!volume.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            MediaStore.Audio.Albums.getContentUri(volume)
+                        } else MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI
+                        ContentUris.withAppendedId(albums, albumId).toString()
+                    } else null,
+                    displayName = c.stringOrNull(displayNameIndex),
+                    relativePath = if (relativePathIndex >= 0) c.stringOrNull(relativePathIndex)
+                    else c.stringOrNull(legacyDataIndex)?.let { java.io.File(it).parent },
                     durationMs = c.longOrZero(durationIndex).coerceAtLeast(0L),
                     sizeBytes = c.longOrZero(sizeIndex).coerceAtLeast(0L),
                     mimeType = c.stringOrNull(mimeIndex),
@@ -158,7 +178,10 @@ internal object LocalAudioIndexRepository {
         return count
     }
 
-    private fun android.database.Cursor.stringOrEmpty(index: Int): String = stringOrNull(index).orEmpty()
+    private fun android.database.Cursor.stringOrEmpty(index: Int): String = stringOrNull(index)
+        ?.trim()
+        ?.takeUnless { it.equals("<unknown>", ignoreCase = true) || it.equals("unknown", ignoreCase = true) }
+        .orEmpty()
     private fun android.database.Cursor.stringOrNull(index: Int): String? =
         if (index >= 0 && !isNull(index)) getString(index) else null
     private fun android.database.Cursor.longOrZero(index: Int): Long =
