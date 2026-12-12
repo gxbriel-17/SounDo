@@ -90,6 +90,38 @@ fun TrackUiModel.toPlayableTrack(): com.gxbriel.soundo.playback.PlayableTrack =
         waveformUrl = waveformUrl,
     )
 
+/** Read-only snapshot of user media; deliberately separate from managed downloads. */
+@Entity(tableName = "device_audio_index", indices = [Index(value = ["title", "contentUri"])])
+@Immutable
+data class DeviceAudioEntity(
+    @PrimaryKey val contentUri: String,
+    val volumeName: String?,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val mimeType: String?,
+    val dateModifiedSeconds: Long,
+    val generationModified: Long?,
+    val indexedAtMs: Long,
+)
+@Entity(tableName = "device_audio_scan_staging", primaryKeys = ["scanId", "contentUri"])
+@Immutable
+data class DeviceAudioScanStageEntity(
+    val scanId: String,
+    val contentUri: String,
+    val volumeName: String?,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val mimeType: String?,
+    val dateModifiedSeconds: Long,
+    val generationModified: Long?,
+    val indexedAtMs: Long,
+)
 @Entity(tableName = "playlists")
 @Immutable
 data class PlaylistEntity(

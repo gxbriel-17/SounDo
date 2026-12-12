@@ -29,6 +29,9 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.event.pull_request.head.sha }}
 
+      - name: Check lightweight agent hooks
+        run: python3 tools/agent-toolchain/hooks.py --self-test
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
