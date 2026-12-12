@@ -172,6 +172,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -4857,7 +4858,9 @@ private fun UnifiedPlayerHost(
                 previous.sleepTimerEndOfTrack == next.sleepTimerEndOfTrack
         }
     }
-    val playerState by playerChromeFlow.collectAsState(PlayerRepository.hostState.value)
+    val playerState by playerChromeFlow.collectAsStateWithLifecycle(
+        initialValue = PlayerUiState(),
+    )
     val track = playerState.currentTrack ?: return
     val context = LocalContext.current
     val density = LocalDensity.current

@@ -725,7 +725,7 @@ object SoundCloudProvider {
 
     private fun logDirectRequest(host: String, proxy: String?, route: String, timeoutMs: Long) {
         val resolvedIp = runCatching { InetAddress.getAllByName(host).firstOrNull()?.hostAddress }.getOrNull().orEmpty()
-            AppLogger.i(TAG, "SC_DIAGNOSTIC_REQUEST host=${DownloadDiagnostics.safeLabel(host)} resolvedIpPresent=${resolvedIp.isNotBlank()} proxyConfigured=${!proxy.isNullOrBlank()} route=${DownloadDiagnostics.safeLabel(route)} timeout=$timeoutMs")
+        AppLogger.i(TAG, "SC_DIAGNOSTIC_REQUEST host=${DownloadDiagnostics.safeLabel(host)} resolvedIpPresent=${resolvedIp.isNotBlank()} proxyConfigured=${!proxy.isNullOrBlank()} route=${DownloadDiagnostics.safeLabel(route)} timeout=$timeoutMs")
     }
 
     private suspend fun runPlaylistDiagnostic(

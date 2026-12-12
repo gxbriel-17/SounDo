@@ -53,7 +53,7 @@ object PermissionCoordinator {
         if (capability != PermissionCapability.DOWNLOAD_NOTIFICATIONS) return true
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (!manager.areNotificationsEnabled()) return false
-        return if (sdk >= Build.VERSION_CODES.O) {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.getNotificationChannel("soundcloud_download_channel")?.importance?.let { it != NotificationManager.IMPORTANCE_NONE } ?: true
         } else true
     }
