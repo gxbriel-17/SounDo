@@ -2,6 +2,7 @@ package com.gxbriel.soundo
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -265,11 +266,15 @@ import com.gxbriel.soundo.backend.TrackSearchResult
 import com.gxbriel.soundo.backend.TrackQueueItem
 import com.gxbriel.soundo.backend.TrackQueueState
 import com.gxbriel.soundo.library.DownloadHistoryEntity
+import com.gxbriel.soundo.library.DeviceAudioEntity
 import com.gxbriel.soundo.library.FAVORITES_PLAYLIST_ID
+import com.gxbriel.soundo.library.LocalAudioIndexRepository
 import com.gxbriel.soundo.library.LibraryRepository
 import com.gxbriel.soundo.library.PlaylistEntity
 import com.gxbriel.soundo.library.TrackEntity
+import com.gxbriel.soundo.library.TrackOrigin
 import com.gxbriel.soundo.library.TrackUiModel
+import com.gxbriel.soundo.library.toTrackUiModel
 import com.gxbriel.soundo.library.toPlayableTrack
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.NetworkFingerprint
@@ -341,6 +346,7 @@ import kotlin.math.roundToInt
 
 private enum class AppTab { Download, Library }
 private enum class LibraryTab { Tracks, Playlists, Artists }
+private enum class LibrarySource { All, Downloads, Device }
 private enum class TrackSortOrder(val titleRes: Int) {
     DATE_DESC(R.string.sort_newest),
     DATE_ASC(R.string.sort_oldest),
@@ -2782,6 +2788,22 @@ private fun LibraryScreen(
     val playlists by playlistsFlow.collectAsTabActiveState(emptyList())
     val currentTrackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
+    var librarySource by rememberSaveable { mutableStateOf(LibrarySource.All) }
+    val librarySourceOptions = remember {
+        listOf(
+            LibrarySource.All to R.string.library_source_all,
+            LibrarySource.Downloads to R.string.library_source_downloads,
+            LibrarySource.Device to R.string.library_source_device,
+        )
+    }
+    val deviceAudioPrefs = remember(context) { context.getSharedPreferences("device_audio_index", Context.MODE_PRIVATE) }
+    var deviceAudioEnabled by remember(context) { mutableStateOf(deviceAudioPrefs.getBoolean("enabled", false)) }
+    var deviceAudioItems by remember(context) { mutableStateOf<List<DeviceAudioEntity>>(emptyList()) }
+    var deviceAudioCount by remember(context) { mutableIntStateOf(0) }
+    var deviceAudioScanTrigger by remember { mutableIntStateOf(0) }
+    var isDeviceAudioScanning by remember { mutableStateOf(false) }
+    var isLoadingMoreDeviceAudio by remember { mutableStateOf(false) }
+    var deviceAudioError by remember { mutableStateOf<String?>(null) }
     var isPlaylistsGrid by rememberSaveable { mutableStateOf(false) }
     var sortOrder by rememberSaveable { mutableStateOf(TrackSortOrder.DATE_DESC) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -2804,6 +2826,74 @@ private fun LibraryScreen(
     val favoriteIdsFlow = remember(context) { LibraryRepository.observeFavoriteTrackIds(context) }
     val favoriteIds by favoriteIdsFlow.collectAsTabActiveState(emptyList())
 
+    fun connectDeviceAudio() {
+        deviceAudioPrefs.edit().putBoolean("enabled", true).apply()
+        deviceAudioEnabled = true
+        librarySource = LibrarySource.Device
+        deviceAudioError = null
+        deviceAudioScanTrigger++
+        onRequestAudioAccess()
+    }
+
+    LaunchedEffect(deviceAudioEnabled, audioAccessGranted, permissionRefresh, deviceAudioScanTrigger) {
+        if (!deviceAudioEnabled || !audioAccessGranted) return@LaunchedEffect
+        val cached = withContext(Dispatchers.IO) {
+            LocalAudioIndexRepository.getCount(context) to LocalAudioIndexRepository.getPage(context, 250, 0)
+        }
+        deviceAudioCount = cached.first
+        deviceAudioItems = cached.second
+        if (deviceAudioScanTrigger > 0) {
+            isDeviceAudioScanning = true
+            val result = withContext(Dispatchers.IO) {
+                LocalAudioIndexRepository.scanAndStore(context)
+            }
+            deviceAudioError = result.failureReason
+            if (result.isComplete) {
+                deviceAudioCount = result.indexedCount
+                deviceAudioItems = withContext(Dispatchers.IO) {
+                    LocalAudioIndexRepository.getPage(context, 250, 0)
+                }
+            }
+            deviceAudioScanTrigger = 0
+            isDeviceAudioScanning = false
+        }
+    }
+
+    val deviceTrackModels by androidx.compose.runtime.produceState(
+        initialValue = emptyList<TrackUiModel>(),
+        deviceAudioItems,
+        trackModels,
+        audioAccessGranted,
+    ) {
+        value = if (!audioAccessGranted) emptyList() else withContext(Dispatchers.Default) {
+            val storedByUri = trackModels.associateBy { it.fileUri }
+            val storedByStorageKey = trackModels.mapNotNull { track ->
+                track.storageKey?.let { it to track }
+            }.toMap()
+            deviceAudioItems.map { device ->
+                val deviceTrack = device.toTrackUiModel()
+                storedByUri[device.contentUri]
+                    ?: deviceTrack.mediaStoreAliasUri?.let(storedByUri::get)
+                    ?: deviceTrack.storageKey?.let(storedByStorageKey::get)
+                    ?: deviceTrack
+            }
+        }
+    }
+    val libraryTrackModels = remember(trackModels, deviceTrackModels, librarySource) {
+        val downloads = trackModels.filter { it.origin != TrackOrigin.DEVICE_AUDIO }
+        when (librarySource) {
+            LibrarySource.All -> {
+                val downloadUris = downloads.asSequence().map { it.fileUri }.toHashSet()
+                val downloadStorageKeys = downloads.asSequence().mapNotNull { it.storageKey }.toHashSet()
+                downloads + deviceTrackModels.filterNot {
+                    it.fileUri in downloadUris || it.storageKey?.let(downloadStorageKeys::contains) == true
+                }
+            }
+            LibrarySource.Downloads -> downloads
+            LibrarySource.Device -> deviceTrackModels
+        }
+    }
+
     SideEffect {
         LibraryJankCounters.onLibraryComposed()
     }
@@ -2813,16 +2903,16 @@ private fun LibraryScreen(
         playlistTracks = LibraryRepository.playlistTracks(context, playlist.id)
     }
 
-    val initiallyFilteredTracks = remember(trackModels, query, tab, sortOrder) {
-        if (tab == LibraryTab.Tracks && trackModels.size <= 30) {
-            filterAndSortLibraryTracks(trackModels, query, sortOrder)
+    val initiallyFilteredTracks = remember(libraryTrackModels, query, tab, sortOrder) {
+        if (tab == LibraryTab.Tracks && libraryTrackModels.size <= 30) {
+            filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
         } else {
             emptyList()
         }
     }
     val filteredTracks by androidx.compose.runtime.produceState(
         initialValue = initiallyFilteredTracks,
-        trackModels,
+        libraryTrackModels,
         query,
         tab,
         sortOrder,
@@ -2831,13 +2921,13 @@ private fun LibraryScreen(
             value = emptyList()
             return@produceState
         }
-        if (trackModels.size <= 30) {
+        if (libraryTrackModels.size <= 30) {
             value = initiallyFilteredTracks
             return@produceState
         }
         value = withContext(Dispatchers.Default) {
             trace("SounDo:LibraryFilterSort") {
-                filterAndSortLibraryTracks(trackModels, query, sortOrder)
+                filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
             }
         }
     }
@@ -2894,16 +2984,16 @@ private fun LibraryScreen(
     }
 
     val unknownArtistLabel = stringResource(R.string.unknown_artist)
-    val initiallyGroupedArtists = remember(trackModels, tab, selectedArtistName, unknownArtistLabel) {
-        if ((tab == LibraryTab.Artists || selectedArtistName != null) && trackModels.size <= 30) {
-            groupLibraryArtists(trackModels, unknownArtistLabel)
+    val initiallyGroupedArtists = remember(libraryTrackModels, tab, selectedArtistName, unknownArtistLabel) {
+        if ((tab == LibraryTab.Artists || selectedArtistName != null) && libraryTrackModels.size <= 30) {
+            groupLibraryArtists(libraryTrackModels, unknownArtistLabel)
         } else {
             emptyList()
         }
     }
     val allArtists by androidx.compose.runtime.produceState(
         initialValue = initiallyGroupedArtists,
-        trackModels,
+        libraryTrackModels,
         tab,
         selectedArtistName,
         unknownArtistLabel,
@@ -2912,12 +3002,12 @@ private fun LibraryScreen(
             value = emptyList()
             return@produceState
         }
-        if (trackModels.size <= 30) {
+        if (libraryTrackModels.size <= 30) {
             value = initiallyGroupedArtists
             return@produceState
         }
         value = withContext(Dispatchers.Default) {
-            groupLibraryArtists(trackModels, unknownArtistLabel)
+            groupLibraryArtists(libraryTrackModels, unknownArtistLabel)
         }
     }
 
@@ -3205,7 +3295,10 @@ private fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
                     ) {
                         Text(
-                            text = stringResource(R.string.library_tracks_count, trackModels.size),
+                            text = stringResource(
+                                R.string.library_tracks_count,
+                                if (librarySource == LibrarySource.Device) deviceAudioCount else libraryTrackModels.size,
+                            ),
                             style = SoundoTypography.bodySmall,
                             color = SoundoColors.textSecondary,
                             modifier = Modifier.fillMaxWidth(),
@@ -3217,6 +3310,21 @@ private fun LibraryScreen(
                             leadingIcon = Icons.Rounded.Search,
                             onClear = if (query.isNotEmpty()) { { query = "" } } else null,
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                        ) {
+                            librarySourceOptions.forEach { (source, labelRes) ->
+                                SoundoPillChip(
+                                    label = stringResource(labelRes),
+                                    selected = librarySource == source,
+                                    onClick = {
+                                        librarySource = source
+                                        selectedTrackIds = emptySet()
+                                    },
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3236,6 +3344,69 @@ private fun LibraryScreen(
                 }
                 when (tab) {
                     LibraryTab.Tracks -> {
+                        if (librarySource == LibrarySource.Device) {
+                            item(
+                                key = "library_device_audio_actions",
+                                contentType = "library_device_audio_actions",
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                                ) {
+                                    if (!deviceAudioEnabled) {
+                                        Text(
+                                            text = stringResource(R.string.library_device_connect_message),
+                                            style = SoundoTypography.bodySmall,
+                                            color = SoundoColors.textSecondary,
+                                        )
+                                        TextButton(onClick = ::connectDeviceAudio) {
+                                            Text(stringResource(R.string.library_device_connect))
+                                        }
+                                    } else if (!audioAccessGranted) {
+                                        Text(
+                                            text = stringResource(R.string.library_device_connect_message),
+                                            style = SoundoTypography.bodySmall,
+                                            color = SoundoColors.textSecondary,
+                                        )
+                                        TextButton(onClick = {
+                                            deviceAudioScanTrigger++
+                                            onRequestAudioAccess()
+                                        }) {
+                                            Text(stringResource(R.string.library_device_permission))
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = if (isDeviceAudioScanning) {
+                                                    stringResource(R.string.library_device_loading)
+                                                } else {
+                                                    stringResource(R.string.library_tracks_count, deviceAudioCount)
+                                                },
+                                                style = SoundoTypography.bodySmall,
+                                                color = SoundoColors.textSecondary,
+                                            )
+                                            TextButton(
+                                                enabled = !isDeviceAudioScanning,
+                                                onClick = { deviceAudioScanTrigger++ },
+                                            ) {
+                                                Text(stringResource(R.string.library_device_refresh))
+                                            }
+                                        }
+                                        if (deviceAudioError != null) {
+                                            Text(
+                                                text = stringResource(R.string.library_device_scan_failed),
+                                                style = SoundoTypography.bodySmall,
+                                                color = SoundoColors.error,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         item(
                             key = "library_tracks_actions",
                             contentType = "library_tracks_actions",
@@ -3343,7 +3514,7 @@ private fun LibraryScreen(
                                 key = "library_tracks_empty",
                                 contentType = "library_tracks_empty",
                             ) {
-                                if (!audioAccessGranted) {
+                                if (!audioAccessGranted && librarySource != LibrarySource.Device) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = SoundoSpacing.xl),
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -3357,6 +3528,30 @@ private fun LibraryScreen(
                                             textAlign = TextAlign.Center,
                                         )
                                         TextButton(onClick = onRequestAudioAccess) { Text("Запросить доступ") }
+                                    }
+                                } else if (librarySource == LibrarySource.Device) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = SoundoSpacing.xl),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                if (deviceAudioCount == 0) R.string.library_device_empty_title
+                                                else R.string.library_search_empty_title,
+                                            ),
+                                            style = SoundoTypography.cardTitle,
+                                            color = SoundoColors.textPrimary,
+                                        )
+                                        Text(
+                                            stringResource(
+                                                if (deviceAudioCount == 0) R.string.library_device_empty_subtitle
+                                                else R.string.library_search_empty_subtitle,
+                                            ),
+                                            style = SoundoTypography.bodySmall,
+                                            color = SoundoColors.textSecondary,
+                                            textAlign = TextAlign.Center,
+                                        )
                                     }
                                 } else SoundoEmptyRecentHint()
                             }
@@ -3376,9 +3571,35 @@ private fun LibraryScreen(
                                     isSelected = isSelected,
                                     isSelectionMode = selectedTrackIds.isNotEmpty(),
                                     onPlay = onPlayTrackAction,
-                                    onLongPress = onLongPressTrackAction,
+                                    onLongPress = {
+                                        if (track.origin != TrackOrigin.DEVICE_AUDIO) onLongPressTrackAction(track)
+                                    },
                                     onMenuClick = onMenuClickTrackAction,
                                 )
+                            }
+                        }
+                        if (
+                            librarySource == LibrarySource.Device && audioAccessGranted &&
+                            deviceAudioItems.size < deviceAudioCount
+                        ) {
+                            item(key = "device_audio_load_more", contentType = "device_audio_load_more") {
+                                TextButton(
+                                    enabled = !isLoadingMoreDeviceAudio,
+                                    onClick = {
+                                        if (isLoadingMoreDeviceAudio) return@TextButton
+                                        scope.launch {
+                                            isLoadingMoreDeviceAudio = true
+                                            val nextPage = withContext(Dispatchers.IO) {
+                                                LocalAudioIndexRepository.getPage(context, 250, deviceAudioItems.size)
+                                            }
+                                            deviceAudioItems = deviceAudioItems + nextPage
+                                            isLoadingMoreDeviceAudio = false
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(stringResource(R.string.library_device_load_more))
+                                }
                             }
                         }
                     }
@@ -3639,18 +3860,23 @@ private fun LibraryScreen(
                     val t = track
                     selectedTrackForMenu = null
                     scope.launch {
-                        LibraryRepository.toggleFavorite(context, t.id)
+                        val trackId = if (t.origin == TrackOrigin.DEVICE_AUDIO) {
+                            LibraryRepository.ensureDeviceTrackInLibrary(context, t)
+                        } else t.id
+                        LibraryRepository.toggleFavorite(context, trackId)
                     }
                 },
             )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.edit_action)) },
-                leadingIcon = { Icon(Icons.Rounded.Edit, null) },
-                onClick = {
-                    trackToEdit = track
-                    selectedTrackForMenu = null
-                },
-            )
+            if (track.origin != TrackOrigin.DEVICE_AUDIO) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.edit_action)) },
+                    leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                    onClick = {
+                        trackToEdit = track
+                        selectedTrackForMenu = null
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.add_to_playlist)) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
@@ -3667,14 +3893,16 @@ private fun LibraryScreen(
                     shareUri(context, Uri.parse(track.fileUri))
                 },
             )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.delete_downloaded_file)) },
-                leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = SoundoColors.error) },
-                onClick = {
-                    selectedTrackForMenu = null
-                    trackToDelete = track
-                },
-            )
+            if (track.origin != TrackOrigin.DEVICE_AUDIO) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.delete_downloaded_file)) },
+                    leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = SoundoColors.error) },
+                    onClick = {
+                        selectedTrackForMenu = null
+                        trackToDelete = track
+                    },
+                )
+            }
         }
     }
 
@@ -3743,7 +3971,11 @@ private fun LibraryScreen(
                                         val t = track
                                         trackToAddToPlaylist = null
                                         scope.launch {
-                                            LibraryRepository.addTrackToPlaylist(context, pl.id, t.id)
+                                            if (t.origin == TrackOrigin.DEVICE_AUDIO) {
+                                                LibraryRepository.addDeviceTrackToPlaylist(context, pl.id, t)
+                                            } else {
+                                                LibraryRepository.addTrackToPlaylist(context, pl.id, t.id)
+                                            }
                                             android.widget.Toast.makeText(context, context.getString(R.string.playlist_added_to, pl.title), android.widget.Toast.LENGTH_SHORT).show()
                                         }
                                     },

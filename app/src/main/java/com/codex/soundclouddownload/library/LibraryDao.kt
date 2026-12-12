@@ -15,11 +15,17 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks ORDER BY createdAt DESC")
     suspend fun getTracks(): List<TrackEntity>
 
+    @Query("SELECT * FROM tracks WHERE fileUri = :fileUri LIMIT 1")
+    suspend fun getTrackByFileUri(fileUri: String): TrackEntity?
+
     @Query("SELECT id, updatedAt, origin FROM tracks")
     suspend fun getTrackUpdateStamps(): List<TrackUpdateStamp>
 
     @Query("SELECT * FROM device_audio_index ORDER BY title ASC, contentUri ASC LIMIT :limit OFFSET :offset")
     suspend fun getDeviceAudioPage(limit: Int, offset: Int): List<DeviceAudioEntity>
+
+    @Query("SELECT COUNT(*) FROM device_audio_index")
+    suspend fun getDeviceAudioCount(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDeviceAudio(tracks: List<DeviceAudioEntity>)
@@ -44,11 +50,11 @@ interface LibraryDao {
 
     @Query("""
         INSERT INTO device_audio_index (
-            contentUri, volumeName, title, artist, album, durationMs, sizeBytes,
-            mimeType, dateModifiedSeconds, generationModified, indexedAtMs
+            contentUri, volumeName, title, artist, album, artworkUri, durationMs, sizeBytes,
+            mimeType, dateModifiedSeconds, generationModified, indexedAtMs, displayName, relativePath
         )
-        SELECT contentUri, volumeName, title, artist, album, durationMs, sizeBytes,
-            mimeType, dateModifiedSeconds, generationModified, indexedAtMs
+        SELECT contentUri, volumeName, title, artist, album, artworkUri, durationMs, sizeBytes,
+            mimeType, dateModifiedSeconds, generationModified, indexedAtMs, displayName, relativePath
         FROM device_audio_scan_staging WHERE scanId = :scanId
     """)
     suspend fun publishDeviceAudioStaging(scanId: String)
@@ -142,6 +148,9 @@ interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTrack(track: TrackEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTrackIfMissing(track: TrackEntity): Long
 
     @Query("UPDATE tracks SET downloadState = :downloadState, updatedAt = :updatedAt WHERE id = :trackId")
     suspend fun updateTrackDownloadState(trackId: String, downloadState: String, updatedAt: Long)

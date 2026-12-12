@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,12 +49,35 @@ class DeviceAudioIndexSafetyTest {
         assertEquals(listOf("download"), dao.getTracks().map { it.id })
     }
 
+    @Test fun deviceAudioUiModelKeepsStableIdentityAndUsableMetadata() {
+        val deviceTrack = audio("content://media/external_primary/audio/media/42", "Fixture")
+            .copy(artist = "<unknown>", artworkUri = "content://media/external/audio/albumart/7")
+        val first = deviceTrack.toTrackUiModel()
+        val second = deviceTrack.toTrackUiModel()
+
+        assertEquals(first.id, second.id)
+        assertEquals(TrackOrigin.DEVICE_AUDIO, first.origin)
+        assertEquals("", first.artist)
+        assertEquals(deviceTrack.artworkUri, first.artworkSource)
+        assertEquals("external_primary/Music/SaunDo/${deviceTrack.displayName}", first.storageKey)
+        assertEquals("content://media/external/audio/media/42", first.mediaStoreAliasUri)
+        assertNotEquals(first.storageKey, deviceTrack.copy(volumeName = "1234-ABCD").toTrackUiModel().storageKey)
+        assertEquals(
+            first.storageKey,
+            deviceTrack.copy(volumeName = null, relativePath = "/storage/emulated/0/Music/SaunDo/")
+                .toTrackUiModel().storageKey,
+        )
+    }
+
     private fun audio(uri: String, title: String) = DeviceAudioEntity(
         contentUri = uri,
         volumeName = "external_primary",
         title = title,
         artist = "QA",
         album = "Fixture",
+        artworkUri = null,
+        displayName = "$title.mp3",
+        relativePath = "Music/SaunDo/",
         durationMs = 1_000L,
         sizeBytes = 100L,
         mimeType = "audio/mpeg",
@@ -69,6 +93,9 @@ class DeviceAudioIndexSafetyTest {
         title = title,
         artist = "QA",
         album = "Fixture",
+        artworkUri = null,
+        displayName = "$title.mp3",
+        relativePath = "Music/SaunDo/",
         durationMs = 1_000L,
         sizeBytes = 100L,
         mimeType = "audio/mpeg",
