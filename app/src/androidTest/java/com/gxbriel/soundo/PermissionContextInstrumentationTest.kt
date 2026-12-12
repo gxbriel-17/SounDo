@@ -38,6 +38,18 @@ class PermissionContextInstrumentationTest {
                     PermissionCoordinator.attempts(context, permission),
                 )
             }
+            // Activity recreation is the configuration-change boundary for the permission UI.
+            // It must not turn a restored screen into an implicit second permission request.
+            scenario.recreate()
+            instrumentation.waitForIdleSync()
+            Thread.sleep(500L)
+            runtimePermissions.forEach { permission ->
+                assertEquals(
+                    "Recreating MainActivity must not request $permission without a user action",
+                    0,
+                    PermissionCoordinator.attempts(context, permission),
+                )
+            }
         } finally {
             scenario.close()
         }
