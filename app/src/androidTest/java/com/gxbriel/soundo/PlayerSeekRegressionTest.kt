@@ -1,7 +1,9 @@
 package com.gxbriel.soundo
 
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.gxbriel.soundo.playback.PlayableTrack
@@ -11,6 +13,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -90,6 +93,84 @@ class PlayerSeekRegressionTest {
         } finally {
             instrumentation.runOnMainSync { PlayerRepository.clearQueue(context) }
             audio.delete()
+        }
+    }
+
+    @Test
+    fun seekOnRealVariableBitrateMp3UsesMediaStoreContentUri() {
+        val track = queryOwnerMp3Fixture("fixture-03.mp3") ?: return
+        assertTrue("Expected a MediaStore content URI, got ${track.uri}", track.uri.scheme == "content")
+        assertTrue("Expected a long MP3 fixture, duration=${track.durationMs}", track.durationMs > 180_000L)
+
+        try {
+            instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(track)) }
+            await("real MP3 becomes seekable") {
+                val progress = PlayerRepository.playerProgressState.value
+                PlayerRepository.state.value.currentTrack?.id == track.id && progress.isSeekable &&
+                    progress.mediaId == track.id && progress.mediaUri == track.uri.toString()
+            }
+
+            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(10_000L, track.id, track.uri.toString(), 0)) }
+            awaitPosition(track.id, 10_000L, mediaItemIndex = 0)
+            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(90_000L, track.id, track.uri.toString(), 0)) }
+            awaitPosition(track.id, 90_000L, mediaItemIndex = 0)
+        } finally {
+            instrumentation.runOnMainSync { PlayerRepository.clearQueue(context) }
+        }
+    }
+
+    @Test
+    fun seekOnRealConstantBitrateMp3UsesMediaStoreContentUri() {
+        val track = queryOwnerMp3Fixture("fixture-01.mp3") ?: return
+        assertTrue("Expected a MediaStore content URI, got ${track.uri}", track.uri.scheme == "content")
+        assertTrue("Expected a seekable MP3 fixture, duration=${track.durationMs}", track.durationMs > 30_000L)
+
+        try {
+            instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(track)) }
+            await("real CBR MP3 becomes seekable") {
+                val progress = PlayerRepository.playerProgressState.value
+                PlayerRepository.state.value.currentTrack?.id == track.id && progress.isSeekable &&
+                    progress.mediaId == track.id && progress.mediaUri == track.uri.toString()
+            }
+            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(10_000L, track.id, track.uri.toString(), 0)) }
+            awaitPosition(track.id, 10_000L, mediaItemIndex = 0)
+            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(30_000L, track.id, track.uri.toString(), 0)) }
+            awaitPosition(track.id, 30_000L, mediaItemIndex = 0)
+        } finally {
+            instrumentation.runOnMainSync { PlayerRepository.clearQueue(context) }
+        }
+    }
+
+    private fun queryOwnerMp3Fixture(displayName: String): PlayableTrack? {
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.MediaColumns.VOLUME_NAME,
+        )
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+        val cursor = context.contentResolver.query(
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+            projection,
+            selection,
+            arrayOf(displayName, "Music/SounDo-Release-QA/"),
+            null,
+        ) ?: return null
+        cursor.use { c ->
+            assumeTrue("Owner-provided Music/SounDo-Release-QA/$displayName is not installed", c.moveToFirst())
+            val id = c.getLong(c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID))
+            val volume = c.getString(c.getColumnIndexOrThrow(MediaStore.MediaColumns.VOLUME_NAME))
+            val itemUri = ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume), id)
+            return PlayableTrack(
+                id = "device-$volume-$id",
+                title = c.getString(c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)).orEmpty(),
+                artist = c.getString(c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)).orEmpty(),
+                uri = itemUri,
+                durationMs = c.getLong(c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)),
+                bytes = c.getLong(c.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)),
+            )
         }
     }
 
