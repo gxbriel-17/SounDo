@@ -190,6 +190,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -3166,296 +3167,320 @@ private fun LibraryScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = SoundoSpacing.outerHorizontal,
-                top = SoundoSpacing.headerTopGap,
-                end = SoundoSpacing.outerHorizontal,
-                bottom = libraryContentBottomPadding(currentTrackState.currentTrack != null, selectedTrackIds.isNotEmpty()),
-            ),
-            verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
-        ) {
-            item(key = "library_top_header") {
-                val tracksLabel = stringResource(R.string.tracks)
-                val playlistsLabel = stringResource(R.string.playlists)
-                val artistsLabel = stringResource(R.string.artists)
-                val libraryTabs = remember(tracksLabel, playlistsLabel, artistsLabel) {
-                    listOf(
-                        LibraryTab.Tracks to tracksLabel,
-                        LibraryTab.Playlists to playlistsLabel,
-                        LibraryTab.Artists to artistsLabel,
-                    )
-                }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+        // Reserve a non-scrolling header row; the root owns the global PRO/settings actions.
+        Column(modifier = Modifier.fillMaxSize()) {
+            SoundoHeroHeader(
+                modifier = Modifier
+                    .padding(top = SoundoSpacing.headerTopGap)
+                    .padding(horizontal = SoundoSpacing.outerHorizontal),
+                title = stringResource(R.string.library),
+                horizontalPadding = 0.dp,
+            )
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                contentPadding = PaddingValues(
+                    start = SoundoSpacing.outerHorizontal,
+                    top = SoundoSpacing.l,
+                    end = SoundoSpacing.outerHorizontal,
+                    bottom = libraryContentBottomPadding(currentTrackState.currentTrack != null, selectedTrackIds.isNotEmpty()),
+                ),
+                verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+            ) {
+                item(
+                    key = "library_header_content",
+                    contentType = "library_header_content",
                 ) {
-                    SoundoHeroHeader(
-                        title = stringResource(R.string.library),
-                        horizontalPadding = 0.dp,
-                    )
-                    Text(
-                        text = stringResource(R.string.library_tracks_count, trackModels.size),
-                        style = SoundoTypography.bodySmall,
-                        color = SoundoColors.textSecondary,
+                    val tracksLabel = stringResource(R.string.tracks)
+                    val playlistsLabel = stringResource(R.string.playlists)
+                    val artistsLabel = stringResource(R.string.artists)
+                    val libraryTabs = remember(tracksLabel, playlistsLabel, artistsLabel) {
+                        listOf(
+                            LibraryTab.Tracks to tracksLabel,
+                            LibraryTab.Playlists to playlistsLabel,
+                            LibraryTab.Artists to artistsLabel,
+                        )
+                    }
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                    SoundoTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholderText = stringResource(R.string.library_search_placeholder),
-                        leadingIcon = Icons.Rounded.Search,
-                        onClear = if (query.isNotEmpty()) { { query = "" } } else null,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
                     ) {
-                        libraryTabs.forEachIndexed { index, (tabItem, label) ->
-                            SoundoPillChip(
-                                label = label,
-                                selected = tab == tabItem,
-                                onClick = { tab = tabItem },
-                                modifier = Modifier.testTag("segment_$index"),
-                            )
-                        }
-                    }
-                }
-            }
-            when (tab) {
-                LibraryTab.Tracks -> {
-                    item {
-                        Row(
+                        Text(
+                            text = stringResource(R.string.library_tracks_count, trackModels.size),
+                            style = SoundoTypography.bodySmall,
+                            color = SoundoColors.textSecondary,
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        )
+                        SoundoTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholderText = stringResource(R.string.library_search_placeholder),
+                            leadingIcon = Icons.Rounded.Search,
+                            onClear = if (query.isNotEmpty()) { { query = "" } } else null,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                         ) {
-                            Text(
-                                text = stringResource(R.string.library_tracks_count, filteredTracks.size),
-                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
-                                color = SoundoColors.textSecondary,
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (filteredTracks.isNotEmpty()) {
-                                    Surface(
-                                        onClick = {
-                                            PlayerRepository.playQueue(context, playableTracksRef.value, shuffle = true)
-                                        },
-                                        shape = RoundedCornerShape(50),
-                                        color = SoundoColors.surfaceStrong,
-                                        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Shuffle,
-                                                contentDescription = stringResource(R.string.shuffle),
-                                                modifier = Modifier.size(16.dp),
-                                                tint = SoundoColors.primary,
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.shuffle),
-                                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
-                                                color = SoundoColors.textPrimary,
-                                            )
-                                        }
-                                    }
-                                }
-                                Box {
-                                    Surface(
-                                        onClick = { showSortMenu = true },
-                                        shape = RoundedCornerShape(50),
-                                        color = SoundoColors.surfaceStrong,
-                                        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SwapVert,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp),
-                                                tint = SoundoColors.primary,
-                                            )
-                                            Text(
-                                                text = stringResource(sortOrder.titleRes),
-                                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
-                                                color = SoundoColors.textPrimary,
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.ArrowDropDown,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp),
-                                                tint = SoundoColors.textSecondary,
-                                            )
-                                        }
-                                    }
-                                    DropdownMenu(
-                                        expanded = showSortMenu,
-                                        onDismissRequest = { showSortMenu = false },
-                                    ) {
-                                        TrackSortOrder.entries.forEach { order ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = stringResource(order.titleRes),
-                                                        style = SoundoTypography.bodySmall,
-                                                        color = if (order == sortOrder) SoundoColors.primary else SoundoColors.textPrimary,
-                                                        fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
-                                                    )
-                                                },
-                                                onClick = {
-                                                    sortOrder = order
-                                                    showSortMenu = false
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
+                            libraryTabs.forEachIndexed { index, (tabItem, label) ->
+                                SoundoPillChip(
+                                    label = label,
+                                    selected = tab == tabItem,
+                                    onClick = { tab = tabItem },
+                                    modifier = Modifier.testTag("segment_$index"),
+                                )
                             }
                         }
                     }
-                    if (filteredTracks.isEmpty()) {
-                        item {
-                            if (!audioAccessGranted) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = SoundoSpacing.xl),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
-                                ) {
-                                    Text("Нужен доступ к музыке", style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary)
-                                    Text(
-                                        "Разрешите доступ, чтобы увидеть аудиофайлы устройства. Треки, скачанные в СаунДо, доступны и без этого разрешения.",
-                                        style = SoundoTypography.bodySmall,
-                                        color = SoundoColors.textSecondary,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    TextButton(onClick = onRequestAudioAccess) { Text("Запросить доступ") }
-                                }
-                            } else SoundoEmptyRecentHint()
-                        }
-                    } else {
-                        items(
-                            items = filteredTracks,
-                            key = { it.id },
-                            contentType = { "track_row" },
-                        ) { track ->
-                            val isCurrent = currentTrackState.trackId == track.id
-                            val isPlayingCurrent = isCurrent && currentTrackState.isPlaying
-                            val isSelected = selectedTrackIds.contains(track.id)
-                            LightweightTrackRow(
-                                track = track,
-                                isCurrentTrack = isCurrent,
-                                isPlayingCurrent = isPlayingCurrent,
-                                isSelected = isSelected,
-                                isSelectionMode = selectedTrackIds.isNotEmpty(),
-                                onPlay = onPlayTrackAction,
-                                onLongPress = onLongPressTrackAction,
-                                onMenuClick = onMenuClickTrackAction,
-                            )
-                        }
-                    }
                 }
-                LibraryTab.Playlists -> {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                when (tab) {
+                    LibraryTab.Tracks -> {
+                        item(
+                            key = "library_tracks_actions",
+                            contentType = "library_tracks_actions",
                         ) {
-                            Text(
-                                text = stringResource(R.string.playlists_count, filteredPlaylists.size),
-                                style = SoundoTypography.sectionTitle,
-                                color = SoundoColors.textPrimary,
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Surface(
-                                    onClick = { isPlaylistsGrid = !isPlaylistsGrid },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = SoundoColors.surfaceStrong,
-                                    border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
-                                    modifier = Modifier.testTag("playlists_view_toggle"),
-                                ) {
-                                    Box(
-                                        modifier = Modifier.size(34.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isPlaylistsGrid) Icons.Rounded.FormatListBulleted else Icons.Rounded.GridView,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = SoundoColors.textPrimary,
-                                        )
-                                    }
-                                }
-                                TextButton(onClick = {
-                                    newPlaylistTitle = ""
-                                    newPlaylistCoverUri = null
-                                    showCreatePlaylistDialog = true
-                                }) {
-                                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp), tint = SoundoColors.primary)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.create_action), style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.primary)
-                                }
-                            }
-                        }
-                    }
-                    if (filteredPlaylists.isEmpty()) {
-                        item {
-                            SoundoSectionHeader(
-                                title = stringResource(R.string.playlist_empty_title),
-                                subtitle = stringResource(R.string.playlist_empty_subtitle),
-                            )
-                        }
-                    } else if (isPlaylistsGrid) {
-                        items(filteredPlaylists.chunked(2), key = { row -> row.joinToString("_") { it.id } }, contentType = { "playlist_grid_row" }) { rowPlaylists ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                rowPlaylists.forEach { playlist ->
-                                    PlaylistGridCard(
-                                        playlist = playlist,
-                                        onClick = { selectedPlaylist = playlist },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                if (rowPlaylists.size == 1) {
-                                    Spacer(Modifier.weight(1f))
+                                Text(
+                                    text = stringResource(R.string.library_tracks_count, filteredTracks.size),
+                                    style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                    color = SoundoColors.textSecondary,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (filteredTracks.isNotEmpty()) {
+                                        Surface(
+                                            onClick = {
+                                                PlayerRepository.playQueue(context, playableTracksRef.value, shuffle = true)
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            color = SoundoColors.surfaceStrong,
+                                            border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Shuffle,
+                                                    contentDescription = stringResource(R.string.shuffle),
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = SoundoColors.primary,
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.shuffle),
+                                                    style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                                    color = SoundoColors.textPrimary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Box {
+                                        Surface(
+                                            onClick = { showSortMenu = true },
+                                            shape = RoundedCornerShape(50),
+                                            color = SoundoColors.surfaceStrong,
+                                            border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.SwapVert,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = SoundoColors.primary,
+                                                )
+                                                Text(
+                                                    text = stringResource(sortOrder.titleRes),
+                                                    style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                                    color = SoundoColors.textPrimary,
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = SoundoColors.textSecondary,
+                                                )
+                                            }
+                                        }
+                                        DropdownMenu(
+                                            expanded = showSortMenu,
+                                            onDismissRequest = { showSortMenu = false },
+                                        ) {
+                                            TrackSortOrder.entries.forEach { order ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = stringResource(order.titleRes),
+                                                            style = SoundoTypography.bodySmall,
+                                                            color = if (order == sortOrder) SoundoColors.primary else SoundoColors.textPrimary,
+                                                            fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        sortOrder = order
+                                                        showSortMenu = false
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    } else {
-                        items(filteredPlaylists, key = { it.id }, contentType = { "playlist" }) { playlist ->
-                            PlaylistCard(playlist = playlist, onClick = { selectedPlaylist = playlist })
+                        if (filteredTracks.isEmpty()) {
+                            item(
+                                key = "library_tracks_empty",
+                                contentType = "library_tracks_empty",
+                            ) {
+                                if (!audioAccessGranted) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = SoundoSpacing.xl),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
+                                    ) {
+                                        Text("Нужен доступ к музыке", style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary)
+                                        Text(
+                                            "Разрешите доступ, чтобы увидеть аудиофайлы устройства. Треки, скачанные в СаунДо, доступны и без этого разрешения.",
+                                            style = SoundoTypography.bodySmall,
+                                            color = SoundoColors.textSecondary,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        TextButton(onClick = onRequestAudioAccess) { Text("Запросить доступ") }
+                                    }
+                                } else SoundoEmptyRecentHint()
+                            }
+                        } else {
+                            items(
+                                items = filteredTracks,
+                                key = { it.id },
+                                contentType = { "track_row" },
+                            ) { track ->
+                                val isCurrent = currentTrackState.trackId == track.id
+                                val isPlayingCurrent = isCurrent && currentTrackState.isPlaying
+                                val isSelected = selectedTrackIds.contains(track.id)
+                                LightweightTrackRow(
+                                    track = track,
+                                    isCurrentTrack = isCurrent,
+                                    isPlayingCurrent = isPlayingCurrent,
+                                    isSelected = isSelected,
+                                    isSelectionMode = selectedTrackIds.isNotEmpty(),
+                                    onPlay = onPlayTrackAction,
+                                    onLongPress = onLongPressTrackAction,
+                                    onMenuClick = onMenuClickTrackAction,
+                                )
+                            }
                         }
                     }
-                }
-                LibraryTab.Artists -> {
-                    if (filteredArtists.isEmpty()) {
-                        item {
-                            SoundoSectionHeader(
-                                title = stringResource(R.string.artists_empty_title),
-                                subtitle = stringResource(R.string.artists_empty_subtitle),
-                            )
+                    LibraryTab.Playlists -> {
+                        item(
+                            key = "library_playlists_actions",
+                            contentType = "library_playlists_actions",
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.playlists_count, filteredPlaylists.size),
+                                    style = SoundoTypography.sectionTitle,
+                                    color = SoundoColors.textPrimary,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Surface(
+                                        onClick = { isPlaylistsGrid = !isPlaylistsGrid },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = SoundoColors.surfaceStrong,
+                                        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+                                        modifier = Modifier.testTag("playlists_view_toggle"),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(34.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPlaylistsGrid) Icons.Rounded.FormatListBulleted else Icons.Rounded.GridView,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = SoundoColors.textPrimary,
+                                            )
+                                        }
+                                    }
+                                    TextButton(onClick = {
+                                        newPlaylistTitle = ""
+                                        newPlaylistCoverUri = null
+                                        showCreatePlaylistDialog = true
+                                    }) {
+                                        Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp), tint = SoundoColors.primary)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.create_action), style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold), color = SoundoColors.primary)
+                                    }
+                                }
+                            }
                         }
-                    } else {
-                        items(filteredArtists, key = { it.name }, contentType = { "artist" }) { artist ->
-                            ArtistCard(artist = artist, onClick = { selectedArtistName = artist.name })
+                        if (filteredPlaylists.isEmpty()) {
+                            item(
+                                key = "library_playlists_empty",
+                                contentType = "library_playlists_empty",
+                            ) {
+                                SoundoSectionHeader(
+                                    title = stringResource(R.string.playlist_empty_title),
+                                    subtitle = stringResource(R.string.playlist_empty_subtitle),
+                                )
+                            }
+                        } else if (isPlaylistsGrid) {
+                            items(filteredPlaylists.chunked(2), key = { row -> row.joinToString("_") { it.id } }, contentType = { "playlist_grid_row" }) { rowPlaylists ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+                                ) {
+                                    rowPlaylists.forEach { playlist ->
+                                        PlaylistGridCard(
+                                            playlist = playlist,
+                                            onClick = { selectedPlaylist = playlist },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    if (rowPlaylists.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        } else {
+                            items(filteredPlaylists, key = { it.id }, contentType = { "playlist" }) { playlist ->
+                                PlaylistCard(playlist = playlist, onClick = { selectedPlaylist = playlist })
+                            }
+                        }
+                    }
+                    LibraryTab.Artists -> {
+                        if (filteredArtists.isEmpty()) {
+                            item(
+                                key = "library_artists_empty",
+                                contentType = "library_artists_empty",
+                            ) {
+                                SoundoSectionHeader(
+                                    title = stringResource(R.string.artists_empty_title),
+                                    subtitle = stringResource(R.string.artists_empty_subtitle),
+                                )
+                            }
+                        } else {
+                            items(filteredArtists, key = { it.name }, contentType = { "artist" }) { artist ->
+                                ArtistCard(artist = artist, onClick = { selectedArtistName = artist.name })
+                            }
                         }
                     }
                 }
@@ -3706,7 +3731,11 @@ private fun LibraryScreen(
                     Text(stringResource(R.string.playlist_none_created), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs), modifier = Modifier.heightIn(max = 300.dp)) {
-                        items(customPlaylists, key = { it.id }) { pl ->
+                        items(
+                            items = customPlaylists,
+                            key = { it.id },
+                            contentType = { "playlist_select" },
+                        ) { pl ->
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()

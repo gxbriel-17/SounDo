@@ -1,0 +1,31 @@
+{
+  "description": "Lightweight local evidence only; no prompts, credentials, device, network or auto-merge.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import pathlib,runpy; p=next(x for x in (pathlib.Path.cwd(),*pathlib.Path.cwd().parents) if (x/'tools/agent-toolchain/hooks.py').is_file()); runpy.run_path(str(p/'tools/agent-toolchain/hooks.py'),run_name='__main__')\"",
+            "timeout": 10,
+            "statusMessage": "SounDo release-first context"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import pathlib,runpy; p=next(x for x in (pathlib.Path.cwd(),*pathlib.Path.cwd().parents) if (x/'tools/agent-toolchain/hooks.py').is_file()); runpy.run_path(str(p/'tools/agent-toolchain/hooks.py'),run_name='__main__')\"",
+            "timeout": 10,
+            "statusMessage": "SounDo lightweight evidence"
+          }
+        ]
+      }
+    ]
+  }
+}
