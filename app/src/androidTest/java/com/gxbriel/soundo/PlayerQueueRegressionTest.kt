@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
@@ -172,6 +173,69 @@ class PlayerQueueRegressionTest {
         main {
             assertEquals(tracks[3].id, probe.currentMediaItem?.mediaId)
             assertTrue(probe.shuffleModeEnabled)
+        }
+    }
+
+    @Test fun transportAndPlaybackModesStayAlignedWithMedia3AcrossReconnect() = withSession { tracks ->
+        main { PlayerRepository.playPause() }
+        await { PlayerRepository.state.value.isPlaying }
+        main { assertTrue(probe.playWhenReady) }
+
+        main { PlayerRepository.next() }
+        await { PlayerRepository.state.value.currentTrack?.id == tracks[1].id && PlayerRepository.state.value.isPlaying }
+        awaitActualTrack(tracks[1].id)
+
+        main { PlayerRepository.previous() }
+        await { PlayerRepository.state.value.currentTrack?.id == tracks[0].id && PlayerRepository.state.value.isPlaying }
+        awaitActualTrack(tracks[0].id)
+
+        android.os.SystemClock.sleep(1_600L)
+        main { seekCurrentItem(20_000L) }
+        await { PlayerRepository.state.value.positionMs >= 19_000L }
+        main { PlayerRepository.previous() }
+        await { PlayerRepository.state.value.currentTrack?.id == tracks[0].id && PlayerRepository.state.value.positionMs <= 1_000L }
+        main { PlayerRepository.previous() }
+        await { PlayerRepository.state.value.currentTrack?.id == tracks.last().id }
+        awaitActualTrack(tracks.last().id)
+
+        main { PlayerRepository.toggleShuffle() }
+        await {
+            var enabled = false
+            main { enabled = probe.shuffleModeEnabled }
+            enabled
+        }
+
+        main { PlayerRepository.cycleRepeatMode() }
+        await {
+            var mode = Player.REPEAT_MODE_OFF
+            main { mode = probe.repeatMode }
+            mode == Player.REPEAT_MODE_ALL
+        }
+        main { PlayerRepository.cycleRepeatMode() }
+        await {
+            var mode = Player.REPEAT_MODE_OFF
+            main { mode = probe.repeatMode }
+            mode == Player.REPEAT_MODE_ONE
+        }
+
+        reconnect()
+        assertTrue(PlayerRepository.state.value.shuffleEnabled)
+        assertEquals(RepeatMode.ONE, PlayerRepository.state.value.repeatMode)
+        main {
+            assertTrue(probe.shuffleModeEnabled)
+            assertEquals(Player.REPEAT_MODE_ONE, probe.repeatMode)
+        }
+
+        main { PlayerRepository.cycleRepeatMode() }
+        await { PlayerRepository.state.value.repeatMode == RepeatMode.OFF }
+        main { PlayerRepository.playPause() }
+        await { PlayerRepository.state.value.isPlaying }
+        main { assertTrue(probe.playWhenReady) }
+        main { PlayerRepository.playPause() }
+        await { !PlayerRepository.state.value.isPlaying }
+        main {
+            assertEquals(Player.REPEAT_MODE_OFF, probe.repeatMode)
+            assertFalse(probe.playWhenReady)
         }
     }
 
