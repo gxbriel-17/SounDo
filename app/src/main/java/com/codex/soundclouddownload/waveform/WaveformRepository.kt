@@ -94,15 +94,6 @@ object WaveformRepository {
         return cache.peek(cacheKey(trackId, waveformUrl!!, peakCount))
     }
 
-    fun getCachedLocalSync(
-        trackId: String,
-        audioUri: Uri,
-        peakCount: Int = WaveformData.DEFAULT_PEAK_COUNT,
-    ): FloatArray? {
-        if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return null
-        return localCache.peek(localCacheKey(trackId, audioUri, peakCount))
-    }
-
     fun prewarmLocalWaveform(
         context: Context,
         trackId: String,
@@ -111,8 +102,6 @@ object WaveformRepository {
         peakCount: Int = WaveformPcmAccumulator.DISPLAY_BARS,
     ) {
         if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return
-        val key = localCacheKey(trackId, audioUri, peakCount)
-        if (localCache.peek(key) != null) return
         val appContext = context.applicationContext
         prewarmJob?.cancel()
         prewarmJob = persistScope.launch {
@@ -136,25 +125,28 @@ object WaveformRepository {
     ): FloatArray? = withContext(Dispatchers.IO) {
         if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return@withContext null
         val appContext = context.applicationContext
-        val key = localCacheKey(trackId, audioUri, peakCount)
-        localCache.peek(key)?.let { return@withContext it }
-
         val digest = WaveformDiskCache.computeMediaRevisionDigest(appContext, audioUri, durationMs)
+        val key = digest?.let { localCacheKey(trackId, audioUri, peakCount, WaveformDiskCache.cacheKeyHex(it)) }
+        key?.let { cacheKey ->
+            localCache.peek(cacheKey)?.let { return@withContext it }
+        }
         if (digest != null) {
             WaveformDiskCache.read(appContext.cacheDir, digest)?.let { cachedProfile ->
                 val peaks = cachedProfile.toDisplayPeaks(peakCount)
-                localCache.put(key, peaks)
+                key?.let { localCache.put(it, peaks) }
                 return@withContext peaks
             }
         }
 
         localGenerationSemaphore.acquire()
         try {
-            localCache.peek(key)?.let { return@withContext it }
+            key?.let { cacheKey ->
+                localCache.peek(cacheKey)?.let { return@withContext it }
+            }
             if (digest != null) {
                 WaveformDiskCache.read(appContext.cacheDir, digest)?.let { cachedProfile ->
                     val peaks = cachedProfile.toDisplayPeaks(peakCount)
-                    localCache.put(key, peaks)
+                    key?.let { localCache.put(it, peaks) }
                     return@withContext peaks
                 }
             }
@@ -164,7 +156,7 @@ object WaveformRepository {
                 durationMs,
             ) ?: return@withContext null
             val peaks = profile.toDisplayPeaks(peakCount)
-            localCache.put(key, peaks)
+            key?.let { localCache.put(it, peaks) }
             if (digest != null) {
                 persistScope.launch {
                     WaveformDiskCache.write(appContext.cacheDir, digest, profile)
@@ -176,8 +168,8 @@ object WaveformRepository {
         }
     }
 
-    private fun localCacheKey(trackId: String, audioUri: Uri, peakCount: Int): String =
-        "local\u0000$trackId\u0000$audioUri\u0000$peakCount"
+    private fun localCacheKey(trackId: String, audioUri: Uri, peakCount: Int, revision: String): String =
+        "local\u0000$trackId\u0000$audioUri\u0000$peakCount\u0000$revision"
 
     private suspend fun fetch(initialUrl: String, peakCount: Int): FloatArray? =
         withTimeoutOrNull(TOTAL_FETCH_TIMEOUT_MS) {

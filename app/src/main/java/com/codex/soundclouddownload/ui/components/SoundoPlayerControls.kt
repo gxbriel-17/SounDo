@@ -244,8 +244,7 @@ fun SoundoPlayerControls(
                     key(track.id, track.uri, state.currentIndex) {
                         val context = LocalContext.current
                         var waveformPeaks by remember(track.id, track.uri) {
-                            val localCached = WaveformRepository.getCachedLocalSync(track.id, track.uri, peakCount = 256)
-                            mutableStateOf(localCached?.let(WaveformPeaks::copyOf))
+                            mutableStateOf<WaveformPeaks?>(null)
                         }
                         LaunchedEffect(track.id, track.uri) {
                             if (waveformPeaks == null) {

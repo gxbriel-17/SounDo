@@ -12,7 +12,6 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.CRC32
 
 /**
@@ -29,9 +28,10 @@ internal object WaveformDiskCache {
     private const val BYTES_PER_BUCKET = 4 + 8 + 8 // Float + Double + Long = 20 bytes
     private const val MAX_CACHE_BYTES = 32L * 1024L * 1024L
 
-    private val keyMutexes = ConcurrentHashMap<String, Mutex>()
+    // A fixed stripe set bounds lock memory for long-lived sessions that profile many files.
+    private val keyMutexes = Array(32) { Mutex() }
 
-    private fun mutexFor(key: String): Mutex = keyMutexes.computeIfAbsent(key) { Mutex() }
+    private fun mutexFor(key: String): Mutex = keyMutexes[(key.hashCode() and Int.MAX_VALUE) % keyMutexes.size]
 
     fun computeMediaRevisionDigest(context: Context, audioUri: Uri, durationMs: Long): ByteArray? {
         val identity = when (audioUri.scheme) {
@@ -39,7 +39,7 @@ internal object WaveformDiskCache {
                 val path = audioUri.path ?: return null
                 val file = File(path)
                 if (!file.exists() || !file.isFile) return null
-                "file:${file.length()}:${file.lastModified()}:$durationMs"
+                fileRevisionIdentity(file, durationMs) ?: return null
             }
             "content" -> {
                 val meta = runCatching {
@@ -59,13 +59,27 @@ internal object WaveformDiskCache {
                         } else null
                     }
                 }.getOrNull()
-                if (meta == null || meta.first <= 0L) return null
+                if (meta == null || meta.first <= 0L || meta.second <= 0L) return null
                 "content:${audioUri}:${meta.first}:${meta.second}:$durationMs"
             }
             else -> return null
         }
-        return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+        return revisionDigest(identity)
     }
+
+    /** Path is included in the hashed revision so same-sized files cannot share a profile. */
+    internal fun fileRevisionIdentity(file: File, durationMs: Long): String? {
+        if (!file.exists() || !file.isFile) return null
+        val canonicalPath = runCatching { file.canonicalPath }.getOrNull() ?: return null
+        if (canonicalPath.isBlank()) return null
+        val size = file.length()
+        val modified = file.lastModified()
+        if (size <= 0L || modified <= 0L) return null
+        return "file:$canonicalPath:$size:$modified:$durationMs"
+    }
+
+    internal fun revisionDigest(identity: String): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
 
     fun cacheKeyHex(digest: ByteArray): String =
         digest.joinToString("") { "%02x".format(it) }
@@ -80,13 +94,15 @@ internal object WaveformDiskCache {
                 file.delete()
                 return@withLock null
             }
-            return@withLock runCatching {
+            val profile = runCatching {
                 val bytes = AtomicFile(file).readFully()
                 decode(bytes, digest)
             }.getOrElse {
                 file.delete()
                 null
             }
+            if (profile != null) runCatching { file.setLastModified(System.currentTimeMillis()) }
+            return@withLock profile
         }
     }
 
