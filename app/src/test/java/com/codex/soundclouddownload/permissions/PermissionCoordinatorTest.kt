@@ -45,10 +45,11 @@ class PermissionCoordinatorTest {
     }
 
     @Test
-    fun denialPolicyRequestsOnceThenExplainsOrDirectsToSettings() {
+    fun denialPolicyDoesNotAssumeFirstDenialIsPermanent() {
         assertEquals(PermissionDecision.REQUEST, PermissionCoordinator.requestDecision(false, 0, false))
         assertEquals(PermissionDecision.SHOW_RATIONALE, PermissionCoordinator.requestDecision(false, 1, true))
-        assertEquals(PermissionDecision.OPEN_SETTINGS, PermissionCoordinator.requestDecision(false, 1, false))
+        assertEquals(PermissionDecision.SHOW_RATIONALE, PermissionCoordinator.requestDecision(false, 1, false))
+        assertEquals(PermissionDecision.OPEN_SETTINGS, PermissionCoordinator.requestDecision(false, 2, false))
         assertEquals(PermissionDecision.GRANTED, PermissionCoordinator.requestDecision(true, 4, false))
     }
     @Test
