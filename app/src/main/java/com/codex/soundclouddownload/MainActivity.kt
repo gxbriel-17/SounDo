@@ -985,6 +985,15 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
 
         val promptCapability = permissionPromptCapability
         if (promptCapability != null) {
+            val promptPermission = PermissionCoordinator.permissionsFor(promptCapability, Build.VERSION.SDK_INT).firstOrNull()
+            val promptDecision = promptPermission?.let { permission ->
+                PermissionCoordinator.requestDecision(
+                    granted = false,
+                    attempts = PermissionCoordinator.attempts(context, permission),
+                    shouldShowRationale = (context as? Activity)?.shouldShowRequestPermissionRationale(permission) == true,
+                )
+            }
+            val canRetryPermission = promptDecision == PermissionDecision.SHOW_RATIONALE
             val title = when (promptCapability) {
                 PermissionCapability.AUDIO_LIBRARY -> "Доступ к музыке"
                 PermissionCapability.DOWNLOAD_STORAGE -> "Доступ для сохранения"
@@ -1005,10 +1014,8 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                 confirmButton = {
                     TextButton(onClick = {
                         permissionPromptCapability = null
-                        val permission = PermissionCoordinator.permissionsFor(promptCapability, Build.VERSION.SDK_INT).firstOrNull()
-                        val activity = context as? Activity
-                        if (permission != null && activity?.shouldShowRequestPermissionRationale(permission) == true) {
-                            launchPermissionRequest(listOf(permission))
+                        if (promptPermission != null && canRetryPermission) {
+                            launchPermissionRequest(listOf(promptPermission))
                         } else {
                             permissionSettingsCapability = promptCapability
                             val intent = if (promptCapability == PermissionCapability.DOWNLOAD_NOTIFICATIONS) {
@@ -1022,7 +1029,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                                     }
                                 }
                         }
-                    }) { Text("Открыть настройки") }
+                    }) { Text(if (canRetryPermission) "Повторить запрос" else "Открыть настройки") }
                 },
                 dismissButton = {
                     TextButton(onClick = {

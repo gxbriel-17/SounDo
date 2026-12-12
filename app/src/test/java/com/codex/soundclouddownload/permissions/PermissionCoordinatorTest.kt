@@ -11,7 +11,15 @@ class PermissionCoordinatorTest {
     fun firstLaunchRequestsOnlyRuntimePermissionsRequiredByApi() {
         assertEquals(
             listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
+            PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.N),
+        )
+        assertEquals(
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
             PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.P),
+        )
+        assertEquals(
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+            PermissionCoordinator.firstLaunchPermissions(Build.VERSION_CODES.Q),
         )
         assertEquals(
             listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
@@ -45,10 +53,11 @@ class PermissionCoordinatorTest {
     }
 
     @Test
-    fun denialPolicyRequestsOnceThenExplainsOrDirectsToSettings() {
+    fun denialPolicyDoesNotAssumeFirstDenialIsPermanent() {
         assertEquals(PermissionDecision.REQUEST, PermissionCoordinator.requestDecision(false, 0, false))
         assertEquals(PermissionDecision.SHOW_RATIONALE, PermissionCoordinator.requestDecision(false, 1, true))
-        assertEquals(PermissionDecision.OPEN_SETTINGS, PermissionCoordinator.requestDecision(false, 1, false))
+        assertEquals(PermissionDecision.SHOW_RATIONALE, PermissionCoordinator.requestDecision(false, 1, false))
+        assertEquals(PermissionDecision.OPEN_SETTINGS, PermissionCoordinator.requestDecision(false, 2, false))
         assertEquals(PermissionDecision.GRANTED, PermissionCoordinator.requestDecision(true, 4, false))
     }
     @Test

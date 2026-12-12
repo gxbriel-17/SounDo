@@ -68,6 +68,7 @@ object PermissionCoordinator {
         granted -> PermissionDecision.GRANTED
         attempts <= 0 -> PermissionDecision.REQUEST
         shouldShowRationale -> PermissionDecision.SHOW_RATIONALE
+        attempts == 1 -> PermissionDecision.SHOW_RATIONALE
         else -> PermissionDecision.OPEN_SETTINGS
     }
 
