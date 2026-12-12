@@ -21,6 +21,31 @@ class DownloadIntegrityTest {
         assertFalse(DownloadIntegrity.canReuse("audio/mpeg", 20_000L, 0L, 100_000L))
     }
 
+    @Test fun resolvedSoundCloudDurationAlsoConstrainsFallbackValidation() {
+        assertEquals(
+            215_000L,
+            DownloadIntegrity.expectedDurationMs(
+                providerSeconds = 30,
+                resolvedTrackMs = 215_000L,
+            ),
+        )
+        assertEquals(
+            180_000L,
+            DownloadIntegrity.expectedDurationMs(
+                providerSeconds = 30,
+                catalogMs = 180_000L,
+            ),
+        )
+        assertNotNull(
+            DownloadIntegrity.failure(
+                mime = "audio/mpeg",
+                actualMs = 30_000L,
+                expectedMs = DownloadIntegrity.expectedDurationMs(30, resolvedTrackMs = 215_000L),
+                bytes = 1_200_000L,
+            ),
+        )
+    }
+
     @Test fun catalogDurationFloorCannotOverflowInt() {
         assertEquals(Int.MAX_VALUE, DownloadIntegrity.expectedDurationSeconds(20, Long.MAX_VALUE))
     }

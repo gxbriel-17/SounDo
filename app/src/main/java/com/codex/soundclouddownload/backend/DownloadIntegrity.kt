@@ -9,6 +9,15 @@ internal object DownloadIntegrity {
         return maxOf(providerSeconds.coerceAtLeast(0), catalogSeconds.toInt())
     }
 
+    fun expectedDurationMs(
+        providerSeconds: Int,
+        catalogMs: Long? = null,
+        resolvedTrackMs: Long? = null,
+    ): Long = maxOf(
+        expectedDurationSeconds(providerSeconds, catalogMs).toLong() * 1000L,
+        resolvedTrackMs?.coerceAtLeast(0L) ?: 0L,
+    )
+
     fun isTooShort(actualMs: Long, expectedMs: Long): Boolean {
         // Without an independent reference duration, an inspected container duration cannot prove completeness.
         if (expectedMs <= 0L) return true

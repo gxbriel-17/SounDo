@@ -972,7 +972,13 @@ object SoundCloudProvider {
 
             val inspection = AudioCodecInspector.inspectAudioFile(context, targetFile, SoundCloudDownloadEngine::isCancelled)
             AppLogger.i(TAG, "Audio file codec inspection: mime=${inspection.actualMimeType}, format=${inspection.formatName}, duration=${inspection.durationMs}ms, size=${targetFile.length()} bytes")
-            val expectedDurationMs = metadata.durationSeconds.toLong() * 1000L
+            val resolvedTrackDurationMs = sequenceOf(metadata.id, metadata.originalUrl, metadata.normalizedUrl)
+                .mapNotNull { SoundCloudTrackRegistry.get(it)?.durationMs }
+                .maxOrNull()
+            val expectedDurationMs = DownloadIntegrity.expectedDurationMs(
+                providerSeconds = metadata.durationSeconds,
+                resolvedTrackMs = resolvedTrackDurationMs,
+            )
             AppLogger.i(
                 TAG,
                 "SC_DURATION_CHECK source=ytdlp expectedMs=$expectedDurationMs actualMs=${inspection.durationMs} bytes=${targetFile.length()}",

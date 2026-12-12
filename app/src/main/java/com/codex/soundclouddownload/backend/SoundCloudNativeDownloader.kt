@@ -44,7 +44,10 @@ object SoundCloudNativeDownloader {
         if (track.access.equals("preview", true) || track.access.equals("blocked", true)) {
             throw SoundCloudException(SoundCloudError.TrackNotStreamable("Полная версия трека недоступна"))
         }
-        val expectedDurationMs = maxOf(metadata.durationSeconds.toLong() * 1000L, track.durationMs ?: 0L)
+        val expectedDurationMs = DownloadIntegrity.expectedDurationMs(
+            providerSeconds = metadata.durationSeconds,
+            resolvedTrackMs = track.durationMs,
+        )
         val requested = metadata.formats.firstOrNull { it.id == options.audioFormatId }?.formatExpression
             ?: options.audioFormatId
         val transcoding = SoundCloudTranscodingSelector.selectMatching(track.media, requested, expectedDurationMs)
