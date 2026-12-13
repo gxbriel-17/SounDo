@@ -187,4 +187,23 @@ class SoundCloudNativePipelineTest {
 
         assertTrue(SoundCloudTrackRegistry.toSoundCloudMetadata(track).formats.isEmpty())
     }
+
+    @Test
+    fun nonPreviewFormatsRemainAvailableWhenTrackDurationIsUnknown() {
+        val full = SoundCloudTranscoding(
+            url = "https://api-v2.soundcloud.com/media/test/stream/hls",
+            durationMs = 180_000L,
+            format = SoundCloudTranscodingFormat("hls", "audio/mpeg"),
+        )
+        val track = SoundCloudSearchTrack(
+            id = "unknown-duration",
+            title = "Track",
+            canonicalUrl = "https://soundcloud.com/artist/track",
+            durationMs = null,
+            media = SoundCloudMedia(listOf(full)),
+        )
+
+        assertEquals(1, SoundCloudTrackRegistry.toSoundCloudMetadata(track).formats.size)
+        assertEquals(full.url, SoundCloudTranscodingSelector.selectMatching(track.media, null)?.url)
+    }
 }
