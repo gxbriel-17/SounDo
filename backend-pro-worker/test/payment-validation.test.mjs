@@ -52,3 +52,12 @@ test('revokes only after successful refunds for the same payment total 99 RUB', 
     { status: 'succeeded', payment_id: 'payment-1', amount: { value: '99.00', currency: 'USD' } },
   ], 'payment-1', { value: '99.00', currency: 'RUB' }), false);
 });
+
+test('does not round huge refund amounts into a full refund', () => {
+  assert.equal(hasFullSuccessfulRefund([
+    { status: 'succeeded', payment_id: 'payment-1', amount: { value: '9007199254740991.00', currency: 'RUB' } },
+  ], 'payment-1', { value: '99.00', currency: 'RUB' }), true);
+  assert.equal(hasFullSuccessfulRefund([
+    { status: 'succeeded', payment_id: 'payment-1', amount: { value: '98.999999999999999999', currency: 'RUB' } },
+  ], 'payment-1', { value: '99.00', currency: 'RUB' }), false);
+});
