@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -420,7 +421,7 @@ object HitmoProvider {
                                 statusText = "Загрузка приостановлена"
                             )
                         )
-                        Thread.sleep(300)
+                        delay(300)
                     }
 
                     currentCoroutineContext().ensureActive()
