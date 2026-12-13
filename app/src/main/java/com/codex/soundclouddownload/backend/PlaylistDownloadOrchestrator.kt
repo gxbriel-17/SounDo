@@ -56,6 +56,9 @@ object PlaylistDownloadOrchestrator {
     @Volatile private var isPaused: Boolean = false
 
     private fun activatePrefetchGeneration(requestedGeneration: Long): Long = synchronized(prefetchGenerationLock) {
+        if (requestedGeneration > 0L && requestedGeneration < currentPrefetchGeneration) {
+            return@synchronized requestedGeneration
+        }
         val generation = requestedGeneration.takeIf { it > 0L } ?: prefetchGenerationSequence.incrementAndGet()
         if (generation != currentPrefetchGeneration) {
             currentPrefetchGeneration = generation
@@ -66,6 +69,13 @@ object PlaylistDownloadOrchestrator {
         }
         generation
     }
+
+    private fun updatePrefetchSessionRoute(generation: Long, route: ActiveRoute): Boolean =
+        synchronized(prefetchGenerationLock) {
+            if (generation != currentPrefetchGeneration) return@synchronized false
+            prefetchSessionRoute = route
+            true
+        }
 
     fun pauseDownload() {
         isPaused = true
@@ -94,12 +104,7 @@ object PlaylistDownloadOrchestrator {
     }
 
     suspend fun resolveQueue(context: Context, playlistUrl: String): PlaylistQueue = withContext(Dispatchers.IO) {
-        val generation = prefetchGenerationSequence.incrementAndGet()
-        currentPrefetchGeneration = generation
-        metadataPrefetch.cancelAllAndClear()
-        prefetchSessionRoute = null
-        sessionRoutesExhausted = false
-        sessionFailedRoutes.clear()
+        val generation = activatePrefetchGeneration(requestedGeneration = 0L)
 
         val activeRoute = NetworkRouteManager.activateRouteForDownload(context)
         val cleanUrl = SoundCloudUrlNormalizer.normalize(playlistUrl, activeRoute).canonicalUrl
@@ -192,7 +197,7 @@ object PlaylistDownloadOrchestrator {
     fun prefetchInitial(
         context: Context,
         queue: PlaylistQueue,
-        onQueueUpdate: (List<TrackQueueItem>) -> Unit,
+        onPrefetchMetadata: (Long, String, SoundCloudMetadata) -> Unit,
     ) {
         val generation = activatePrefetchGeneration(queue.prefetchGeneration)
         scope.launch {
@@ -200,7 +205,7 @@ object PlaylistDownloadOrchestrator {
             val route = queue.route?.let { ensurePlaylistByedpiReady(context, it) }
                 ?: ensurePlaylistByedpiReady(context, NetworkRouteManager.activateRouteForDownload(context))
             if (generation == currentPrefetchGeneration) {
-                prefetchWindow(context, queue.items, 0, INITIAL_PREFETCH_WINDOW, route, generation, onQueueUpdate)
+                prefetchWindow(context, queue.items, 0, INITIAL_PREFETCH_WINDOW, route, generation, onPrefetchMetadata)
             }
         }
     }
@@ -210,8 +215,9 @@ object PlaylistDownloadOrchestrator {
         queue: PlaylistQueue,
         onQueueUpdate: (List<TrackQueueItem>) -> Unit,
         onProgress: (DownloadProgress) -> Unit,
+        onPrefetchMetadata: (Long, String, SoundCloudMetadata) -> Unit = { _, _, _ -> },
     ): PlaylistDownloadResult = sessionExecutionGate.runExclusive {
-        downloadPlaylistSerialized(context, queue, onQueueUpdate, onProgress)
+        downloadPlaylistSerialized(context, queue, onQueueUpdate, onProgress, onPrefetchMetadata)
     }
 
     private suspend fun downloadPlaylistSerialized(
@@ -219,6 +225,7 @@ object PlaylistDownloadOrchestrator {
         queue: PlaylistQueue,
         onQueueUpdate: (List<TrackQueueItem>) -> Unit,
         onProgress: (DownloadProgress) -> Unit,
+        onPrefetchMetadata: (Long, String, SoundCloudMetadata) -> Unit,
     ): PlaylistDownloadResult = withContext(Dispatchers.IO) {
         val generation = activatePrefetchGeneration(queue.prefetchGeneration)
         val sessionId = queue.sourceUrl ?: queue.title
@@ -428,7 +435,7 @@ object PlaylistDownloadOrchestrator {
                         }
                         if (!nextPrefetchStarted && progress.phase == DownloadPhase.DOWNLOADING) {
                             nextPrefetchStarted = true
-                            prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, generation, onQueueUpdate)
+                            prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, generation, onPrefetchMetadata)
                         }
                         AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS position=$position percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
                         progressDispatcher.emit(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}"))
@@ -437,7 +444,7 @@ object PlaylistDownloadOrchestrator {
                 flushProgress()
                 saved += result
                 sessionRoute = downloadRoute
-                prefetchSessionRoute = downloadRoute
+                updatePrefetchSessionRoute(generation, downloadRoute)
                 updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.COMPLETED, metadata = metadata), onQueueUpdate)
                 LibraryRepository.rememberSavedAudioAsync(context, result, metadata.thumbnailUrl, metadata.webpageUrl ?: metadata.originalUrl)
                 
@@ -777,7 +784,7 @@ object PlaylistDownloadOrchestrator {
         count: Int,
         route: ActiveRoute?,
         generation: Long,
-        onQueueUpdate: (List<TrackQueueItem>) -> Unit,
+        onPrefetchMetadata: (Long, String, SoundCloudMetadata) -> Unit,
     ) {
         if (generation != currentPrefetchGeneration || sessionRoutesExhausted) return
         items.drop(startIndex).take(count).forEach { item ->
@@ -795,9 +802,12 @@ object PlaylistDownloadOrchestrator {
                     }
                 },
                 onSuccess = { result ->
-                    if (generation == currentPrefetchGeneration) {
-                        prefetchSessionRoute = result.route
-                        emitQueue(onQueueUpdate, items.map { if (it.url == item.url) it.copy(metadataState = TrackQueueState.READY_METADATA, metadata = result.metadata) else it })
+                    if (updatePrefetchSessionRoute(generation, result.route)) {
+                        withContext(Dispatchers.Main) {
+                            if (generation == currentPrefetchGeneration) {
+                                onPrefetchMetadata(generation, item.url, result.metadata)
+                            }
+                        }
                     }
                 },
                 onFailure = { failure ->
