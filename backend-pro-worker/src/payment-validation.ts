@@ -33,12 +33,12 @@ export function hasFullSuccessfulRefund(
 ): boolean {
   const refundedMinorUnits = refunds
     .filter(refund => refund.payment_id === paymentId && refund.status === "succeeded" && refund.amount?.currency === paymentAmount.currency)
-    .reduce((sum, refund) => sum + toMinorUnits(refund.amount?.value), 0);
+    .reduce((sum, refund) => sum + toMinorUnits(refund.amount?.value), 0n);
   return refundedMinorUnits >= toMinorUnits(paymentAmount.value);
 }
 
-function toMinorUnits(value?: string): number {
-  if (!value || !/^\d+(?:\.\d{1,2})?$/.test(value)) return 0;
+function toMinorUnits(value?: string): bigint {
+  if (!value || !/^\d+(?:\.\d{1,2})?$/.test(value)) return 0n;
   const [whole, fraction = ""] = value.split(".");
-  return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
 }
