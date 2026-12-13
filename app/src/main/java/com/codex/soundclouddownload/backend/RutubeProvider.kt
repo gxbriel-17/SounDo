@@ -3,7 +3,10 @@ package com.gxbriel.soundo.backend
 import android.content.Context
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.mapper.VideoInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -16,6 +19,10 @@ object RutubeProvider {
     private const val STALE_TEMP_AGE_MS = 30 * 60 * 1000L // 30 mins
 
     private val metadataCache = ConcurrentHashMap<String, CachedMetadata>()
+    // yt-dlp cancellation is addressed by process id, while the public cancel
+    // entry point represents the currently active RuTube download. Serialize
+    // executions so a second request cannot replace the first request's id.
+    private val downloadMutex = Mutex()
 
     @Volatile
     private var isCancelledState = false
@@ -144,6 +151,7 @@ object RutubeProvider {
             metadataCache[cleanUrl] = CachedMetadata(metadata, System.currentTimeMillis())
             metadata
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             val rawMsg = t.message.orEmpty().lowercase()
             AppLogger.e(
                 TAG,
@@ -169,9 +177,9 @@ object RutubeProvider {
         options: DownloadRequestOptions = DownloadRequestOptions(),
         onProgress: (DownloadProgress) -> Unit,
     ): DownloadResult = withContext(Dispatchers.IO) {
+        downloadMutex.withLock {
         isCancelledState = false
         val processId = "rt_${java.util.UUID.randomUUID()}"
-        activeProcessId = processId
 
         // Clean any stale temp directories from previous interrupted sessions
         // Never delete directories that might belong to an active download.
@@ -192,6 +200,7 @@ object RutubeProvider {
         val sessionDir = File(context.cacheDir, "rutube_${java.util.UUID.randomUUID()}").apply {
             if (!mkdir()) throw SoundCloudException(SoundCloudError.StorageError("Не удалось создать каталог загрузки"))
         }
+        activeProcessId = processId
         val tempOutputTemplate = File(sessionDir, "audio.%(ext)s").absolutePath
 
         AppLogger.i(TAG, "RUTUBE_DOWNLOAD_START host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)} route=DIRECT")
@@ -379,7 +388,7 @@ object RutubeProvider {
             }
             throw SoundCloudException(SoundCloudError.Download(friendlyMsg))
         } finally {
-            activeProcessId = null
+            if (activeProcessId == processId) activeProcessId = null
             // Absolute temporary file cleanup guarantee
             try {
                 AppLogger.i(TAG, "RUTUBE_TEMP_CLEANUP dir=${sessionDir.name}")
@@ -387,6 +396,7 @@ object RutubeProvider {
             } catch (e: Exception) {
                 AppLogger.w(TAG, "Notice on temp cleanup: ${e.javaClass.simpleName}")
             }
+        }
         }
     }
 
