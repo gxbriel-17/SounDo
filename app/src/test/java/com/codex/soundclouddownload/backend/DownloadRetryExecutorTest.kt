@@ -63,6 +63,45 @@ class DownloadRetryExecutorTest {
     }
 
     @Test
+    fun `wrapped cancellation propagates its cancellation cause without retry`() = runBlocking {
+        var calls = 0
+        val cancellation = CancellationException("user cancelled")
+
+        val failure = try {
+            DownloadRetryExecutor.execute(wait = { _ -> }) {
+                calls++
+                throw IllegalStateException("provider failed", cancellation)
+            }
+            null
+        } catch (failure: Throwable) {
+            failure
+        }
+
+        assertTrue(failure is CancellationException)
+        assertEquals(cancellation, failure)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `wrapped interruption propagates without retry`() = runBlocking {
+        var calls = 0
+        val interruption = InterruptedException("thread interrupted")
+
+        val failure = try {
+            DownloadRetryExecutor.execute(wait = { _ -> }) {
+                calls++
+                throw IllegalStateException("provider failed", interruption)
+            }
+            null
+        } catch (failure: Throwable) {
+            failure
+        }
+
+        assertEquals(interruption, failure)
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun `cancellation during backoff prevents a new provider attempt`() = runBlocking {
         var calls = 0
         val delays = mutableListOf<Long>()

@@ -22,7 +22,11 @@ internal object DownloadRetryExecutor {
             try {
                 return operation()
             } catch (failure: Throwable) {
-                if (failure is CancellationException || failure is InterruptedException) throw failure
+                // Providers and platform APIs sometimes wrap cancellation in an IOException or
+                // another operational exception. Never retry or turn that cancellation into a
+                // user-visible download failure.
+                failure.findCause<CancellationException>()?.let { throw it }
+                failure.findCause<InterruptedException>()?.let { throw it }
                 if (index >= attempts - 1 || !NetworkRetryPolicy.shouldRetryOnSameRoute(failure)) {
                     throw failure
                 }
@@ -33,5 +37,15 @@ internal object DownloadRetryExecutor {
             }
         }
         throw lastFailure ?: IllegalStateException("download retry failed without an error")
+    }
+
+    private inline fun <reified T : Throwable> Throwable.findCause(): T? {
+        val visited = HashSet<Throwable>()
+        var current: Throwable? = this
+        while (current != null && visited.add(current)) {
+            if (current is T) return current
+            current = current.cause
+        }
+        return null
     }
 }
