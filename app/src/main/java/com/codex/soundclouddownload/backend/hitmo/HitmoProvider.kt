@@ -405,62 +405,75 @@ object HitmoProvider {
         var lastBytes = 0L
         var smoothedSpeed = 0L
 
-        FileOutputStream(outputFile).use { output ->
-            body.byteStream().use { input ->
-                val buffer = ByteArray(32 * 1024)
-                var bytesRead: Int
-                while (input.read(buffer).also { bytesRead = it } != -1) {
-                    currentCoroutineContext().ensureActive()
-                    if (SoundCloudDownloadEngine.isCancelled()) {
-                        throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                    }
-                    while (SoundCloudDownloadEngine.isPaused() && !SoundCloudDownloadEngine.isCancelled()) {
-                        onProgress(
-                            DownloadProgress(
-                                trackId = trackId,
-                                phase = DownloadPhase.PAUSED,
-                                statusText = "Загрузка приостановлена"
+        try {
+            FileOutputStream(outputFile).use { output ->
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(32 * 1024)
+                    var bytesRead: Int
+                    while (input.read(buffer).also { bytesRead = it } != -1) {
+                        currentCoroutineContext().ensureActive()
+                        if (SoundCloudDownloadEngine.isCancelled()) {
+                            throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                        }
+                        while (SoundCloudDownloadEngine.isPaused() && !SoundCloudDownloadEngine.isCancelled()) {
+                            onProgress(
+                                DownloadProgress(
+                                    trackId = trackId,
+                                    phase = DownloadPhase.PAUSED,
+                                    statusText = "Загрузка приостановлена"
+                                )
                             )
-                        )
-                        delay(300)
-                    }
+                            delay(300)
+                        }
 
-                    currentCoroutineContext().ensureActive()
-                    if (SoundCloudDownloadEngine.isCancelled()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                    output.write(buffer, 0, bytesRead)
-                    downloadedBytes += bytesRead
+                        currentCoroutineContext().ensureActive()
+                        if (SoundCloudDownloadEngine.isCancelled()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                        output.write(buffer, 0, bytesRead)
+                        downloadedBytes += bytesRead
 
-                    val now = System.currentTimeMillis()
-                    if (now - lastProgressUpdateMs >= 300L || downloadedBytes == totalBytes) {
-                        val deltaMs = (now - lastProgressUpdateMs).coerceAtLeast(1L)
-                        val deltaBytes = downloadedBytes - lastBytes
-                        val instantSpeed = (deltaBytes * 1000L) / deltaMs
-                        smoothedSpeed = if (smoothedSpeed > 0L) (smoothedSpeed * 3L + instantSpeed) / 4L else instantSpeed
+                        val now = System.currentTimeMillis()
+                        if (now - lastProgressUpdateMs >= 300L || downloadedBytes == totalBytes) {
+                            val deltaMs = (now - lastProgressUpdateMs).coerceAtLeast(1L)
+                            val deltaBytes = downloadedBytes - lastBytes
+                            val instantSpeed = (deltaBytes * 1000L) / deltaMs
+                            smoothedSpeed = if (smoothedSpeed > 0L) (smoothedSpeed * 3L + instantSpeed) / 4L else instantSpeed
 
-                        val percent = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99) else null
-                        val eta = if (smoothedSpeed > 0L && totalBytes > 0L) ((totalBytes - downloadedBytes) / smoothedSpeed).coerceAtLeast(0L) else null
+                            val percent = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99) else null
+                            val eta = if (smoothedSpeed > 0L && totalBytes > 0L) ((totalBytes - downloadedBytes) / smoothedSpeed).coerceAtLeast(0L) else null
 
-                        onProgress(
-                            DownloadProgress(
-                                trackId = trackId,
-                                phase = DownloadPhase.DOWNLOADING,
-                                percent = percent,
-                                speedBytesPerSec = smoothedSpeed,
-                                etaSeconds = eta,
-                                downloadedBytes = downloadedBytes,
-                                totalBytes = if (totalBytes > 0L) totalBytes else null,
-                                statusText = "Загрузка MP3 с Hitmo...",
+                            onProgress(
+                                DownloadProgress(
+                                    trackId = trackId,
+                                    phase = DownloadPhase.DOWNLOADING,
+                                    percent = percent,
+                                    speedBytesPerSec = smoothedSpeed,
+                                    etaSeconds = eta,
+                                    downloadedBytes = downloadedBytes,
+                                    totalBytes = if (totalBytes > 0L) totalBytes else null,
+                                    statusText = "Загрузка MP3 с Hitmo...",
+                                )
                             )
-                        )
 
-                        lastProgressUpdateMs = now
-                        lastBytes = downloadedBytes
+                            lastProgressUpdateMs = now
+                            lastBytes = downloadedBytes
+                        }
                     }
                 }
-            }
+        }
+        } catch (t: Throwable) {
+            outputFile.delete()
+            throw t
         }
 
-        return downloadedBytes > 0L && (totalBytes < 0L || downloadedBytes == totalBytes)
+        val complete = HitmoDownloadResponse.isComplete(totalBytes, downloadedBytes)
+        if (!complete) {
+            outputFile.delete()
+            AppLogger.w(
+                TAG,
+                "HITMO_HTTP_REJECT reason=incomplete_body receivedBytes=$downloadedBytes expectedBytes=$totalBytes",
+            )
+        }
+        return complete
         }
     }
 
