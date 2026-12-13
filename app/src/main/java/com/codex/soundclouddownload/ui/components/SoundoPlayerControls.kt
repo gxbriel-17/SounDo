@@ -1,6 +1,5 @@
 package com.gxbriel.soundo.ui.components
 
-import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -388,8 +387,6 @@ private fun SoundoPlayerTimeline(
     var dragRatio by remember { mutableFloatStateOf(0f) }
     var dragDurationMs by remember { mutableLongStateOf(0L) }
     var dragWidthPx by remember { mutableIntStateOf(0) }
-    var lastTickRatio by remember { mutableFloatStateOf(0f) }
-    var lastTickAtMs by remember { mutableLongStateOf(0L) }
     val progressMatchesItem = progressState.mediaItemIndex == expectedMediaItemIndex &&
         progressState.mediaId == expectedMediaId && progressState.mediaUri == expectedMediaUri
     val duration = (if (progressMatchesItem && progressState.durationMs > 0L) {
@@ -454,8 +451,6 @@ private fun SoundoPlayerTimeline(
                             dragWidthPx = size.width
                             val r = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                             dragRatio = r
-                            lastTickRatio = r
-                            lastTickAtMs = SystemClock.uptimeMillis()
                             SoundoHaptics.tick(view)
                         },
                         onHorizontalDrag = { change, _ ->
@@ -465,14 +460,8 @@ private fun SoundoPlayerTimeline(
                                 return@detectHorizontalDragGestures
                             }
                             change.consume()
-                            val now = SystemClock.uptimeMillis()
                             val r = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                             dragRatio = r
-                            if (kotlin.math.abs(r - lastTickRatio) >= 0.04f && now - lastTickAtMs >= 70L) {
-                                lastTickRatio = r
-                                lastTickAtMs = now
-                                SoundoHaptics.tick(view)
-                            }
                         },
                         onDragEnd = {
                             val dur = dragDurationMs
@@ -495,20 +484,12 @@ private fun SoundoPlayerTimeline(
             value = displayedRatio,
             enabled = canSeek,
             onValueChange = {
-                val now = SystemClock.uptimeMillis()
                 if (dragMode != SeekInputMode.SLIDER) {
                     dragMode = SeekInputMode.SLIDER
                     dragDurationMs = duration
-                    lastTickRatio = it
-                    lastTickAtMs = now
                     SoundoHaptics.tick(view)
                 }
                 dragRatio = it
-                if (kotlin.math.abs(it - lastTickRatio) >= 0.04f && now - lastTickAtMs >= 70L) {
-                    lastTickRatio = it
-                    lastTickAtMs = now
-                    SoundoHaptics.tick(view)
-                }
             },
             onValueChangeFinished = {
                 if (dragMode == SeekInputMode.SLIDER && canSeek && dragDurationMs > 0L) {

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.gxbriel.soundo.playback.PlayableTrack
@@ -78,6 +79,17 @@ class PlayerSeekGestureRegressionTest {
             Log.i("PlayerSeekAudioMarkers", "waveform_tap targetMs=30000 elapsedMs=${SystemClock.elapsedRealtime()}")
             waveform.performTouchInput { click(Offset(width * 0.5f, centerY)) }
             assertPositionNear(30_000L)
+            delay(1_500L)
+
+            // A continuous scrub must commit its release position, not an intermediate touch update.
+            waveform.performTouchInput {
+                swipe(
+                    start = Offset(width * 0.2f, centerY),
+                    end = Offset(width * 0.7f, centerY),
+                    durationMillis = 350,
+                )
+            }
+            assertPositionNear(42_000L)
             delay(1_500L)
         } finally {
             compose.runOnIdle { PlayerRepository.clearQueue(context) }
