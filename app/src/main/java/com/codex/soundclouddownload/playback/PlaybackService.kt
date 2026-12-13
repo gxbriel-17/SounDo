@@ -251,9 +251,9 @@ class PlaybackService : MediaSessionService() {
             synchronized(artworkLock) {
                 artworkLoading.values.forEach { it.cancel(true) }
                 artworkLoading.clear()
+                artworkCache.evictAll()
             }
             artworkExecutor.shutdownNow()
-            artworkCache.evictAll()
             mainHandler.removeCallbacksAndMessages(null)
         }
 
@@ -274,7 +274,6 @@ class PlaybackService : MediaSessionService() {
         ): Bitmap? {
             if (rawUri.isNullOrBlank() && artworkData == null) return null
             val key = artworkKey(mediaId, rawUri, artworkData)
-            artworkCache.get(key)?.let { return it }
             synchronized(artworkLock) {
                 if (!active.get()) return null
                 artworkCache.get(key)?.let { return it }
@@ -290,8 +289,15 @@ class PlaybackService : MediaSessionService() {
                 task = FutureTask {
                     try {
                         val bitmap = if (artworkData != null) decodeArtwork(artworkData) else loadArtwork(rawUri.orEmpty())
-                        if (bitmap != null && active.get() && !Thread.currentThread().isInterrupted) {
-                            artworkCache.put(key, bitmap)
+                        val cached = bitmap != null && synchronized(artworkLock) {
+                            if (!active.get() || Thread.currentThread().isInterrupted) {
+                                false
+                            } else {
+                                artworkCache.put(key, bitmap)
+                                true
+                            }
+                        }
+                        if (cached) {
                             mainHandler.post {
                                 if (isCurrentArtwork(mediaSession, key)) {
                                     callback.onNotificationChanged(
