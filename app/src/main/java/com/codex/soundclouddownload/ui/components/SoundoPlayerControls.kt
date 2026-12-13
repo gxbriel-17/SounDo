@@ -152,8 +152,8 @@ fun SoundoPlayerControls(
     })
     val density = LocalDensity.current
     val metadataHeight = with(density) {
-        SoundoTypography.playerTitle.lineHeight.toDp() * 2 +
-            SoundoTypography.playerArtist.lineHeight.toDp() + 4.dp
+        (SoundoTypography.playerTitle.lineHeight.toDp() * 2 +
+            SoundoTypography.playerArtist.lineHeight.toDp()) * 1.25f + 8.dp
     }
     val remaining = state.sleepTimerRemainingSeconds
     val timerActive = state.sleepTimerEndOfTrack || (remaining != null && remaining > 0)
