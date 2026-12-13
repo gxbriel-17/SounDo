@@ -412,6 +412,38 @@ object PlaylistDownloadOrchestrator {
                 AppLogger.i(TAG, "SC_PIPELINE_DOWNLOAD_RESULT SUCCESS reason=none")
             } catch (t: Throwable) {
                 flushProgress()
+                if (t is CancellationException) {
+                    mutableItems[index] = mutableItems[index].copy(
+                        downloadState = TrackQueueState.WAITING,
+                        error = null,
+                    )
+                    runCatching { onQueueUpdate(mutableItems.toList()) }
+                        .onFailure { callbackError ->
+                            if (callbackError !== t) t.addSuppressed(callbackError)
+                        }
+                    try {
+                        persistPlaylistCancellationState(
+                            persistTask = {
+                                dao.updatePlaylistTaskState(
+                                    sessionId,
+                                    position,
+                                    "QUEUED",
+                                    null,
+                                    null,
+                                    null,
+                                    System.currentTimeMillis(),
+                                )
+                            },
+                            persistSession = {
+                                persistProgress(dao, sessionId, mutableItems, "PAUSED")
+                            },
+                        )
+                    } catch (persistenceError: Throwable) {
+                        if (persistenceError !== t) t.addSuppressed(persistenceError)
+                        AppLogger.e(TAG, "SC_PLAYLIST_CANCEL_PERSIST_FAILED position=$position")
+                    }
+                    throw t
+                }
                 if (isPaused && t !is CancellationException) {
                     val pausedItem = mutableItems[index].copy(downloadState = TrackQueueState.WAITING, error = null)
                     updateItem(mutableItems, index, pausedItem, onQueueUpdate)
