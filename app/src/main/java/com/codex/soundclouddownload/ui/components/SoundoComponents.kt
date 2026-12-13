@@ -16,6 +16,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -2178,12 +2179,13 @@ private fun rememberThrottledAuroraDrifts(
         suspend fun runVisibleFrameClock() {
             var lastFrameNanos = 0L
             var lastUpdateNanos = 0L
-            withFrameNanos { frameNanos ->
+            // Infinite-animation frames honor InfiniteAnimationPolicy, so Compose tests can idle.
+            withInfiniteAnimationFrameNanos { frameNanos ->
                 lastFrameNanos = frameNanos
                 lastUpdateNanos = frameNanos
             }
             while (true) {
-                withFrameNanos { frameNanos ->
+                withInfiniteAnimationFrameNanos { frameNanos ->
                     elapsedNanos += frameNanos - lastFrameNanos
                     lastFrameNanos = frameNanos
                     if (frameNanos - lastUpdateNanos >= currentFrameIntervalNanos.value) {
