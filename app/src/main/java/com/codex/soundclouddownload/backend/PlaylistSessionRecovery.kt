@@ -43,6 +43,7 @@ internal object PlaylistSessionRecovery {
         durationSeconds = task.durationSeconds,
         downloadState = when (task.status) {
             "COMPLETED" -> TrackQueueState.COMPLETED
+            "SKIPPED" -> TrackQueueState.SKIPPED
             "SKIPPED_EXISTS" -> TrackQueueState.SKIPPED_EXISTS
             "FAILED" -> TrackQueueState.FAILED
             else -> TrackQueueState.WAITING

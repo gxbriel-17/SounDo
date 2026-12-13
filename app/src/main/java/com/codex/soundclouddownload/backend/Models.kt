@@ -98,6 +98,7 @@ enum class TrackQueueState {
     READY_METADATA,
     DOWNLOADING,
     COMPLETED,
+    SKIPPED,
     SKIPPED_EXISTS,
     FAILED,
 }
@@ -179,6 +180,7 @@ enum class DownloadStatus {
     PREPARING,
     DOWNLOADING,
     COMPLETED,
+    SKIPPED,
     SKIPPED_EXISTS,
     FAILED,
 }

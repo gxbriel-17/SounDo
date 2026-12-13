@@ -377,7 +377,7 @@ object DownloadRepository {
                                     tasks = tasks,
                                     )
                             }
-                            AppLogger.i(TAG, "SC_DOWNLOAD_QUEUE_CREATED total=${queue.items.size} existing=${tasks.count { it.status == DownloadStatus.SKIPPED_EXISTS }} download=${tasks.count { it.status != DownloadStatus.SKIPPED_EXISTS }}")
+                            AppLogger.i(TAG, "SC_DOWNLOAD_QUEUE_CREATED total=${queue.items.size} skipped=${tasks.count { it.status == DownloadStatus.SKIPPED || it.status == DownloadStatus.SKIPPED_EXISTS }} download=${tasks.count { it.status != DownloadStatus.SKIPPED && it.status != DownloadStatus.SKIPPED_EXISTS }}")
                         } else {
                             // ---- Exact-operation metadata fetch with route fallback ----
                             val metadata = fetchMetadataWithFallback(
@@ -438,9 +438,9 @@ object DownloadRepository {
             AppLogger.i(TAG, "SC_DOWNLOAD_QUEUE_START tasks_count=${state.value.tasks.size}")
             AppLogger.i(
                 TAG,
-                "SC_QUEUE_ROUTE_DEBUG playlist_route=${queue.route?.strategyId ?: "NULL"} task_route=${state.value.tasks.firstOrNull()?.routeStrategyId ?: "NULL"} download_route=${state.value.tasks.firstOrNull { it.status != DownloadStatus.SKIPPED_EXISTS }?.routeStrategyId ?: "NULL"}"
+                "SC_QUEUE_ROUTE_DEBUG playlist_route=${queue.route?.strategyId ?: "NULL"} task_route=${state.value.tasks.firstOrNull()?.routeStrategyId ?: "NULL"} download_route=${state.value.tasks.firstOrNull { it.status != DownloadStatus.SKIPPED && it.status != DownloadStatus.SKIPPED_EXISTS }?.routeStrategyId ?: "NULL"}"
             )
-            AppLogger.i(TAG, "SC_DOWNLOAD_QUEUE_CREATED total=${queue.items.size} existing=${state.value.tasks.count { it.status == DownloadStatus.SKIPPED_EXISTS }} download=${state.value.tasks.count { it.status != DownloadStatus.SKIPPED_EXISTS }}")
+            AppLogger.i(TAG, "SC_DOWNLOAD_QUEUE_CREATED total=${queue.items.size} skipped=${state.value.tasks.count { it.status == DownloadStatus.SKIPPED || it.status == DownloadStatus.SKIPPED_EXISTS }} download=${state.value.tasks.count { it.status != DownloadStatus.SKIPPED && it.status != DownloadStatus.SKIPPED_EXISTS }}")
                 PlaylistDownloadOrchestrator.downloadPlaylist(
                     context = context,
                     queue = queue,
@@ -747,6 +747,7 @@ object DownloadRepository {
             previous?.status == DownloadStatus.SKIPPED_EXISTS -> DownloadStatus.SKIPPED_EXISTS
             downloadState == TrackQueueState.DOWNLOADING -> DownloadStatus.DOWNLOADING
             downloadState == TrackQueueState.COMPLETED -> DownloadStatus.COMPLETED
+            downloadState == TrackQueueState.SKIPPED -> DownloadStatus.SKIPPED
             downloadState == TrackQueueState.SKIPPED_EXISTS -> DownloadStatus.SKIPPED_EXISTS
             downloadState == TrackQueueState.FAILED -> DownloadStatus.FAILED
             metadataState == TrackQueueState.PREFETCHING -> DownloadStatus.RESOLVING
@@ -767,7 +768,7 @@ object DownloadRepository {
             artworkUrl = resolvedArtwork,
             status = status,
             progress = previous?.progress ?: when (status) {
-                DownloadStatus.COMPLETED, DownloadStatus.SKIPPED_EXISTS -> 1f
+                DownloadStatus.COMPLETED, DownloadStatus.SKIPPED, DownloadStatus.SKIPPED_EXISTS -> 1f
                 else -> 0f
             },
             downloadedBytes = previous?.downloadedBytes,

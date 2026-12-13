@@ -1458,7 +1458,7 @@ fun SoundoBackgroundDownloadBanner(
     modifier: Modifier = Modifier,
 ) {
     val completed = tasks.count { it.status == DownloadStatus.COMPLETED }
-    val skipped = tasks.count { it.status == DownloadStatus.SKIPPED_EXISTS }
+    val skipped = tasks.count { it.status == DownloadStatus.SKIPPED || it.status == DownloadStatus.SKIPPED_EXISTS }
     val done = completed + skipped
     val total = tasks.size.coerceAtLeast(1)
     val percent = ((done.toFloat() / total.toFloat()) * 100).toInt().coerceIn(0, 100)

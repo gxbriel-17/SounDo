@@ -128,6 +128,22 @@ class PlaylistPersistenceAndSafetyTest {
     }
 
     @Test
+    fun `user skipped task is terminal and does not become a library track`() {
+        val skipped = TrackQueueItem(1, "track-1", "one", null, null, 100, downloadState = TrackQueueState.SKIPPED)
+        assertEquals("COMPLETED", PlaylistSessionRecovery.statusAfterRun(listOf(skipped)))
+        assertEquals(TrackQueueState.SKIPPED, PlaylistSessionRecovery.toQueueItem(
+            PlaylistDownloadTaskEntity("session", 1, "track-1", null, "one", null, null, 100, "SKIPPED", null, null, null, 1L),
+        ).downloadState)
+        assertTrue(
+            PlaylistSessionRecovery.libraryTrackUris(
+                listOf(PlaylistDownloadTaskEntity("session", 1, "track-1", null, "one", null, null, 100, "SKIPPED", null, null, null, 1L)),
+                existingTrackUris = listOf("content://audio/unrelated"),
+                sessionCompleted = true,
+            ).isEmpty(),
+        )
+    }
+
+    @Test
     fun `recovery preserves skipped and failed tasks and resets active task to waiting`() {
         val now = System.currentTimeMillis()
         val sessionId = "playlist-session"
@@ -137,15 +153,15 @@ class PlaylistPersistenceAndSafetyTest {
             title = "Test playlist",
             author = null,
             coverUrl = null,
-            totalTracks = 4,
+            totalTracks = 5,
             completedTracks = 1,
             failedTracks = 1,
-            skippedTracks = 1,
+            skippedTracks = 2,
             status = "DOWNLOADING",
             createdAtMs = now,
             updatedAtMs = now,
         )
-        val statuses = listOf("COMPLETED", "SKIPPED_EXISTS", "FAILED", "DOWNLOADING")
+        val statuses = listOf("COMPLETED", "SKIPPED_EXISTS", "SKIPPED", "FAILED", "DOWNLOADING")
         val queue = PlaylistSessionRecovery.toQueue(
             session,
             statuses.mapIndexed { index, status ->
@@ -171,12 +187,13 @@ class PlaylistPersistenceAndSafetyTest {
             listOf(
                 TrackQueueState.COMPLETED,
                 TrackQueueState.SKIPPED_EXISTS,
+                TrackQueueState.SKIPPED,
                 TrackQueueState.FAILED,
                 TrackQueueState.WAITING,
             ),
             queue.items.map { it.downloadState },
         )
-        assertEquals("network", queue.items[2].error)
+        assertEquals("network", queue.items[3].error)
     }
 
     @Test
@@ -188,13 +205,14 @@ class PlaylistPersistenceAndSafetyTest {
             PlaylistDownloadTaskEntity("session", 3, "url-3", null, "three", null, null, 100, "FAILED", "network", null, null, now),
             PlaylistDownloadTaskEntity("session", 4, "url-4", null, "four", null, null, 100, "COMPLETED", null, null, null, now),
             PlaylistDownloadTaskEntity("session", 5, "url-5", null, "five", null, null, 100, "QUEUED", null, null, null, now),
+            PlaylistDownloadTaskEntity("session", 6, "url-6", null, "six", null, null, 100, "SKIPPED", null, null, null, now),
         )
 
         assertEquals(
             listOf("content://audio/one", "content://audio/old-2", "content://audio/four"),
             PlaylistSessionRecovery.libraryTrackUris(
                 tasks,
-                existingTrackUris = listOf("content://audio/old-1", "content://audio/old-2", "content://audio/old-3", "content://audio/four", "content://audio/old-5"),
+                existingTrackUris = listOf("content://audio/old-1", "content://audio/old-2", "content://audio/old-3", "content://audio/four", "content://audio/old-5", "content://audio/unrelated"),
                 sessionCompleted = true,
             ),
         )
