@@ -2260,10 +2260,14 @@ private fun PlaylistPreviewCard(
     var isExpanded by remember { mutableStateOf(false) }
     val totalTracks = queue.trackCount.coerceAtLeast(items.size).coerceAtLeast(1)
     val completedCount = items.count { it.downloadState == TrackQueueState.COMPLETED }
-    val skippedCount = items.count { it.downloadState == TrackQueueState.SKIPPED_EXISTS }
+    val skippedCount = items.count {
+        it.downloadState == TrackQueueState.SKIPPED || it.downloadState == TrackQueueState.SKIPPED_EXISTS
+    }
     val failedCount = items.count { it.downloadState == TrackQueueState.FAILED }
     val pendingCount = items.count {
-        it.downloadState != TrackQueueState.COMPLETED && it.downloadState != TrackQueueState.SKIPPED_EXISTS
+        it.downloadState != TrackQueueState.COMPLETED &&
+            it.downloadState != TrackQueueState.SKIPPED &&
+            it.downloadState != TrackQueueState.SKIPPED_EXISTS
     }
     val doneCount = completedCount + skippedCount
     val remainingCount = (totalTracks - doneCount - failedCount).coerceAtLeast(0)
@@ -2662,6 +2666,7 @@ private fun PlaylistTrackRow(
                             isActive -> SoundoColors.primary.copy(alpha = 0.2f)
                             item.downloadState == TrackQueueState.COMPLETED -> SoundoColors.primary.copy(alpha = 0.15f)
                             item.downloadState == TrackQueueState.SKIPPED_EXISTS -> SoundoColors.surface
+                            item.downloadState == TrackQueueState.SKIPPED -> SoundoColors.surface
                             item.downloadState == TrackQueueState.FAILED -> SoundoColors.error.copy(alpha = 0.15f)
                             else -> SoundoColors.surface
                         }
@@ -2690,6 +2695,14 @@ private fun PlaylistTrackRow(
                             contentDescription = stringResource(R.string.already_exists),
                             tint = SoundoColors.textMuted,
                             modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    item.downloadState == TrackQueueState.SKIPPED -> {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = stringResource(R.string.status_skipped),
+                            tint = SoundoColors.textMuted,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                     item.downloadState == TrackQueueState.FAILED -> {
@@ -2770,6 +2783,12 @@ private fun PlaylistTrackRow(
             } else if (item.downloadState == TrackQueueState.SKIPPED_EXISTS) {
                 Text(
                     text = stringResource(R.string.status_downloaded),
+                    style = SoundoTypography.meta,
+                    color = SoundoColors.textMuted,
+                )
+            } else if (item.downloadState == TrackQueueState.SKIPPED) {
+                Text(
+                    text = stringResource(R.string.status_skipped),
                     style = SoundoTypography.meta,
                     color = SoundoColors.textMuted,
                 )
