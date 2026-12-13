@@ -25,3 +25,29 @@ internal fun <T> alignedQueueOccurrenceIndex(
     if (index !in activeQueue.indices || index !in savedQueue.indices) return null
     return index.takeIf { idOf(activeQueue[index]) == idOf(savedQueue[index]) }
 }
+
+/** A repeated track ID must complete only the explicitly requested queue occurrence. */
+internal fun shouldCompletePlayNextTransition(
+    expectedTrackId: String?,
+    expectedQueueIndex: Int?,
+    actualTrackId: String?,
+    actualQueueIndex: Int?,
+): Boolean = expectedTrackId != null && expectedQueueIndex != null &&
+    expectedTrackId == actualTrackId && expectedQueueIndex == actualQueueIndex
+
+/** Restores an exact duplicate occurrence when available; falls back for pre-index saves. */
+internal fun resolveRequestedNextOccurrenceIndex(
+    trackIds: List<String>,
+    persistedTrackId: String?,
+    persistedQueueIndex: Int?,
+): Int? {
+    if (persistedTrackId == null) return null
+    return persistedQueueIndex?.takeIf { it in trackIds.indices && trackIds[it] == persistedTrackId }
+        ?: trackIds.indexOf(persistedTrackId).takeIf { it >= 0 }
+}
+
+/** Remaps a pending queue occurrence after unavailable entries have been removed. */
+internal fun remapQueueOccurrenceIndexAfterRemoval(index: Int?, removedIndices: Collection<Int>): Int? {
+    if (index == null || index in removedIndices) return null
+    return index - removedIndices.count { it < index }
+}

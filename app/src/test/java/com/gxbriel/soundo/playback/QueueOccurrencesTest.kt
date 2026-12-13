@@ -55,4 +55,60 @@ class QueueOccurrencesTest {
 
         assertNull(alignedQueueOccurrenceIndex(active, saved, index = 1) { it.trackId })
     }
+
+    @Test
+    fun duplicateTrackIdAtWrongIndexDoesNotCompletePlayNextRequest() {
+        assertEquals(
+            false,
+            shouldCompletePlayNextTransition(
+                expectedTrackId = "same-track",
+                expectedQueueIndex = 2,
+                actualTrackId = "same-track",
+                actualQueueIndex = 1,
+            ),
+        )
+    }
+
+    @Test
+    fun requestedDuplicateOccurrenceCompletesByIdAndIndex() {
+        assertEquals(
+            true,
+            shouldCompletePlayNextTransition(
+                expectedTrackId = "same-track",
+                expectedQueueIndex = 2,
+                actualTrackId = "same-track",
+                actualQueueIndex = 2,
+            ),
+        )
+    }
+
+    @Test
+    fun persistedPlayNextIndexRestoresTheExactDuplicateOccurrence() {
+        assertEquals(
+            2,
+            resolveRequestedNextOccurrenceIndex(
+                trackIds = listOf("same-track", "middle", "same-track"),
+                persistedTrackId = "same-track",
+                persistedQueueIndex = 2,
+            ),
+        )
+    }
+
+    @Test
+    fun oldPlayNextSaveWithoutIndexFallsBackToFirstMatchingTrack() {
+        assertEquals(
+            0,
+            resolveRequestedNextOccurrenceIndex(
+                trackIds = listOf("same-track", "same-track"),
+                persistedTrackId = "same-track",
+                persistedQueueIndex = null,
+            ),
+        )
+    }
+
+    @Test
+    fun removingEarlierQueueItemsRemapsPendingOccurrenceIndex() {
+        assertEquals(1, remapQueueOccurrenceIndexAfterRemoval(index = 3, removedIndices = listOf(0, 2)))
+        assertNull(remapQueueOccurrenceIndexAfterRemoval(index = 2, removedIndices = listOf(0, 2)))
+    }
 }
