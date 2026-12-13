@@ -105,7 +105,7 @@ object SoundCloudNativeDownloader {
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.SAVING, percent = 99, statusText = "Сохранение аудиофайла..."))
 
         // 5. Codec inspection and MediaStore persistence
-        val inspection = AudioCodecInspector.inspectAudioFile(context, tempFile, SoundCloudDownloadEngine::isCancelled)
+        val inspection = AudioCodecInspector.inspectAudioFileCancellable(context, tempFile, SoundCloudDownloadEngine::isCancelled)
         val effectiveDurationMs = inspection.durationMs
         if (isHls && DownloadIntegrity.isTooShort(hlsDurationMs, expectedDurationMs)) {
             throw SoundCloudException(SoundCloudError.Extraction("Неполный HLS-плейлист"))

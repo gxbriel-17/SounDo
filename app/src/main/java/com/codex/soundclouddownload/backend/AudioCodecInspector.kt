@@ -7,6 +7,9 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.Keep
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 
 @Keep
@@ -28,6 +31,20 @@ object AudioCodecInspector {
         file: File,
         shouldCancel: () -> Boolean = { false },
     ): CodecValidationResult = inspectAudio(file.extension, shouldCancel) { it.setDataSource(file.absolutePath) }
+
+    /** Keeps synchronous MediaCodec inspection responsive to structured coroutine cancellation. */
+    suspend fun inspectAudioFileCancellable(
+        context: Context,
+        file: File,
+        shouldCancel: () -> Boolean = { false },
+    ): CodecValidationResult {
+        val job: Job? = currentCoroutineContext()[Job]
+        currentCoroutineContext().ensureActive()
+        return inspectAudioFile(context, file) { isCancellationRequested(job, shouldCancel) }
+    }
+
+    internal fun isCancellationRequested(job: Job?, shouldCancel: () -> Boolean): Boolean =
+        shouldCancel() || job?.isActive == false
 
     fun inspectAudioUri(
         context: Context,
