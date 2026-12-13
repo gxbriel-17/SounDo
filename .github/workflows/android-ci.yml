@@ -47,4 +47,4 @@ jobs:
         uses: gradle/actions/wrapper-validation@v4
 
       - name: Run unit tests and assemble benchmark APK
-        run: bash ./gradlew :app:testDebugUnitTest :app:assembleBenchmark --no-configuration-cache --no-daemon
+        run: bash ./gradlew -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" :app:testDebugUnitTest :app:assembleBenchmark --no-configuration-cache --no-daemon

@@ -5,6 +5,8 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.mapper.VideoInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -331,7 +333,7 @@ object RutubeProvider {
             AppLogger.i(TAG, "RUTUBE_EXTRACT_SUCCESS extension=${DownloadDiagnostics.safeLabel(targetAudioFile.extension)} size=${targetAudioFile.length()} bytes")
             onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.SAVING, percent = 98, statusText = "Сохранение трека..."))
 
-            val inspection = AudioCodecInspector.inspectAudioFile(context, targetAudioFile, SoundCloudDownloadEngine::isCancelled)
+            val inspection = AudioCodecInspector.inspectAudioFileCancellable(context, targetAudioFile, SoundCloudDownloadEngine::isCancelled)
             AudioCodecInspector.requireCompleteAudio(inspection, metadata.durationSeconds.toLong() * 1000L, targetAudioFile.length())
             AppLogger.i(TAG, "Audio codec inspection: mime=${inspection.actualMimeType}, format=${inspection.formatName}, duration=${inspection.durationMs}ms, size=${targetAudioFile.length()} bytes")
 
@@ -353,6 +355,7 @@ object RutubeProvider {
 
             val displayArtist = metadata.artist?.ifBlank { "Rutube" } ?: "Rutube"
             val fileName = "$displayArtist - ${metadata.title}.$actualExt"
+            currentCoroutineContext().ensureActive()
             val saveResult = StorageManager.saveAudioFileAtomic(
                 context = context,
                 sourceFile = targetAudioFile,

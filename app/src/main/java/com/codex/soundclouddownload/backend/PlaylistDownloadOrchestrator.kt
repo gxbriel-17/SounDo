@@ -558,16 +558,19 @@ object PlaylistDownloadOrchestrator {
         return items
     }
 
-    suspend fun restoreActiveSessions(context: Context): List<PlaylistQueue> = withContext(Dispatchers.IO) {
-        val dao = SoundoDatabase.get(context).libraryDao()
-        val activeSessions = dao.getActivePlaylistSessions()
-        activeSessions.map { session ->
-            dao.resetInterruptedTasks(session.id)
-            dao.updatePlaylistSessionStatus(session.id, "PAUSED", System.currentTimeMillis())
-            val tasks = dao.getTasksForSession(session.id)
-            PlaylistSessionRecovery.toQueue(session, tasks).copy(
-                prefetchGeneration = prefetchGenerationSequence.incrementAndGet(),
-            )
+    suspend fun restoreActiveSessions(context: Context): List<PlaylistQueue> = sessionExecutionGate.runExclusive {
+        withContext(Dispatchers.IO) {
+            // Recovery mutates durable task/session state; serialize it with active playlist runs.
+            val dao = SoundoDatabase.get(context).libraryDao()
+            val activeSessions = dao.getActivePlaylistSessions()
+            activeSessions.map { session ->
+                dao.resetInterruptedTasks(session.id)
+                dao.updatePlaylistSessionStatus(session.id, "PAUSED", System.currentTimeMillis())
+                val tasks = dao.getTasksForSession(session.id)
+                PlaylistSessionRecovery.toQueue(session, tasks).copy(
+                    prefetchGeneration = prefetchGenerationSequence.incrementAndGet(),
+                )
+            }
         }
     }
 
