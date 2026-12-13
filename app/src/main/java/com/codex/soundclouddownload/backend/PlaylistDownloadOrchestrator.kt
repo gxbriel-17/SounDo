@@ -872,24 +872,26 @@ object PlaylistDownloadOrchestrator {
         return ActiveRoute(route.strategyId.ifBlank { "BYEDPI_SC_01" }, proxy)
     }
 
-    private suspend fun <T> executeWithRetry(label: String, attempts: Int = 3, block: suspend () -> T): T {
-        var last: Throwable? = null
-        repeat(attempts) { attempt ->
-            try {
+    private suspend fun <T> executeWithRetry(
+        label: String,
+        attempts: Int = 3,
+        block: suspend () -> T,
+    ): T {
+        return DownloadRetryExecutor.execute(
+            attempts = attempts,
+            beforeAttempt = {
                 while (isPaused && !isCancelled) delay(300)
-                return block()
-            } catch (t: Throwable) {
-                if (t is CancellationException || t is InterruptedException) throw t
-                last = t
-                if (attempt < attempts - 1 && NetworkRetryPolicy.shouldRetryOnSameRoute(t)) {
-                    AppLogger.w(TAG, "SC_DOWNLOAD_RETRY attempt=${attempt + 1} host=${DownloadDiagnostics.safeHost(label)} failure=${DownloadDiagnostics.failureSummary(t)}")
-                    delay(750L * (attempt + 1))
-                } else {
-                    throw t
-                }
-            }
-        }
-        throw last ?: IllegalStateException("retry failed for $label")
+                if (isCancelled) throw CancellationException("Playlist download cancelled")
+            },
+            onRetry = { attempt, delayMs, failure ->
+                AppLogger.w(
+                    TAG,
+                    "SC_DOWNLOAD_RETRY attempt=$attempt delayMs=$delayMs host=${DownloadDiagnostics.safeHost(label)} " +
+                        "failure=${DownloadDiagnostics.failureSummary(failure)}",
+                )
+            },
+            operation = block,
+        )
     }
 
     private suspend fun updateItem(

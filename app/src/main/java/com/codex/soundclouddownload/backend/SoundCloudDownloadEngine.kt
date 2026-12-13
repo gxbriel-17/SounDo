@@ -2,6 +2,8 @@ package com.gxbriel.soundo.backend
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 object SoundCloudDownloadEngine {
@@ -32,6 +34,11 @@ object SoundCloudDownloadEngine {
     fun isPaused(): Boolean = isPausedState
     fun isCancelled(): Boolean = isCancelledState
 
+    internal suspend fun awaitRetryAllowed() {
+        while (isPausedState && !isCancelledState) delay(300)
+        if (isCancelledState) throw CancellationException("Download cancelled")
+    }
+
     suspend fun executeDownload(
         context: Context,
         metadata: SoundCloudMetadata,
@@ -44,56 +51,53 @@ object SoundCloudDownloadEngine {
         isCancelledState = false
         AppLogger.i(TAG, "Executing music download for '${metadata.title}' (source=${metadata.sourceName})")
 
-        if (metadata.sourceName == "RuTube" || RutubeProvider.isRutubeUrl(metadata.originalUrl) || metadata.originalUrl.contains("rutube.ru", ignoreCase = true)) {
-            return@withContext RutubeProvider.downloadTrack(
-                context = context,
-                metadata = metadata,
-                options = options,
-            ) { progress ->
-                if (isCancelledState) {
-                    throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                }
-                while (isPausedState && !isCancelledState) {
-                    onProgress(progress.copy(phase = DownloadPhase.PAUSED, statusText = "Загрузка приостановлена"))
-                    Thread.sleep(300)
-                }
-                onProgress(progress)
-            }
-        }
+        DownloadRetryExecutor.execute(
+            beforeAttempt = { awaitRetryAllowed() },
+            onRetry = { attempt, delayMs, failure ->
+                AppLogger.w(
+                    TAG,
+                    "DOWNLOAD_RETRY attempt=$attempt delayMs=$delayMs trackId=${DownloadDiagnostics.safeLabel(metadata.id)} " +
+                        "failure=${DownloadDiagnostics.failureSummary(failure)}",
+                )
+            },
+        ) {
+            when {
+                metadata.sourceName == "RuTube" || metadata.id.startsWith("rutube_") ||
+                    RutubeProvider.isRutubeUrl(metadata.originalUrl) || metadata.originalUrl.contains("rutube.ru", ignoreCase = true) ->
+                    RutubeProvider.downloadTrack(
+                        context = context,
+                        metadata = metadata,
+                        options = options,
+                    ) { progress -> emitProgress(progress, onProgress) }
 
-        if (metadata.sourceName == "Hitmo" || com.gxbriel.soundo.backend.hitmo.HitmoProvider.isHitmoUrl(metadata.originalUrl) || com.gxbriel.soundo.backend.hitmo.HitmoProvider.isHitmoUrl(metadata.normalizedUrl)) {
-            return@withContext com.gxbriel.soundo.backend.hitmo.HitmoProvider.downloadTrack(
-                context = context,
-                metadata = metadata,
-                options = options,
-            ) { progress ->
-                if (isCancelledState) {
-                    throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                }
-                while (isPausedState && !isCancelledState) {
-                    onProgress(progress.copy(phase = DownloadPhase.PAUSED, statusText = "Загрузка приостановлена"))
-                    Thread.sleep(300)
-                }
-                onProgress(progress)
-            }
-        }
+                metadata.sourceName == "Hitmo" ||
+                    com.gxbriel.soundo.backend.hitmo.HitmoProvider.isHitmoUrl(metadata.originalUrl) ||
+                    com.gxbriel.soundo.backend.hitmo.HitmoProvider.isHitmoUrl(metadata.normalizedUrl) ->
+                    com.gxbriel.soundo.backend.hitmo.HitmoProvider.downloadTrack(
+                        context = context,
+                        metadata = metadata,
+                        options = options,
+                    ) { progress -> emitProgress(progress, onProgress) }
 
-        SoundCloudProvider.downloadTrack(
-            context = context,
-            metadata = metadata,
-            options = options,
-            proxyUrl = proxyUrl,
-            priority = priority,
-        ) { progress ->
-            if (isCancelledState) {
-                throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                else -> SoundCloudProvider.downloadTrack(
+                    context = context,
+                    metadata = metadata,
+                    options = options,
+                    proxyUrl = proxyUrl,
+                    priority = priority,
+                ) { progress -> emitProgress(progress, onProgress) }
             }
-            while (isPausedState && !isCancelledState) {
-                onProgress(progress.copy(phase = DownloadPhase.PAUSED, statusText = "Загрузка приостановлена"))
-                Thread.sleep(300)
-            }
-            onProgress(progress)
         }
+    }
+
+    private fun emitProgress(progress: DownloadProgress, onProgress: (DownloadProgress) -> Unit) {
+        if (isCancelledState) throw SoundCloudException(SoundCloudError.DownloadCancelled())
+        while (isPausedState && !isCancelledState) {
+            onProgress(progress.copy(phase = DownloadPhase.PAUSED, statusText = "Загрузка приостановлена"))
+            Thread.sleep(300)
+        }
+        if (isCancelledState) throw SoundCloudException(SoundCloudError.DownloadCancelled())
+        onProgress(progress)
     }
 }
 
