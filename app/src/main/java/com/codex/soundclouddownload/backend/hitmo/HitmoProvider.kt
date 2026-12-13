@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -277,7 +278,7 @@ object HitmoProvider {
                     onProgress = onProgress
                 )
                 if (downloadSuccess) {
-                    val inspected = AudioCodecInspector.inspectAudioFile(context, tempFile, SoundCloudDownloadEngine::isCancelled)
+                    val inspected = AudioCodecInspector.inspectAudioFileCancellable(context, tempFile, SoundCloudDownloadEngine::isCancelled)
                     AudioCodecInspector.requireCompleteAudio(inspected, metadata.durationSeconds.toLong() * 1000L, tempFile.length())
                     if (!inspected.isRealMp3) throw SoundCloudException(SoundCloudError.Extraction("Hitmo вернул файл не в формате MP3"))
                     break
@@ -324,7 +325,7 @@ object HitmoProvider {
 
         // Inspection & persistence via standard Soundo StorageManager
         currentCoroutineContext().ensureActive()
-        val inspection = AudioCodecInspector.inspectAudioFile(context, tempFile, SoundCloudDownloadEngine::isCancelled)
+        val inspection = AudioCodecInspector.inspectAudioFileCancellable(context, tempFile, SoundCloudDownloadEngine::isCancelled)
         AudioCodecInspector.requireCompleteAudio(inspection, metadata.durationSeconds.toLong() * 1000L, tempFile.length())
         if (!inspection.isRealMp3) throw SoundCloudException(SoundCloudError.Extraction("Hitmo вернул файл не в формате MP3"))
         val displayArtist = metadata.artist?.ifBlank { "Hitmo" } ?: "Hitmo"
@@ -335,6 +336,7 @@ object HitmoProvider {
             (metadata.durationSeconds.toLong() * 1000L).takeIf { it > 0L }
         }
 
+        currentCoroutineContext().ensureActive()
         val saveResult = StorageManager.saveAudioFileAtomic(
             context = context,
             sourceFile = tempFile,
@@ -420,7 +422,7 @@ object HitmoProvider {
                                 statusText = "Загрузка приостановлена"
                             )
                         )
-                        Thread.sleep(300)
+                        delay(300)
                     }
 
                     currentCoroutineContext().ensureActive()

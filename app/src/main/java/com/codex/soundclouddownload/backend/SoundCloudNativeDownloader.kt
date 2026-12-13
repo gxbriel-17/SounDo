@@ -4,6 +4,8 @@ import android.content.Context
 import com.gxbriel.soundo.search.SoundCloudSearchTrack
 import com.gxbriel.soundo.search.SoundCloudTranscoding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -105,7 +107,7 @@ object SoundCloudNativeDownloader {
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.SAVING, percent = 99, statusText = "Сохранение аудиофайла..."))
 
         // 5. Codec inspection and MediaStore persistence
-        val inspection = AudioCodecInspector.inspectAudioFile(context, tempFile, SoundCloudDownloadEngine::isCancelled)
+        val inspection = AudioCodecInspector.inspectAudioFileCancellable(context, tempFile, SoundCloudDownloadEngine::isCancelled)
         val effectiveDurationMs = inspection.durationMs
         if (isHls && DownloadIntegrity.isTooShort(hlsDurationMs, expectedDurationMs)) {
             throw SoundCloudException(SoundCloudError.Extraction("Неполный HLS-плейлист"))
@@ -134,6 +136,7 @@ object SoundCloudNativeDownloader {
 
         val displayArtist = metadata.artist?.ifBlank { "Исполнитель" } ?: "Исполнитель"
         val fileName = "$displayArtist - ${metadata.title}.$actualExt"
+        currentCoroutineContext().ensureActive()
         val finalDurationMs = if (effectiveDurationMs > 0L) effectiveDurationMs else (metadata.durationSeconds.toLong() * 1000L).takeIf { it > 0L }
         val saveResult = StorageManager.saveAudioFileAtomic(
             context = context,
