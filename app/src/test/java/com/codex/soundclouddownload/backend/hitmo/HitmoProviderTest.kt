@@ -1,6 +1,7 @@
 package com.codex.soundclouddownload.backend.hitmo
 
 import com.gxbriel.soundo.backend.SearchSource
+import com.gxbriel.soundo.backend.hitmo.HitmoDownloadResponse
 import com.gxbriel.soundo.backend.hitmo.HitmoHtmlParser
 import com.gxbriel.soundo.backend.hitmo.HitmoTrack
 import org.junit.Assert.assertEquals
@@ -126,6 +127,20 @@ class HitmoProviderTest {
         assertTrue(HitmoHtmlParser.isPreviewAudioUrl("https://eu.hitmoz.com/get/cuts/1/demo.mp3"))
         assertTrue(HitmoHtmlParser.isPreviewAudioUrl("https://cdn.example.test/Preview/audio"))
         assertFalse(HitmoHtmlParser.isPreviewAudioUrl("https://eu.hitmoz.com/get/music/track.mp3"))
+    }
+
+    @Test
+    fun httpDownloadMustMatchDeclaredLengthAndRejectEmptyBody() {
+        assertTrue(HitmoDownloadResponse.isComplete(128L, 128L))
+        assertFalse(HitmoDownloadResponse.isComplete(128L, 127L))
+        assertFalse(HitmoDownloadResponse.isComplete(128L, 129L))
+        assertFalse(HitmoDownloadResponse.isComplete(128L, 0L))
+    }
+
+    @Test
+    fun httpDownloadWithoutLengthStillRequiresNonEmptyBody() {
+        assertTrue(HitmoDownloadResponse.isComplete(-1L, 1L))
+        assertFalse(HitmoDownloadResponse.isComplete(-1L, 0L))
     }
 
     @Test
