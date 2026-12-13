@@ -253,6 +253,7 @@ import com.gxbriel.soundo.backend.CompletedSingleDownloadCache
 import com.gxbriel.soundo.backend.SingleDownloadIdentity
 import com.gxbriel.soundo.backend.PlaylistDownloadOrchestrator
 import com.gxbriel.soundo.backend.PlaylistQueue
+import com.gxbriel.soundo.backend.PlaylistQueueStateUpdates
 import com.gxbriel.soundo.backend.SharedUrlParser
 import com.gxbriel.soundo.backend.HitmoSearchProvider
 import com.gxbriel.soundo.backend.hitmo.HitmoProvider
@@ -1266,6 +1267,11 @@ private fun DownloadScreen(
                         queue = queue,
                         onQueueUpdate = { playlistItems = it },
                         onProgress = { DownloadScreenState.progress.value = it },
+                        onPrefetchMetadata = { generation, url, metadata ->
+                            if (playlistQueue?.prefetchGeneration == generation) {
+                                playlistItems = PlaylistQueueStateUpdates.withPrefetchedMetadata(playlistItems, url, metadata)
+                            }
+                        },
                     )
                 } catch (failure: Throwable) {
                     if (failure is kotlinx.coroutines.CancellationException) throw failure
@@ -1391,7 +1397,11 @@ private fun DownloadScreen(
                     val queue = PlaylistDownloadOrchestrator.resolveQueue(context, trimmed)
                     playlistQueue = queue
                     playlistItems = queue.items
-                    PlaylistDownloadOrchestrator.prefetchInitial(context, queue) { playlistItems = it }
+                    PlaylistDownloadOrchestrator.prefetchInitial(context, queue) { generation, url, metadata ->
+                        if (playlistQueue?.prefetchGeneration == generation) {
+                            playlistItems = PlaylistQueueStateUpdates.withPrefetchedMetadata(playlistItems, url, metadata)
+                        }
+                    }
                 } else if (isSoundCloudUrl(trimmed)) {
                     metadata = SoundCloudProvider.fetchMetadata(context, trimmed)
                 } else {
@@ -1919,6 +1929,11 @@ private fun DownloadScreen(
                                     queue = queue,
                                     onQueueUpdate = { playlistItems = it },
                                     onProgress = { DownloadScreenState.progress.value = it },
+                                    onPrefetchMetadata = { generation, url, metadata ->
+                                        if (playlistQueue?.prefetchGeneration == generation) {
+                                            playlistItems = PlaylistQueueStateUpdates.withPrefetchedMetadata(playlistItems, url, metadata)
+                                        }
+                                    },
                                 )
                                 AppLogger.i("UI", "PLAYLIST_UI_COMPLETE saved=${result.succeeded} failed=${result.failed}")
                             } catch (t: Throwable) {
@@ -1962,6 +1977,11 @@ private fun DownloadScreen(
                                     queue = queue,
                                     onQueueUpdate = { playlistItems = it },
                                     onProgress = { DownloadScreenState.progress.value = it },
+                                    onPrefetchMetadata = { generation, url, metadata ->
+                                        if (playlistQueue?.prefetchGeneration == generation) {
+                                            playlistItems = PlaylistQueueStateUpdates.withPrefetchedMetadata(playlistItems, url, metadata)
+                                        }
+                                    },
                                 )
                             } finally {
                                 isDownloading = false
