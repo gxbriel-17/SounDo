@@ -47,6 +47,7 @@ object PlayerRepository {
     private const val KEY_REPEAT_MODE = "repeat_mode"
     private const val KEY_SPEED = "speed"
     private const val KEY_PLAY_NEXT = "play_next_id"
+    private const val KEY_PLAY_NEXT_INDEX = "play_next_index"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val persistenceRequests = QueuePersistenceMailbox<QueuePersistenceRequest> { request ->
@@ -94,6 +95,7 @@ object PlayerRepository {
     private var repeatMode: RepeatMode = RepeatMode.OFF
     private var playbackSpeed: Float = 1.0f
     private var requestedNextTrackId: String? = null
+    private var requestedNextQueueIndex: Int? = null
     private var lastProgressPersistElapsedMs = 0L
     private var lastPersistedIndex = -1
     private val queueRestoreGuard = QueueRestoreGuard()
@@ -109,6 +111,7 @@ object PlayerRepository {
         val shuffleEnabled: Boolean? = null,
         val repeatMode: String? = null,
         val requestedNextTrackId: String? = null,
+        val requestedNextQueueIndex: Int? = null,
         val writeModes: Boolean = false,
         val metadataPatch: QueueMetadataPatch? = null,
         val artworkPatch: QueueArtworkPatch? = null,
@@ -196,6 +199,7 @@ object PlayerRepository {
             originalQueue = queueSnapshot
             queue = queueSnapshot
             requestedNextTrackId = null
+            requestedNextQueueIndex = null
             shuffleEnabled = false
             publishPlaybackControls()
             applyPlaybackModes(player)
@@ -222,6 +226,7 @@ object PlayerRepository {
             originalQueue = nextQueue
             queue = nextQueue
             requestedNextTrackId = null
+            requestedNextQueueIndex = null
             shuffleEnabled = shuffle
             publishPlaybackControls()
             applyPlaybackModes(player)
@@ -341,6 +346,7 @@ object PlayerRepository {
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode.name,
                 requestedNextTrackId = requestedNextTrackId,
+                requestedNextQueueIndex = requestedNextQueueIndex,
                 writeModes = true,
             ),
         )
@@ -358,6 +364,7 @@ object PlayerRepository {
         originalQueue = emptyList()
         queue = emptyList()
         requestedNextTrackId = null
+        requestedNextQueueIndex = null
         _state.value = PlayerUiState(shuffleEnabled = shuffleEnabled, repeatMode = repeatMode)
         _currentTrackState.value = CurrentTrackState()
         _playerProgressState.value = PlayerProgressState()
@@ -408,6 +415,7 @@ object PlayerRepository {
         queue = updatedQueue
         originalQueue = updatedOriginalQueue
         requestedNextTrackId = null
+        requestedNextQueueIndex = null
         player.removeMediaItem(index)
         applyPlaybackModes(player)
         persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true, queueContentsChanged = true)
@@ -426,6 +434,7 @@ object PlayerRepository {
         originalQueue = updatedOriginalQueue
         player.moveMediaItem(fromIndex, toIndex)
         requestedNextTrackId = null
+        requestedNextQueueIndex = null
         applyPlaybackModes(player)
         persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true, queueContentsChanged = true)
         updateState(player)
@@ -501,6 +510,7 @@ object PlayerRepository {
         originalQueue = emptyList()
         queue = emptyList()
         requestedNextTrackId = null
+        requestedNextQueueIndex = null
         player?.stop()
         player?.clearMediaItems()
         _state.value = PlayerUiState(
@@ -524,6 +534,7 @@ object PlayerRepository {
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode.name,
                 requestedNextTrackId = null,
+                requestedNextQueueIndex = null,
                 writeModes = true,
             ),
         )
@@ -630,6 +641,7 @@ object PlayerRepository {
         queue = mutable
         originalQueue = queue
         requestedNextTrackId = track.id
+        requestedNextQueueIndex = adjustedInsert
         // Honor the explicit next item, then resume the user's shuffle mode.
         player.shuffleModeEnabled = false
         if (existing >= 0) player.moveMediaItem(existing, adjustedInsert)
@@ -664,7 +676,13 @@ object PlayerRepository {
         }
         queue = queue.filterIndexed { index, _ -> index !in removedIndices }
         originalQueue = queue
-        if (queue.none { it.id == requestedNextTrackId }) requestedNextTrackId = null
+        val nextIndex = requestedNextQueueIndex
+        if (nextIndex != null) {
+            requestedNextQueueIndex = remapQueueOccurrenceIndexAfterRemoval(nextIndex, removedIndices)
+            requestedNextTrackId = requestedNextQueueIndex?.let { queue.getOrNull(it)?.id }
+        } else if (queue.none { it.id == requestedNextTrackId }) {
+            requestedNextTrackId = null
+        }
         removedIndices.asReversed().forEach(player::removeMediaItem)
         if (queue.isEmpty()) player.stop()
         applyPlaybackModes(player)
@@ -681,7 +699,7 @@ object PlayerRepository {
     fun toggleShuffle() {
         val player = controller ?: return
         shuffleEnabled = !shuffleEnabled
-        player.shuffleModeEnabled = shuffleEnabled && requestedNextTrackId == null
+        player.shuffleModeEnabled = shuffleEnabled && requestedNextQueueIndex == null
         publishPlaybackControls()
         persistPlaybackModes()
         updateState(player)
@@ -782,9 +800,16 @@ object PlayerRepository {
                 }
             }
             if (requestedNextTrackId != null &&
-                (mediaItem?.mediaId == requestedNextTrackId || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+                (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK ||
+                    shouldCompletePlayNextTransition(
+                        expectedTrackId = requestedNextTrackId,
+                        expectedQueueIndex = requestedNextQueueIndex,
+                        actualTrackId = mediaItem?.mediaId,
+                        actualQueueIndex = controller?.currentMediaItemIndex,
+                    ))
             ) {
                 requestedNextTrackId = null
+                requestedNextQueueIndex = null
                 controller?.shuffleModeEnabled = shuffleEnabled
                 persistPlaybackModes()
             }
@@ -1004,6 +1029,7 @@ object PlayerRepository {
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode.name,
                 requestedNextTrackId = requestedNextTrackId,
+                requestedNextQueueIndex = requestedNextQueueIndex,
                 writeModes = true,
             ),
         )
@@ -1075,6 +1101,7 @@ object PlayerRepository {
             request.shuffleEnabled?.let { editor.putBoolean(KEY_SHUFFLE, it) }
             request.repeatMode?.let { editor.putString(KEY_REPEAT_MODE, it) }
             editor.putString(KEY_PLAY_NEXT, request.requestedNextTrackId)
+            editor.putInt(KEY_PLAY_NEXT_INDEX, request.requestedNextQueueIndex ?: -1)
             changed = true
         }
         if (request.metadataPatch != null || request.artworkPatch != null || request.pruneUri != null) {
@@ -1089,6 +1116,7 @@ object PlayerRepository {
             var nextPosition: Long? = null
             var clearPlayNext = false
             var retainedPlayNext: String? = null
+            var retainedPlayNextIndex: Int? = null
             request.pruneUri?.let { pruneUri ->
                 val oldIndex = prefs.getInt(KEY_INDEX, 0)
                 val retainedIndices = (0 until saved.length()).filter { index ->
@@ -1101,8 +1129,19 @@ object PlayerRepository {
                         .coerceAtMost((retainedIndices.size - 1).coerceAtLeast(0))
                     nextPosition = if (currentRemoved) 0L else prefs.getLong(KEY_POSITION, 0L)
                     retainedPlayNext = prefs.getString(KEY_PLAY_NEXT, null)
-                    clearPlayNext = retainedIndices.none { index ->
-                        saved.optJSONObject(index)?.optString("id") == retainedPlayNext
+                    val savedNextIndex = prefs.getInt(KEY_PLAY_NEXT_INDEX, -1)
+                    if (savedNextIndex >= 0) {
+                        val indexedTrackId = saved.optJSONObject(savedNextIndex)?.optString("id")
+                        if (indexedTrackId == retainedPlayNext) {
+                            retainedPlayNextIndex = retainedIndices.indexOf(savedNextIndex).takeIf { it >= 0 }
+                            clearPlayNext = retainedPlayNextIndex == null
+                        } else {
+                            clearPlayNext = true
+                        }
+                    } else {
+                        clearPlayNext = retainedIndices.none { index ->
+                            saved.optJSONObject(index)?.optString("id") == retainedPlayNext
+                        }
                     }
                     queueReplacement = JSONArray().apply { retainedIndices.forEach { put(saved.get(it)) } }
                     patched = true
@@ -1126,8 +1165,13 @@ object PlayerRepository {
                 editor.putString(KEY_QUEUE, (queueReplacement ?: saved).toString())
                 nextCursor?.let { editor.putInt(KEY_INDEX, it) }
                 nextPosition?.let { editor.putLong(KEY_POSITION, it) }
-                if (clearPlayNext) editor.remove(KEY_PLAY_NEXT)
-                else if (retainedPlayNext != null && request.pruneUri != null) editor.putString(KEY_PLAY_NEXT, retainedPlayNext)
+                if (clearPlayNext) {
+                    editor.remove(KEY_PLAY_NEXT)
+                    editor.remove(KEY_PLAY_NEXT_INDEX)
+                } else if (retainedPlayNext != null && request.pruneUri != null) {
+                    editor.putString(KEY_PLAY_NEXT, retainedPlayNext)
+                    retainedPlayNextIndex?.let { editor.putInt(KEY_PLAY_NEXT_INDEX, it) }
+                }
                 changed = true
             }
         }
@@ -1177,6 +1221,7 @@ object PlayerRepository {
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode.name,
                 requestedNextTrackId = requestedNextTrackId,
+                requestedNextQueueIndex = requestedNextQueueIndex,
                 writeModes = true,
             ),
         )
@@ -1224,12 +1269,19 @@ object PlayerRepository {
                 val restoredRepeat = runCatching {
                     RepeatMode.valueOf(values[KEY_REPEAT_MODE] as? String ?: RepeatMode.OFF.name)
                 }.getOrDefault(RepeatMode.OFF)
+                val persistedNextTrackId = values[KEY_PLAY_NEXT] as? String
+                val persistedNextIndex = values[KEY_PLAY_NEXT_INDEX] as? Int ?: -1
+                val restoredNextIndex = resolveRequestedNextOccurrenceIndex(
+                    trackIds = tracks.map { it.id },
+                    persistedTrackId = persistedNextTrackId,
+                    persistedQueueIndex = persistedNextIndex.takeIf { it >= 0 },
+                )
                 RestoredQueuePayload(
                     tracks = tracks,
                     shuffleEnabled = values[KEY_SHUFFLE] as? Boolean ?: false,
                     repeatMode = restoredRepeat,
-                    requestedNextTrackId = (values[KEY_PLAY_NEXT] as? String)
-                        ?.takeIf { id -> tracks.any { it.id == id } },
+                    requestedNextTrackId = restoredNextIndex?.let { tracks[it].id },
+                    requestedNextQueueIndex = restoredNextIndex,
                     index = restoredIndex,
                     positionMs = (values[KEY_POSITION] as? Long ?: 0L).coerceAtLeast(0L),
                 )
@@ -1245,6 +1297,7 @@ object PlayerRepository {
         publishPlaybackControls()
         queue = payload.tracks
         requestedNextTrackId = payload.requestedNextTrackId
+        requestedNextQueueIndex = payload.requestedNextQueueIndex
         lastPersistedIndex = payload.index
         applyPlaybackModes(player)
         player.setMediaItems(queue.map { toMediaItem(it, context.applicationContext) }, payload.index, payload.positionMs)
@@ -1257,6 +1310,7 @@ object PlayerRepository {
         val shuffleEnabled: Boolean,
         val repeatMode: RepeatMode,
         val requestedNextTrackId: String?,
+        val requestedNextQueueIndex: Int?,
         val index: Int,
         val positionMs: Long,
     )
@@ -1266,7 +1320,7 @@ object PlayerRepository {
     }
 
     private fun applyPlaybackModes(player: Player) {
-        player.shuffleModeEnabled = shuffleEnabled && requestedNextTrackId == null
+        player.shuffleModeEnabled = shuffleEnabled && requestedNextQueueIndex == null
         player.setPlaybackSpeed(playbackSpeed)
         player.repeatMode = when (repeatMode) {
             RepeatMode.OFF -> Player.REPEAT_MODE_OFF
