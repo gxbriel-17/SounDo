@@ -158,28 +158,17 @@ object DownloadRepository {
                     DownloadService.beginWork(context, metadata.title)
                     try {
                         val format = metadata.formats.firstOrNull()
-                        val downloadResult = if (isRutube) {
-                            RutubeProvider.downloadTrack(
-                                context = context,
-                                metadata = metadata,
-                                options = DownloadRequestOptions(
-                                    audioFormatId = format?.formatExpression,
-                                    audioOutputFormat = AudioOutputFormat.M4A,
-                                ),
-                                onProgress = { progress ->
-                                    DownloadService.updateWork(context, metadata.title, progress.statusText.ifBlank { "Загрузка" }, progress.percent)
-                                }
-                            )
-                        } else {
-                            SoundCloudDownloadEngine.executeDownload(
-                                context = context,
-                                metadata = metadata,
-                                options = DownloadRequestOptions(audioFormatId = format?.formatExpression),
-                                onProgress = { progress ->
-                                    DownloadService.updateWork(context, metadata.title, progress.statusText.ifBlank { "Загрузка" }, progress.percent)
-                                }
-                            )
-                        }
+                        val downloadResult = SoundCloudDownloadEngine.executeDownload(
+                            context = context,
+                            metadata = metadata,
+                            options = DownloadRequestOptions(
+                                audioFormatId = format?.formatExpression,
+                                audioOutputFormat = if (isRutube) AudioOutputFormat.M4A else AudioOutputFormat.ORIGINAL,
+                            ),
+                            onProgress = { progress ->
+                                DownloadService.updateWork(context, metadata.title, progress.statusText.ifBlank { "Загрузка" }, progress.percent)
+                            },
+                        )
 
                         LibraryRepository.rememberSavedAudioAsync(
                             context = context,
@@ -539,53 +528,41 @@ object DownloadRepository {
                 val isRutube = metadata.id.startsWith("rutube_") || RutubeProvider.isRutubeUrl(metadata.originalUrl)
                 val format = metadata.formats.getOrNull(current.selectedFormatIndex)
                 AppLogger.i(TAG, "TRACK_DOWNLOAD_START isRutube=$isRutube formatSelected=${format != null}")
-                val result = executeWithRetry(metadata.id) {
-                    val progressCallback: (DownloadProgress) -> Unit = { progress ->
-                        DownloadService.updateWork(context, metadata.title, progress.statusText.ifBlank { "Загрузка" }, progress.percent)
-                        val nextProgress = if (progress.trackId == null) progress.copy(trackId = metadata.id) else progress
-                        _state.update { currentState ->
-                            currentState.copy(
-                                progress = nextProgress,
-                                tasks = currentState.tasks.map { task ->
-                                    if (task.id == metadata.id || nextProgress.trackId == task.id) {
-                                        task.copy(
-                                            status = when (nextProgress.phase) {
-                                                DownloadPhase.PAUSED -> DownloadStatus.DOWNLOADING
-                                                DownloadPhase.PREPARING -> DownloadStatus.PREPARING
-                                                DownloadPhase.DOWNLOADING -> DownloadStatus.DOWNLOADING
-                                                DownloadPhase.PROCESSING, DownloadPhase.SAVING -> DownloadStatus.DOWNLOADING
-                                                DownloadPhase.COMPLETED -> DownloadStatus.COMPLETED
-                                            },
-                                            progress = nextProgress.percent?.coerceIn(0, 100)?.div(100f) ?: task.progress,
-                                            downloadedBytes = nextProgress.downloadedBytes ?: task.downloadedBytes,
-                                            totalBytes = nextProgress.totalBytes ?: task.totalBytes,
-                                            error = null,
-                                        )
-                                    } else task
-                                },
-                            )
-                        }
-                    }
-
-                    if (isRutube) {
-                        RutubeProvider.downloadTrack(
-                            context = context,
-                            metadata = metadata,
-                            options = DownloadRequestOptions(
-                                audioFormatId = format?.formatExpression,
-                                audioOutputFormat = AudioOutputFormat.M4A,
-                            ),
-                            onProgress = progressCallback,
-                        )
-                    } else {
-                        SoundCloudDownloadEngine.executeDownload(
-                            context = context,
-                            metadata = metadata,
-                            options = DownloadRequestOptions(audioFormatId = format?.formatExpression),
-                            onProgress = progressCallback,
+                val progressCallback: (DownloadProgress) -> Unit = { progress ->
+                    DownloadService.updateWork(context, metadata.title, progress.statusText.ifBlank { "Загрузка" }, progress.percent)
+                    val nextProgress = if (progress.trackId == null) progress.copy(trackId = metadata.id) else progress
+                    _state.update { currentState ->
+                        currentState.copy(
+                            progress = nextProgress,
+                            tasks = currentState.tasks.map { task ->
+                                if (task.id == metadata.id || nextProgress.trackId == task.id) {
+                                    task.copy(
+                                        status = when (nextProgress.phase) {
+                                            DownloadPhase.PAUSED -> DownloadStatus.DOWNLOADING
+                                            DownloadPhase.PREPARING -> DownloadStatus.PREPARING
+                                            DownloadPhase.DOWNLOADING -> DownloadStatus.DOWNLOADING
+                                            DownloadPhase.PROCESSING, DownloadPhase.SAVING -> DownloadStatus.DOWNLOADING
+                                            DownloadPhase.COMPLETED -> DownloadStatus.COMPLETED
+                                        },
+                                        progress = nextProgress.percent?.coerceIn(0, 100)?.div(100f) ?: task.progress,
+                                        downloadedBytes = nextProgress.downloadedBytes ?: task.downloadedBytes,
+                                        totalBytes = nextProgress.totalBytes ?: task.totalBytes,
+                                        error = null,
+                                    )
+                                } else task
+                            },
                         )
                     }
                 }
+                val result = SoundCloudDownloadEngine.executeDownload(
+                    context = context,
+                    metadata = metadata,
+                    options = DownloadRequestOptions(
+                        audioFormatId = format?.formatExpression,
+                        audioOutputFormat = if (isRutube) AudioOutputFormat.M4A else AudioOutputFormat.ORIGINAL,
+                    ),
+                    onProgress = progressCallback,
+                )
 
                 _state.update {
                     it.copy(
@@ -824,25 +801,6 @@ object DownloadRepository {
             }
         }
         return DownloadError(code = code, message = message)
-    }
-
-    private suspend fun <T> executeWithRetry(label: String, attempts: Int = 3, block: suspend () -> T): T {
-        var last: Throwable? = null
-        repeat(attempts) { attempt ->
-            try {
-                return block()
-            } catch (t: Throwable) {
-                if (t is CancellationException || t is InterruptedException) throw t
-                last = t
-                if (attempt < attempts - 1 && NetworkRetryPolicy.shouldRetryOnSameRoute(t)) {
-                    AppLogger.w(TAG, "SC_DOWNLOAD_RETRY attempt=${attempt + 1} host=${DownloadDiagnostics.safeHost(label)} failure=${DownloadDiagnostics.failureSummary(t)}")
-                    delay(750L * (attempt + 1))
-                } else {
-                    throw t
-                }
-            }
-        }
-        throw last ?: IllegalStateException("retry failed for $label")
     }
 
     /**
