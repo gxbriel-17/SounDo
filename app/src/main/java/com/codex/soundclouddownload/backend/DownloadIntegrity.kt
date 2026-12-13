@@ -22,8 +22,9 @@ internal object DownloadIntegrity {
         // Without an independent reference duration, an inspected container duration cannot prove completeness.
         if (expectedMs <= 0L) return true
         if (actualMs <= 0L) return true
-        // Allow provider rounding, encoder padding and small container discrepancies.
-        val tolerance = (expectedMs / 20L).coerceIn(1_000L, 10_000L)
+        // Keep tolerance proportional for short tracks: a fixed one-second floor
+        // would let tiny fragments pass when the full track is under 20 seconds.
+        val tolerance = durationTolerance(expectedMs, maxMs = 10_000L)
         return actualMs < expectedMs - tolerance
     }
 
@@ -38,9 +39,12 @@ internal object DownloadIntegrity {
 
     fun canReuse(mime: String?, actualMs: Long, expectedMs: Long, bytes: Long): Boolean {
         if (expectedMs <= 0L || failure(mime, actualMs, expectedMs, bytes) != null) return false
-        val tolerance = (expectedMs / 20L).coerceIn(1_000L, 5_000L)
+        val tolerance = durationTolerance(expectedMs, maxMs = 5_000L)
         return kotlin.math.abs(actualMs - expectedMs) <= tolerance
     }
+
+    private fun durationTolerance(expectedMs: Long, maxMs: Long): Long =
+        (expectedMs / 20L).coerceAtMost(maxMs).coerceAtLeast(1L)
 
     fun isPreviewFormat(value: String): Boolean =
         value.contains("preview", ignoreCase = true) || value.contains("snip", ignoreCase = true)

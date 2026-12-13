@@ -62,6 +62,14 @@ class DownloadIntegrityTest {
         assertNotNull(DownloadIntegrity.failure("audio/mp4a-latm", 25_000, 0, 80_000))
     }
 
+    @Test fun shortTracksDoNotGetOneSecondOfFreeTruncationTolerance() {
+        assertNotNull(DownloadIntegrity.failure("audio/mpeg", 100, 5_000, 4_000))
+        assertNotNull(DownloadIntegrity.failure("audio/mpeg", 2_000, 10_000, 20_000))
+        assertNull(DownloadIntegrity.failure("audio/mpeg", 9_500, 10_000, 20_000))
+        assertFalse(DownloadIntegrity.canReuse("audio/mpeg", 100, 5_000, 4_000))
+        assertTrue(DownloadIntegrity.canReuse("audio/mpeg", 4_750, 5_000, 20_000))
+    }
+
     @Test fun rejectUnknownDurationEmptyAndNonAudio() {
         assertNotNull(DownloadIntegrity.failure("audio/mpeg", 0, 180_000, 5_000_000))
         assertNotNull(DownloadIntegrity.failure(null, 180_000, 180_000, 5_000_000))
