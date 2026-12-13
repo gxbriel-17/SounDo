@@ -336,6 +336,7 @@ object HitmoProvider {
             (metadata.durationSeconds.toLong() * 1000L).takeIf { it > 0L }
         }
 
+        currentCoroutineContext().ensureActive()
         val saveResult = StorageManager.saveAudioFileAtomic(
             context = context,
             sourceFile = tempFile,

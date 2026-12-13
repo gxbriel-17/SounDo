@@ -39,8 +39,11 @@ object AudioCodecInspector {
         shouldCancel: () -> Boolean = { false },
     ): CodecValidationResult {
         val job: Job? = currentCoroutineContext()[Job]
-        currentCoroutineContext().ensureActive()
-        return inspectAudioFile(context, file) { isCancellationRequested(job, shouldCancel) }
+        val callerContext = currentCoroutineContext()
+        callerContext.ensureActive()
+        val inspection = inspectAudioFile(context, file) { isCancellationRequested(job, shouldCancel) }
+        callerContext.ensureActive()
+        return inspection
     }
 
     internal fun isCancellationRequested(job: Job?, shouldCancel: () -> Boolean): Boolean =

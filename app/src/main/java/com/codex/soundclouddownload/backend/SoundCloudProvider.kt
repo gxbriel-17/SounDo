@@ -11,6 +11,8 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.YoutubeDLResponse
 import com.yausername.youtubedl_android.mapper.VideoInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -1003,6 +1005,7 @@ object SoundCloudProvider {
 
             val displayArtist = metadata.artist?.ifBlank { "Исполнитель" } ?: "Исполнитель"
             val fileName = "$displayArtist - ${metadata.title}.$actualExt"
+            currentCoroutineContext().ensureActive()
             val saveResult = StorageManager.saveAudioFileAtomic(
                 context = context,
                 sourceFile = targetFile,

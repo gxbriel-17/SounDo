@@ -5,6 +5,8 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.mapper.VideoInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -353,6 +355,7 @@ object RutubeProvider {
 
             val displayArtist = metadata.artist?.ifBlank { "Rutube" } ?: "Rutube"
             val fileName = "$displayArtist - ${metadata.title}.$actualExt"
+            currentCoroutineContext().ensureActive()
             val saveResult = StorageManager.saveAudioFileAtomic(
                 context = context,
                 sourceFile = targetAudioFile,
