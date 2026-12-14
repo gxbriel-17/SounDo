@@ -1,0 +1,46 @@
+-- YDB Serverless schema for SounDo PRO (adapted from D1 0001_initial.sql).
+-- Replaces SQLite's partial unique index `pro_one_active_attempt_per_order` with
+-- the transactionally maintained `pro_active_attempts` table keyed by `order_id`.
+
+CREATE TABLE pro_orders (
+    id Utf8 NOT NULL,
+    access_token_sha256 Utf8 NOT NULL,
+    recovery_code_sha256 Utf8 NOT NULL,
+    status Utf8 NOT NULL,
+    created_at Int64 NOT NULL,
+    updated_at Int64 NOT NULL,
+    PRIMARY KEY (id),
+    INDEX pro_orders_recovery_idx GLOBAL UNIQUE SYNC ON (recovery_code_sha256),
+    INDEX pro_orders_updated_idx GLOBAL ON (updated_at)
+);
+
+CREATE TABLE pro_payment_attempts (
+    id Utf8 NOT NULL,
+    order_id Utf8 NOT NULL,
+    idempotence_key Utf8 NOT NULL,
+    payment_token_sha256 Utf8,
+    payment_id Utf8,
+    status Utf8 NOT NULL,
+    is_test Bool,
+    created_at Int64 NOT NULL,
+    updated_at Int64 NOT NULL,
+    PRIMARY KEY (id),
+    INDEX pro_attempts_idem_idx GLOBAL UNIQUE SYNC ON (idempotence_key),
+    INDEX pro_attempts_payment_idx GLOBAL UNIQUE SYNC ON (payment_id),
+    INDEX pro_attempts_order_idx GLOBAL ON (order_id, created_at)
+);
+
+CREATE TABLE pro_active_attempts (
+    order_id Utf8 NOT NULL,
+    attempt_id Utf8 NOT NULL,
+    updated_at Int64 NOT NULL,
+    PRIMARY KEY (order_id)
+);
+
+CREATE TABLE pro_request_limits (
+    bucket_key Utf8 NOT NULL,
+    request_count Int64 NOT NULL,
+    window_ends_at Int64 NOT NULL,
+    PRIMARY KEY (bucket_key),
+    INDEX pro_limits_expiry_idx GLOBAL ON (window_ends_at)
+);
