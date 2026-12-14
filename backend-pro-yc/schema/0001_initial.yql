@@ -41,6 +41,8 @@ CREATE TABLE pro_request_limits (
     bucket_key Utf8 NOT NULL,
     request_count Int64 NOT NULL,
     window_ends_at Int64 NOT NULL,
+    expire_at Uint64 NOT NULL,
     PRIMARY KEY (bucket_key),
-    INDEX pro_limits_expiry_idx GLOBAL ON (window_ends_at)
-);
+    INDEX pro_limits_expiry_idx GLOBAL ON (expire_at)
+)
+WITH (TTL = Interval("PT15M") ON expire_at AS MILLISECONDS);

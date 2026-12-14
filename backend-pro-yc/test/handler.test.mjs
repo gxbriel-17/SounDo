@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createApp } from "../src/handler.mjs";
-import { InMemoryProStore } from "../src/ydb-store.mjs";
+import { InMemoryProStore, YdbProStore } from "../src/ydb-store.mjs";
 
 function makeKeys() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -316,4 +316,51 @@ test("does not trust caller supplied X-Forwarded-For when platform source IP is 
     results.push(await handler(event));
   }
   assert.deepEqual(results.map(result => result.statusCode), [201, 201, 201, 201, 201, 429]);
+});
+
+test("rejects malformed bodies and unsupported browser methods without CORS permissions", async () => {
+  const { privateKeyPem } = makeKeys();
+  const handler = createApp({ store: new InMemoryProStore(), env: makeEnv(privateKeyPem), fetchImpl: async () => new Response("unexpected", { status: 500 }) });
+
+  const noContentType = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "A".repeat(32) }, { "Content-Type": "text/plain" }));
+  assert.equal(noContentType.statusCode, 400);
+  assert.equal(JSON.parse(noContentType.body).error, "content_type_required");
+
+  const invalidJson = await handler({
+    ...httpEvent("POST", "/v1/orders", undefined, { "Content-Type": "application/json" }),
+    body: "{",
+  });
+  assert.equal(invalidJson.statusCode, 400);
+  assert.equal(JSON.parse(invalidJson.body).error, "invalid_json");
+
+  const tooLarge = await handler({
+    ...httpEvent("POST", "/v1/orders", undefined, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ recoveryCode: "A".repeat(32), padding: "x".repeat(16_384) }),
+  });
+  assert.equal(tooLarge.statusCode, 413);
+
+  const options = await handler(httpEvent("OPTIONS", "/v1/orders"));
+  assert.equal(options.statusCode, 404);
+  assert.equal(options.headers["Access-Control-Allow-Origin"], undefined);
+});
+
+test("YDB adapter fails closed when the Cloud Functions service-account token is absent", async () => {
+  const previous = process.env.YDB_ACCESS_TOKEN_CREDENTIALS;
+  delete process.env.YDB_ACCESS_TOKEN_CREDENTIALS;
+  try {
+    const store = new YdbProStore({ endpoint: "grpcs://example.invalid:2135", database: "/test" });
+    await assert.rejects(store.ensureReady(), /ydb_authentication_unavailable/);
+  } finally {
+    if (previous === undefined) delete process.env.YDB_ACCESS_TOKEN_CREDENTIALS;
+    else process.env.YDB_ACCESS_TOKEN_CREDENTIALS = previous;
+  }
+});
+
+test("rate-limit buckets reopen after their fixed window expires", async () => {
+  const store = new InMemoryProStore();
+  const start = 1_000_000;
+  assert.equal(await store.allowRequest("test-bucket", 2, 1_000, start), true);
+  assert.equal(await store.allowRequest("test-bucket", 2, 1_000, start + 1), true);
+  assert.equal(await store.allowRequest("test-bucket", 2, 1_000, start + 2), false);
+  assert.equal(await store.allowRequest("test-bucket", 2, 1_000, start + 1_000), true);
 });

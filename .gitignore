@@ -13,6 +13,7 @@ backend-pro-worker/wrangler.toml
 backend-pro-worker/.dev.vars
 backend-pro-worker/node_modules/
 backend-pro-yc/node_modules/
+backend-pro-yc/deploy/
 backend-pro-worker/.wrangler/
 backend-pro-worker/secrets/
 

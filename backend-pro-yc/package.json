@@ -7,9 +7,14 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "test:integration": "node scripts/ydb-integration.mjs",
+    "build:function": "node scripts/build-function.mjs"
   },
   "dependencies": {
     "ydb-sdk": "^5.11.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
   }
 }

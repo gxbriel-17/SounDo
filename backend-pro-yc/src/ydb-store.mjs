@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
-import ydbPkg from "ydb-sdk";
-const { Driver, MetadataAuthService, TokenAuthService, TypedValues, getCredentialsFromEnv } = ydbPkg;
+import { Driver, TokenAuthService, TypedValues } from "ydb-sdk";
 
 const SERIALIZABLE_RW = { serializableReadWrite: {} };
 
@@ -177,12 +176,14 @@ export class YdbProStore {
     this.driver = null;
     this.readyPromise = null;
     this.contextToken = null;
+    this.lastRateLimitCleanupAt = 0;
+    this.rateLimitCleanupPromise = null;
   }
 
   setContextToken(token) {
     if (typeof token === "string" && token.length > 0 && token !== this.contextToken) {
       this.contextToken = token;
-      if (!process.env.YDB_ACCESS_TOKEN_CREDENTIALS && !process.env.YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS) {
+      if (!process.env.YDB_ACCESS_TOKEN_CREDENTIALS) {
         // Recreate driver when Cloud Functions rotates the invocation IAM token.
         const prev = this.driver;
         this.driver = null;
@@ -195,13 +196,9 @@ export class YdbProStore {
   async ensureReady() {
     if (!this.readyPromise) {
       this.readyPromise = (async () => {
-        const authService = process.env.YDB_ACCESS_TOKEN_CREDENTIALS
-          ? new TokenAuthService(process.env.YDB_ACCESS_TOKEN_CREDENTIALS)
-          : process.env.YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS
-            ? getCredentialsFromEnv()
-            : this.contextToken
-              ? new TokenAuthService(this.contextToken)
-              : new MetadataAuthService();
+        const accessToken = process.env.YDB_ACCESS_TOKEN_CREDENTIALS || this.contextToken;
+        if (!accessToken) throw new Error("ydb_authentication_unavailable");
+        const authService = new TokenAuthService(accessToken);
         this.driver = new Driver({
           endpoint: this.endpoint,
           database: this.database,
@@ -221,6 +218,7 @@ export class YdbProStore {
   }
 
   async allowRequest(bucketKey, limit, windowMs, now = Date.now()) {
+    await this.cleanupExpiredRateLimits(now);
     return await this.withSession(async (session) => {
       const selectQ = `
         DECLARE $bucket AS Utf8;
@@ -235,11 +233,18 @@ export class YdbProStore {
           DECLARE $bucket AS Utf8;
           DECLARE $cnt AS Int64;
           DECLARE $ends AS Int64;
-          UPSERT INTO pro_request_limits (bucket_key, request_count, window_ends_at) VALUES ($bucket, $cnt, $ends);
+        DECLARE $expireAt AS Uint64;
+        UPSERT INTO pro_request_limits (bucket_key, request_count, window_ends_at, expire_at)
+        VALUES ($bucket, $cnt, $ends, $expireAt);
         `;
         await session.executeQuery(
           upsertQ,
-          { $bucket: TypedValues.utf8(bucketKey), $cnt: TypedValues.int64(1), $ends: TypedValues.int64(now + windowMs) },
+          {
+            $bucket: TypedValues.utf8(bucketKey),
+            $cnt: TypedValues.int64(1),
+            $ends: TypedValues.int64(now + windowMs),
+            $expireAt: TypedValues.uint64(now + windowMs + 15 * 60_000),
+          },
           { txId, commitTx: true },
         );
         return true;
@@ -252,15 +257,49 @@ export class YdbProStore {
       const updateQ = `
         DECLARE $bucket AS Utf8;
         DECLARE $cnt AS Int64;
-        UPDATE pro_request_limits SET request_count = $cnt WHERE bucket_key = $bucket;
+        DECLARE $ends AS Int64;
+        DECLARE $expireAt AS Uint64;
+        UPDATE pro_request_limits SET request_count = $cnt, window_ends_at = $ends, expire_at = $expireAt
+        WHERE bucket_key = $bucket;
       `;
       await session.executeQuery(
         updateQ,
-        { $bucket: TypedValues.utf8(bucketKey), $cnt: TypedValues.int64(nextCount) },
+        {
+          $bucket: TypedValues.utf8(bucketKey),
+          $cnt: TypedValues.int64(nextCount),
+          $ends: TypedValues.int64(Number(existing.window_ends_at)),
+          $expireAt: TypedValues.uint64(Number(existing.window_ends_at) + 15 * 60_000),
+        },
         { txId, commitTx: true },
       );
       return true;
     });
+  }
+
+  async cleanupExpiredRateLimits(now = Date.now()) {
+    const cleanupIntervalMs = 60_000;
+    if (now - this.lastRateLimitCleanupAt < cleanupIntervalMs) return;
+    if (this.rateLimitCleanupPromise) return await this.rateLimitCleanupPromise;
+
+    this.rateLimitCleanupPromise = this.withSession(async (session) => {
+      const q = `
+        DECLARE $now AS Uint64;
+        $expired = (
+          SELECT bucket_key
+          FROM pro_request_limits VIEW pro_limits_expiry_idx
+          WHERE expire_at <= $now
+          LIMIT 100
+        );
+        DELETE FROM pro_request_limits ON SELECT bucket_key FROM $expired;
+      `;
+      await session.executeQuery(q, { $now: TypedValues.uint64(now) });
+    });
+    try {
+      await this.rateLimitCleanupPromise;
+      this.lastRateLimitCleanupAt = now;
+    } finally {
+      this.rateLimitCleanupPromise = null;
+    }
   }
 
   async getOrderByRecoveryHash(recoveryHash) {

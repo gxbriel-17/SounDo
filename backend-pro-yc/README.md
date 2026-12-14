@@ -8,11 +8,30 @@ Node.js 20+ serverless implementation of the SounDo PRO payment backend (`backen
 - `pro_active_attempts` (`order_id` PK -> `attempt_id`) — transactional replacement for SQLite partial unique index `pro_one_active_attempt_per_order`
 - `pro_request_limits` (`bucket_key` PK, `request_count`, `window_ends_at`)
 
-## Local Verification
+## Local Verification and Deployment Bundle
 ```bash
-npm install
+npm ci
 npm test
+npm run build:function
 ```
+
+`build:function` creates `deploy/` with a single minified CommonJS bundle and a minimal package manifest. The generated ZIP was measured at about 0.56 MB, below the direct Cloud Functions upload limit; it does not need `node_modules` or an Object Storage bucket. Upload the `deploy/` directory with entrypoint `index.handler`. Do not deploy the source folder with `node_modules`.
+
+The bundle uses the Cloud Function invocation context IAM token for YDB. It fails closed if the token is absent; the function must have its runtime service account assigned. No service-account key is embedded in the bundle or environment.
+
+## YDB Schema Changes
+
+For new databases, apply `schema/0001_initial.yql`. For a database that already has the initial schema, apply `schema/0002_rate_limit_retention.yql` once before deploying the matching application code. It adds a 15-minute TTL after rate-limit-window expiry and an expiry index; YDB may physically remove rows later than the TTL time.
+
+## YDB Integration Test
+
+Run only against a disposable/staging database after its schema migrations are applied. Set `YDB_TEST_ENDPOINT`, `YDB_TEST_DATABASE`, and `YDB_ACCESS_TOKEN_CREDENTIALS` in the current process environment, then run:
+
+```bash
+npm run test:integration
+```
+
+The test inserts a random order and request-limit bucket, checks concurrent active-attempt idempotency and terminal release, and removes its own rows in a `finally` block. It never calls YooKassa.
 
 ## Required Runtime Environment Variables
 - `YDB_ENDPOINT`
