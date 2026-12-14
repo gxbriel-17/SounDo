@@ -2,6 +2,14 @@ import crypto from "node:crypto";
 import { Driver, TokenAuthService, TypedValues } from "ydb-sdk";
 
 const SERIALIZABLE_RW = { serializableReadWrite: {} };
+const MAX_SERIALIZABLE_RETRIES = 6;
+
+function isRetryableTransactionConflict(error) {
+  const details = [error?.message, ...(error?.issues || []).map((issue) => issue?.message)]
+    .filter(Boolean)
+    .join(" ");
+  return /transaction locks invalidated|locks are broken|transaction aborted|aborted \(code 400040\)/i.test(details);
+}
 
 /**
  * In-memory transactional store matching YdbProStore semantics for deterministic unit/integration tests.
@@ -217,9 +225,21 @@ export class YdbProStore {
     return await driver.tableClient.withSessionRetry(fn);
   }
 
+  async withSerializableRetry(operation) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (attempt >= MAX_SERIALIZABLE_RETRIES - 1 || !isRetryableTransactionConflict(error)) throw error;
+        const backoffMs = 20 * (2 ** attempt) + Math.floor(Math.random() * 30);
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
+    }
+  }
+
   async allowRequest(bucketKey, limit, windowMs, now = Date.now()) {
     await this.cleanupExpiredRateLimits(now);
-    return await this.withSession(async (session) => {
+    return await this.withSerializableRetry(() => this.withSession(async (session) => {
       const selectQ = `
         DECLARE $bucket AS Utf8;
         SELECT request_count, window_ends_at FROM pro_request_limits WHERE bucket_key = $bucket;
@@ -273,7 +293,7 @@ export class YdbProStore {
         { txId, commitTx: true },
       );
       return true;
-    });
+    }));
   }
 
   async cleanupExpiredRateLimits(now = Date.now()) {
@@ -391,7 +411,7 @@ export class YdbProStore {
   }
 
   async createOrReuseActiveAttempt(orderId, now = Date.now()) {
-    return await this.withSession(async (session) => {
+    return await this.withSerializableRetry(() => this.withSession(async (session) => {
       const qActive = `
         DECLARE $orderId AS Utf8;
         SELECT attempt_id FROM pro_active_attempts WHERE order_id = $orderId LIMIT 1;
@@ -441,7 +461,7 @@ export class YdbProStore {
         { txId, commitTx: true },
       );
       return attempt;
-    });
+    }));
   }
 
   async bindAttemptToken(attemptId, tokenSha256, now = Date.now()) {

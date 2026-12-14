@@ -6,7 +6,7 @@ Node.js 20+ serverless implementation of the SounDo PRO payment backend (`backen
 - `pro_orders` (`id`, `access_token_sha256`, `recovery_code_sha256` unique index, `status`, timestamps)
 - `pro_payment_attempts` (`id`, `order_id`, `idempotence_key` unique index, `payment_token_sha256`, `payment_id` unique index, `status`, `is_test`, timestamps)
 - `pro_active_attempts` (`order_id` PK -> `attempt_id`) — transactional replacement for SQLite partial unique index `pro_one_active_attempt_per_order`
-- `pro_request_limits` (`bucket_key` PK, `request_count`, `window_ends_at`)
+- `pro_request_limits` (`bucket_key` PK, `request_count`, `window_ends_at`, `expire_at` with 15-minute TTL and expiry index)
 
 ## Local Verification and Deployment Bundle
 ```bash
@@ -17,7 +17,7 @@ npm run build:function
 
 `build:function` creates `deploy/` with a single minified CommonJS bundle and a minimal package manifest. The generated ZIP was measured at about 0.56 MB, below the direct Cloud Functions upload limit; it does not need `node_modules` or an Object Storage bucket. Upload the `deploy/` directory with entrypoint `index.handler`. Do not deploy the source folder with `node_modules`.
 
-The bundle uses the Cloud Function invocation context IAM token for YDB. It fails closed if the token is absent; the function must have its runtime service account assigned. No service-account key is embedded in the bundle or environment.
+The bundle uses the Cloud Function invocation context IAM token for YDB. It fails closed if the token is absent; the function must have its runtime service account assigned. No service-account key is embedded in the bundle or environment. Serializable writes retry a bounded number of times when YDB invalidates conflicting transaction locks.
 
 ## YDB Schema Changes
 
@@ -31,7 +31,7 @@ Run only against a disposable/staging database after its schema migrations are a
 npm run test:integration
 ```
 
-The test inserts a random order and request-limit bucket, checks concurrent active-attempt idempotency and terminal release, and removes its own rows in a `finally` block. It never calls YooKassa.
+The test inserts a random order and request-limit bucket, verifies committed order/status changes through a separate SDK driver, checks concurrent active-attempt idempotency, rate-limit rollover and terminal release, and removes its own rows in a `finally` block. It never calls YooKassa.
 
 ## Required Runtime Environment Variables
 - `YDB_ENDPOINT`

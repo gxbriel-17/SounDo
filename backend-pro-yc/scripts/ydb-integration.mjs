@@ -10,6 +10,7 @@ if (!endpoint || !database || !process.env.YDB_ACCESS_TOKEN_CREDENTIALS) {
 }
 
 const store = new YdbProStore({ endpoint, database });
+const persistenceVerifier = new YdbProStore({ endpoint, database });
 const now = Date.now();
 const orderId = crypto.randomUUID();
 const recoveryHash = crypto.randomBytes(32).toString("base64url");
@@ -22,6 +23,7 @@ try {
   const byRecovery = await store.getOrderByRecoveryHash(recoveryHash);
   assert.equal(byId?.id, orderId);
   assert.equal(byRecovery?.id, orderId);
+  assert.equal((await persistenceVerifier.getOrderById(orderId))?.status, "ready", "a fresh driver must read the committed order");
 
   const attempts = await Promise.all(Array.from({ length: 8 }, () => store.createOrReuseActiveAttempt(orderId, now + 1)));
   assert.equal(new Set(attempts.map((attempt) => attempt.id)).size, 1, "concurrent calls must share one active attempt");
@@ -43,6 +45,7 @@ try {
     orderStatus: "canceled",
     now: now + 1_001,
   });
+  assert.equal((await persistenceVerifier.getOrderById(orderId))?.status, "canceled", "a fresh driver must read the committed status update");
   const nextAttempt = await store.createOrReuseActiveAttempt(orderId, now + 1_002);
   assert.notEqual(nextAttempt.id, attempt.id, "terminal attempts must release the active-order slot");
 
@@ -61,6 +64,6 @@ try {
       { $id: TypedValues.utf8(orderId), $bucket: TypedValues.utf8(bucketKey) },
     );
   }).finally(async () => {
-    await store.driver?.destroy();
+    await Promise.all([store.driver?.destroy(), persistenceVerifier.driver?.destroy()]);
   });
 }

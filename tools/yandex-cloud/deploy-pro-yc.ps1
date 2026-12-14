@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string]$ServiceAccountId,
     [Parameter(Mandatory = $true)][string]$YdbEndpoint,
     [Parameter(Mandatory = $true)][string]$YdbDatabase,
+    [string]$YcExecutable,
     [string]$Runtime = "nodejs22",
     [string]$Memory = "256m",
     [string]$ExecutionTimeout = "15s",
@@ -17,11 +18,22 @@ $backendDir = Join-Path $repoRoot "backend-pro-yc"
 $zipPath = Join-Path $env:TEMP ("soundo-yc-pkg-" + [guid]::NewGuid().ToString("N") + ".zip")
 
 try {
-    $activeCloud = (& yc config get cloud-id).Trim()
+    if ([string]::IsNullOrWhiteSpace($YcExecutable)) {
+        $ycCommand = Get-Command yc -ErrorAction SilentlyContinue
+        if ($ycCommand) {
+            $YcExecutable = $ycCommand.Source
+        } elseif (Test-Path (Join-Path $HOME "yandex-cloud\bin\yc.exe")) {
+            $YcExecutable = Join-Path $HOME "yandex-cloud\bin\yc.exe"
+        } else {
+            throw "yc CLI was not found on PATH or at '$HOME\yandex-cloud\bin\yc.exe'."
+        }
+    }
+
+    $activeCloud = (& $YcExecutable config get cloud-id).Trim()
     if ($LASTEXITCODE -ne 0 -or $activeCloud -ne $TargetCloudId) {
         throw "Refusing deployment: active yc cloud '$activeCloud' does not match required TargetCloudId '$TargetCloudId'."
     }
-    $activeFolder = (& yc config get folder-id).Trim()
+    $activeFolder = (& $YcExecutable config get folder-id).Trim()
     if ($LASTEXITCODE -ne 0 -or $activeFolder -ne $TargetFolderId) {
         throw "Refusing deployment: active yc folder '$activeFolder' does not match required TargetFolderId '$TargetFolderId'."
     }
@@ -61,7 +73,7 @@ try {
         return
     }
 
-    & yc serverless function version create `
+    & $YcExecutable serverless function version create `
         --function-name $FunctionName `
         --runtime $Runtime `
         --entrypoint index.handler `

@@ -353,6 +353,18 @@ test("YDB adapter fails closed when the Cloud Functions service-account token is
   }
 });
 
+test("retries YDB serializable transactions after invalidated locks", async () => {
+  const store = Object.create(YdbProStore.prototype);
+  let calls = 0;
+  const result = await store.withSerializableRetry(async () => {
+    calls += 1;
+    if (calls < 3) throw new Error("Aborted (code 400040): Transaction locks invalidated; tx has deferred effects, but locks are broken");
+    return "committed";
+  });
+  assert.equal(result, "committed");
+  assert.equal(calls, 3);
+});
+
 test("rate-limit buckets reopen after their fixed window expires", async () => {
   const store = new InMemoryProStore();
   const start = 1_000_000;
