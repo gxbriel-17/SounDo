@@ -156,25 +156,24 @@ object StorageManager {
 
     /** A failed or permission-limited scan must never be treated as an empty library. */
     fun scanSavedAudioFilesForLibrary(context: Context): SavedAudioScanResult {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-            return SavedAudioScanResult(emptyList(), isComplete = false, failureReason = "audio_permission_missing")
-        }
-
         return runCatching {
             val storageState = Environment.getExternalStorageState()
             if (storageState != Environment.MEDIA_MOUNTED && storageState != Environment.MEDIA_MOUNTED_READ_ONLY) {
                 throw IllegalStateException("external_storage_unavailable:$storageState")
             }
+            // SounDo's own downloads are inserted into app-owned MediaStore collections.
+            // Android 10+ lets us query those rows without broad audio-library access.
             val files = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 listOf(SOUNDO_RELATIVE_PATH, SOUNDCLOUD_RELATIVE_PATH, LEGACY_RELATIVE_PATH)
                     .distinct()
                     .flatMap { querySavedAudioFilesStrict(context, it) }
             } else {
+                val permission = Manifest.permission.READ_EXTERNAL_STORAGE
+                if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                    return@runCatching SavedAudioScanResult(
+                        emptyList(), isComplete = false, failureReason = "audio_permission_missing",
+                    )
+                }
                 val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
                 listOf(File(musicDir, "SounDo"), File(musicDir, SOUNDCLOUD_DIR))
                     .distinctBy { it.absolutePath }
