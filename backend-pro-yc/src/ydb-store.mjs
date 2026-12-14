@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { Driver, TypedValues, getCredentialsFromEnv } from "ydb-sdk";
+import ydbPkg from "ydb-sdk";
+const { Driver, MetadataAuthService, TokenAuthService, TypedValues, getCredentialsFromEnv } = ydbPkg;
 
 const SERIALIZABLE_RW = { serializableReadWrite: {} };
 
@@ -175,15 +176,36 @@ export class YdbProStore {
     this.database = database;
     this.driver = null;
     this.readyPromise = null;
+    this.contextToken = null;
+  }
+
+  setContextToken(token) {
+    if (typeof token === "string" && token.length > 0 && token !== this.contextToken) {
+      this.contextToken = token;
+      if (!process.env.YDB_ACCESS_TOKEN_CREDENTIALS && !process.env.YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS) {
+        // Recreate driver when Cloud Functions rotates the invocation IAM token.
+        const prev = this.driver;
+        this.driver = null;
+        this.readyPromise = null;
+        if (prev) prev.destroy().catch(() => {});
+      }
+    }
   }
 
   async ensureReady() {
     if (!this.readyPromise) {
       this.readyPromise = (async () => {
+        const authService = process.env.YDB_ACCESS_TOKEN_CREDENTIALS
+          ? new TokenAuthService(process.env.YDB_ACCESS_TOKEN_CREDENTIALS)
+          : process.env.YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS
+            ? getCredentialsFromEnv()
+            : this.contextToken
+              ? new TokenAuthService(this.contextToken)
+              : new MetadataAuthService();
         this.driver = new Driver({
           endpoint: this.endpoint,
           database: this.database,
-          authService: getCredentialsFromEnv(),
+          authService,
         });
         const ok = await this.driver.ready(10_000);
         if (!ok) throw new Error("ydb_driver_not_ready");
@@ -487,9 +509,11 @@ function rowsToObjects(resultSet) {
 }
 
 function extractTypedValue(val) {
-  if (!val || val.nullFlagValue !== undefined) return null;
-  if (val.textValue !== undefined) return val.textValue;
-  if (val.int64Value !== undefined) return Number(val.int64Value);
-  if (val.boolValue !== undefined) return val.boolValue;
+  if (!val || (val.nullFlagValue !== undefined && val.nullFlagValue !== null)) return null;
+  if (val.textValue !== undefined && val.textValue !== null) return val.textValue;
+  if (val.int64Value !== undefined && val.int64Value !== null) {
+    return typeof val.int64Value?.toNumber === "function" ? val.int64Value.toNumber() : Number(val.int64Value);
+  }
+  if (val.boolValue !== undefined && val.boolValue !== null) return val.boolValue;
   return null;
 }

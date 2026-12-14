@@ -23,38 +23,41 @@ export function createApp({ store, env = process.env, fetchImpl = globalThis.fet
 
   return async function handleHttpEvent(event, context) {
     try {
+      activeStore.setContextToken?.(context?.token?.access_token);
       const method = String(event?.httpMethod || "GET").toUpperCase();
       const rawUrl = String(event?.url || event?.path || "/");
       const url = new URL(rawUrl.startsWith("http") ? rawUrl : `https://yc.local${rawUrl}`);
+      const routeOverride = event?.queryStringParameters?.route;
+      const pathname = typeof routeOverride === "string" && routeOverride.startsWith("/") ? routeOverride : url.pathname;
       const headers = normalizeHeaders(event?.headers);
       const clientIp = extractClientIp(event, headers);
 
-      if (method === "GET" && url.pathname === "/health") {
+      if (method === "GET" && pathname === "/health") {
         return json({ ok: true, checkoutEnabled: env.PAYMENTS_ENABLED === "true", runtime: "yandex-cloud-functions" });
       }
 
-      if (method === "POST" && url.pathname === "/v1/yookassa/webhook") {
+      if (method === "POST" && pathname === "/v1/yookassa/webhook") {
         if (!(await allowRequest(activeStore, env, clientIp, "yookassa-webhook", 120, 5 * 60_000))) {
           return json({ error: "rate_limited" }, 429);
         }
         return await yookassaWebhook(event, headers, activeStore, env, fetchImpl);
       }
 
-      if (method === "POST" && url.pathname === "/v1/orders") {
+      if (method === "POST" && pathname === "/v1/orders") {
         if (!(await allowRequest(activeStore, env, clientIp, "create-order", 5, 5 * 60_000))) {
           return json({ error: "rate_limited" }, 429);
         }
         return await createOrder(event, headers, activeStore, env, fetchImpl);
       }
 
-      if (method === "POST" && url.pathname === "/v1/restore") {
+      if (method === "POST" && pathname === "/v1/restore") {
         if (!(await allowRequest(activeStore, env, clientIp, "restore", 10, 15 * 60_000))) {
           return json({ error: "rate_limited" }, 429);
         }
         return await restore(event, headers, activeStore, env, fetchImpl);
       }
 
-      const match = url.pathname.match(ORDER_PATH_RE);
+      const match = pathname.match(ORDER_PATH_RE);
       if (match) {
         if (!(await allowRequest(activeStore, env, clientIp, `order-access:${match[1]}`, 120, 5 * 60_000))) {
           return json({ error: "rate_limited" }, 429);

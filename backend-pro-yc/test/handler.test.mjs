@@ -87,10 +87,14 @@ test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 lic
 
   const handler = createApp({ store, env: makeEnv(privateKeyPem), fetchImpl: mockFetch });
 
-  // 1. /health
+  // 1. /health (both direct path and ?route= fallback for direct Cloud Function URL without API Gateway)
   const h = await handler(httpEvent("GET", "/health"));
   assert.equal(h.statusCode, 200);
   assert.equal(JSON.parse(h.body).checkoutEnabled, true);
+
+  const hRoute = await handler({ ...httpEvent("GET", "/"), queryStringParameters: { route: "/health" } });
+  assert.equal(hRoute.statusCode, 200);
+  assert.equal(JSON.parse(hRoute.body).checkoutEnabled, true);
 
   // 2. Create order (base64 event supported)
   const recoveryCode = "A".repeat(32);
