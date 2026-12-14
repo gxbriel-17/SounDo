@@ -161,7 +161,6 @@ object PlayerRepository {
                         controller = player
                         player.addListener(listener)
                         updateState(player)
-                        startTicker()
                         AppLogger.i(TAG, "PLAYER_CONTROLLER_CONNECTED")
                     } catch (e: Exception) {
                         connectedPlayer?.release()
@@ -869,19 +868,22 @@ object PlayerRepository {
     private fun playerCanSeek(player: Player): Boolean =
         player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) && player.isCurrentMediaItemSeekable
 
-    private fun startTicker() {
-        tickerJob?.cancel()
+    private fun ensureTickerRunning() {
+        if (tickerJob?.isActive == true) return
         tickerJob = scope.launch {
             while (true) {
-                val player = controller
-                if (player != null) {
-                    runCatching { updateProgress(player) }
-                    delay(if (isPlaybackActive(player)) 250 else 1000)
-                } else {
-                    delay(1000)
-                }
+                val player = controller ?: break
+                if (!isPlaybackActive(player) && pendingSeek == null) break
+                runCatching { updateProgress(player) }
+                delay(250)
             }
+            tickerJob = null
         }
+    }
+
+    private fun stopTicker() {
+        tickerJob?.cancel()
+        tickerJob = null
     }
 
     private fun updateProgress(player: Player) {
@@ -990,6 +992,11 @@ object PlayerRepository {
                 sleepTimerRemainingSeconds = _state.value.sleepTimerRemainingSeconds,
                 sleepTimerEndOfTrack = sleepTimerEndOfTrack,
             )
+            if (isPlaying || pendingSeek != null) {
+                ensureTickerRunning()
+            } else {
+                stopTicker()
+            }
         }.onFailure {
             AppLogger.w(TAG, "updateState failed safely: ${it.message}")
         }
