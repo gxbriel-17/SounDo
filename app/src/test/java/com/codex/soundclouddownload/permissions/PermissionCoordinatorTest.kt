@@ -1,74 +1,71 @@
 package com.gxbriel.soundo.permissions
 
 import android.Manifest
-import android.os.Build
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PermissionCoordinatorTest {
     @Test
-    fun capabilitiesRequestOnlyTheirRelevantPermissionsAcrossApiLevels() {
-        assertEquals(
-            listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
-            PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION_CODES.N),
-        )
-        assertEquals(
-            listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-            PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION_CODES.P),
-        )
-        assertEquals(
-            listOf(Manifest.permission.READ_EXTERNAL_STORAGE),
-            PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION_CODES.Q),
-        )
-        assertEquals(
-            emptyList<String>(),
-            PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION_CODES.Q),
-        )
-        assertEquals(
-            listOf(Manifest.permission.READ_MEDIA_AUDIO),
-            PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION_CODES.TIRAMISU),
-        )
-        assertEquals(
-            listOf(Manifest.permission.POST_NOTIFICATIONS),
-            PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_NOTIFICATIONS, Build.VERSION_CODES.TIRAMISU),
-        )
-    }
+    fun capabilitiesRequestOnlyTheirRelevantPermissionsAcrossApi24To38() {
+        for (sdk in 24..38) {
+            val expectedAudio = if (sdk >= 33) {
+                listOf(Manifest.permission.READ_MEDIA_AUDIO)
+            } else {
+                listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            val expectedStorage = if (sdk < 29) {
+                listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                emptyList()
+            }
+            val expectedNotif = if (sdk >= 33) {
+                listOf(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                emptyList()
+            }
 
-    @Test
-    fun appOwnedMediaStoreDownloadsDoNotRequireBroadStoragePermission() {
-        listOf(
-            Build.VERSION_CODES.Q,
-            Build.VERSION_CODES.R,
-            Build.VERSION_CODES.S,
-            Build.VERSION_CODES.TIRAMISU,
-            Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-            Build.VERSION_CODES.VANILLA_ICE_CREAM,
-        ).forEach { sdk ->
-            assertTrue(
-                "App-owned MediaStore writes must not request broad storage on API $sdk",
-                PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, sdk).isEmpty(),
-            )
+            assertEquals("AUDIO_LIBRARY mismatch at API $sdk", expectedAudio, PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, sdk))
+            assertEquals("DOWNLOAD_STORAGE mismatch at API $sdk", expectedStorage, PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, sdk))
+            assertEquals("DOWNLOAD_NOTIFICATIONS mismatch at API $sdk", expectedNotif, PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_NOTIFICATIONS, sdk))
+
+            val allForSdk = PermissionCapability.values().flatMap { PermissionCoordinator.permissionsFor(it, sdk) }
+            assertFalse("Must never request CAMERA at API $sdk", Manifest.permission.CAMERA in allForSdk)
+            assertFalse("Must never request RECORD_AUDIO at API $sdk", Manifest.permission.RECORD_AUDIO in allForSdk)
+            assertFalse("Must never request ACCESS_COARSE_LOCATION at API $sdk", Manifest.permission.ACCESS_COARSE_LOCATION in allForSdk)
+            assertFalse("Must never request ACCESS_FINE_LOCATION at API $sdk", Manifest.permission.ACCESS_FINE_LOCATION in allForSdk)
+            assertFalse("Must never request MANAGE_EXTERNAL_STORAGE at API $sdk", "android.permission.MANAGE_EXTERNAL_STORAGE" in allForSdk)
+            assertFalse("Must never request READ_MEDIA_VISUAL_USER_SELECTED at API $sdk", "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" in allForSdk)
         }
-        assertEquals(
-            listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-            PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION_CODES.P),
-        )
     }
 
     @Test
-    fun denialPolicyDoesNotAssumeFirstDenialIsPermanent() {
-        assertEquals(PermissionDecision.REQUEST, PermissionCoordinator.requestDecision(false, 0, false))
-        assertEquals(PermissionDecision.SHOW_RATIONALE, PermissionCoordinator.requestDecision(false, 1, true))
-        assertEquals(PermissionDecision.SHOW_RATIONALE, PermissionCoordinator.requestDecision(false, 1, false))
-        assertEquals(PermissionDecision.OPEN_SETTINGS, PermissionCoordinator.requestDecision(false, 2, false))
-        assertEquals(PermissionDecision.GRANTED, PermissionCoordinator.requestDecision(true, 4, false))
+    fun stateTransitionsCoverRequestDenialRationaleOpenSettingsGrantAndNotRequired() {
+        assertEquals(PermissionDecision.NOT_REQUIRED, PermissionCoordinator.requestDecision(granted = false, confirmedDenials = 0, shouldShowRationale = false, required = false))
+        assertEquals(PermissionDecision.GRANTED, PermissionCoordinator.requestDecision(granted = true, confirmedDenials = 3, shouldShowRationale = false))
+        assertEquals(PermissionDecision.REQUEST, PermissionCoordinator.requestDecision(granted = false, confirmedDenials = 0, shouldShowRationale = false))
+        assertEquals(PermissionDecision.SHOW_RATIONALE, PermissionCoordinator.requestDecision(granted = false, confirmedDenials = 1, shouldShowRationale = true))
+        assertEquals(PermissionDecision.DENIED, PermissionCoordinator.requestDecision(granted = false, confirmedDenials = 1, shouldShowRationale = false))
+        assertEquals(PermissionDecision.SHOW_RATIONALE, PermissionCoordinator.requestDecision(granted = false, confirmedDenials = 2, shouldShowRationale = true))
+        assertEquals(PermissionDecision.OPEN_SETTINGS, PermissionCoordinator.requestDecision(granted = false, confirmedDenials = 2, shouldShowRationale = false))
     }
+
     @Test
-    fun opensNotificationSettingsWhenRuntimeGrantExistsButNotificationsAreDisabled() {
+    fun notificationStateDistinguishesRuntimeGrantFromAppAndChannelSettings() {
+        val allEnabled = NotificationPermissionState(runtimeGranted = true, appNotificationsEnabled = true, downloadChannelEnabled = true)
+        val channelOff = NotificationPermissionState(runtimeGranted = true, appNotificationsEnabled = true, downloadChannelEnabled = false)
+        val appOff = NotificationPermissionState(runtimeGranted = true, appNotificationsEnabled = false, downloadChannelEnabled = true)
+        val runtimeDenied = NotificationPermissionState(runtimeGranted = false, appNotificationsEnabled = true, downloadChannelEnabled = true)
+
+        assertTrue(allEnabled.fullyEnabled)
+        assertFalse(channelOff.fullyEnabled)
+        assertTrue(channelOff.runtimeGranted)
+        assertFalse(appOff.fullyEnabled)
+        assertFalse(runtimeDenied.fullyEnabled)
+
         assertTrue(PermissionCoordinator.shouldOpenNotificationSettings(runtimePermissionSatisfied = true, notificationsEnabled = false))
-        assertTrue(!PermissionCoordinator.shouldOpenNotificationSettings(runtimePermissionSatisfied = true, notificationsEnabled = true))
-        assertTrue(!PermissionCoordinator.shouldOpenNotificationSettings(runtimePermissionSatisfied = false, notificationsEnabled = false))
+        assertFalse(PermissionCoordinator.shouldOpenNotificationSettings(runtimePermissionSatisfied = true, notificationsEnabled = true))
+        assertFalse(PermissionCoordinator.shouldOpenNotificationSettings(runtimePermissionSatisfied = false, notificationsEnabled = false))
     }
-
 }
