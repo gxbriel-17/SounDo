@@ -8,8 +8,6 @@ import android.os.Build
 import android.os.Trace
 import com.gxbriel.soundo.playback.PlayableTrack
 import com.gxbriel.soundo.playback.PlayerRepository
-import com.gxbriel.soundo.permissions.PermissionCapability
-import com.gxbriel.soundo.permissions.PermissionCoordinator
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -49,14 +47,7 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
     }
 
     private fun prepareBenchmark(context: Context) {
-        // Avoid first-run permission UI in this playback-only scenario. The package remains
-        // denied access to shared audio; this records only an attempt in its private prefs.
-        PermissionCoordinator.recordRequest(
-            context,
-            PermissionCapability.values()
-                .flatMap { capability -> PermissionCoordinator.permissionsFor(capability, Build.VERSION.SDK_INT) }
-                .distinct(),
-        )
+        // The playback-only benchmark must not synthesize permission history.
         check(
             context.getSharedPreferences(BENCHMARK_PREFERENCES, Context.MODE_PRIVATE)
                 .edit()
