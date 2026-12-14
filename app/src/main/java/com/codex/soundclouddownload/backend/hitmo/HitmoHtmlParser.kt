@@ -19,7 +19,7 @@ object HitmoHtmlParser {
     )
 
     private val GENERIC_DOWNLOAD_LINK_REGEX = Regex(
-        """<a\s+[^>]*class="[^"]*track__download-btn[^"]*"[^>]*href="([^"]+)"""",
+        """<a\b(?=[^>]*\bclass="[^"]*track__download-btn[^"]*")(?=[^>]*\bhref="([^"]+)")[^>]*>""",
         RegexOption.IGNORE_CASE
     )
 
