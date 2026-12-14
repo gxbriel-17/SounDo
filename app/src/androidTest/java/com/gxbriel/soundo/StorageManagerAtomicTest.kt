@@ -20,7 +20,9 @@ class StorageManagerAtomicTest {
         runBlocking {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val temp = File(context.cacheDir, "atomic-race-${System.nanoTime()}.mp3")
-            temp.writeBytes(ByteArray(64 * 1024) { (it % 251).toByte() })
+            InstrumentationRegistry.getInstrumentation().context.assets.open("qa-silent-30s.mp3").use { input ->
+                temp.outputStream().use(input::copyTo)
+            }
 
             val fileName = "Codex Atomic Race - Unique Track.mp3"
             val results = try {
@@ -33,6 +35,7 @@ class StorageManagerAtomicTest {
                             mimeType = "audio/mpeg",
                             artist = "Codex Atomic Race",
                             title = "Unique Track",
+                            durationMs = 30_000L,
                             sourceTrackId = "atomic-race-track",
                         )
                     }
