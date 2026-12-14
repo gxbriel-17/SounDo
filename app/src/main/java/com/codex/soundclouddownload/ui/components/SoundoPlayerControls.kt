@@ -79,6 +79,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -410,6 +411,13 @@ private fun SoundoPlayerTimeline(
 
     val showWaveform = waveformPeaks != null && !waveformPeaks.isEmpty && dragMode != SeekInputMode.SLIDER
 
+    androidx.compose.runtime.LaunchedEffect(expectedMediaId, expectedMediaUri, expectedMediaItemIndex, canSeek) {
+        if (!canSeek) dragMode = null
+    }
+    androidx.compose.runtime.DisposableEffect(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) {
+        onDispose { dragMode = null }
+    }
+
     if (showWaveform) {
         Box(
             modifier = Modifier
@@ -417,7 +425,10 @@ private fun SoundoPlayerTimeline(
                 .height(72.dp)
                 .semantics {
                     contentDescription = seekLabel
-                    if (duration > 0L) progressBarRangeInfo = ProgressBarRangeInfo(displayedRatio, 0f..1f)
+                    if (duration > 0L) {
+                        stateDescription = "${playerTime(displayedPosition)} / ${playerTime(duration)}"
+                        progressBarRangeInfo = ProgressBarRangeInfo(displayedRatio, 0f..1f)
+                    }
                     if (canSeek) {
                         setProgress { target ->
                             val clamped = target.coerceIn(0f, 1f)

@@ -2,6 +2,8 @@ package com.gxbriel.soundo
 
 import android.net.Uri
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -9,8 +11,13 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.cancel
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.moveTo
+import androidx.compose.ui.test.up
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.gxbriel.soundo.playback.PlayableTrack
@@ -91,6 +98,90 @@ class PlayerSeekGestureRegressionTest {
             }
             assertPositionNear(42_000L)
             delay(1_500L)
+
+            // Accessibility SetProgress + StateDescription on waveform seekbar.
+            val seekNode = compose.onNodeWithTag("player_seek").fetchSemanticsNode()
+            assertTrue(
+                "Waveform must expose ProgressBarRangeInfo",
+                SemanticsProperties.ProgressBarRangeInfo in seekNode.config,
+            )
+            val stateDesc = seekNode.config[SemanticsProperties.StateDescription]
+            assertTrue("Expected position / duration stateDescription, got '$stateDesc'", stateDesc.contains("/"))
+            compose.onNodeWithTag("player_seek").performSemanticsAction(SemanticsActions.SetProgress) { action ->
+                action(40_000f / DURATION_MS.toFloat())
+            }
+            assertPositionNear(40_000L)
+            delay(1_500L)
+        } finally {
+            compose.runOnIdle { PlayerRepository.clearQueue(context) }
+            audio.delete()
+        }
+    }
+
+    @Test
+    fun waveformCancelAndTrackSwitchMidDragDoNotSeekStaleItem() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val audio = createMarkedWav(File(context.cacheDir, "seek-cancel-markers.wav"))
+        val first = PlayableTrack("seek-cancel-1", "First marker", "SounDo", Uri.fromFile(audio), durationMs = DURATION_MS, bytes = audio.length())
+        val second = PlayableTrack("seek-cancel-2", "Second marker", "SounDo", Uri.fromFile(audio), durationMs = DURATION_MS, bytes = audio.length())
+
+        try {
+            compose.waitForIdle()
+            compose.runOnIdle { PlayerRepository.playQueue(context, listOf(first, second)) }
+            compose.waitUntil(15_000L) {
+                PlayerRepository.state.value.currentTrack?.id == first.id && PlayerRepository.state.value.isPlaying
+            }
+
+            compose.waitUntil(15_000L) {
+                runCatching {
+                    compose.onAllNodesWithTag("mini_player").fetchSemanticsNodes().isNotEmpty()
+                }.getOrDefault(false)
+            }
+            compose.onNodeWithTag("mini_player").assertIsDisplayed().performClick()
+            compose.waitUntil(15_000L) {
+                runCatching {
+                    compose.onAllNodesWithTag("player_waveform", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }.getOrDefault(false)
+            }
+            val waveform = compose.onNodeWithTag("player_waveform", useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed()
+            val width = waveform.fetchSemanticsNode().size.width.toFloat()
+
+            // 1. ACTION_CANCEL during drag must not commit the dragged target (48s).
+            waveform.performTouchInput {
+                down(Offset(width * 0.1f, centerY))
+                moveTo(Offset(width * 0.8f, centerY))
+                cancel()
+            }
+            delay(500L)
+            val afterCancelPos = PlayerRepository.playerProgressState.value.positionMs
+            assertTrue("Cancelled drag must not seek to 48s, got $afterCancelPos", afterCancelPos < 15_000L)
+
+            // 2. Switching track mid-drag must not seek the new track to the previous drag target.
+            waveform.performTouchInput {
+                down(Offset(width * 0.1f, centerY))
+                moveTo(Offset(width * 0.8f, centerY))
+            }
+            compose.runOnIdle { PlayerRepository.next() }
+            compose.waitUntil(5_000L) { PlayerRepository.state.value.currentTrack?.id == second.id }
+            waveform.performTouchInput { up() }
+            delay(800L)
+            val secondPos = PlayerRepository.playerProgressState.value.positionMs
+            assertTrue("Mid-drag track switch must not seek second track to 48s, got $secondPos", secondPos < 10_000L)
+
+            // 3. Dragging past the right edge clamps safely near the end without crashing.
+            waveform.performTouchInput {
+                swipe(
+                    start = Offset(width * 0.5f, centerY),
+                    end = Offset(width * 1.25f, centerY),
+                    durationMillis = 250,
+                )
+            }
+            compose.waitUntil(5_000L) {
+                val p = PlayerRepository.playerProgressState.value
+                p.mediaId == second.id && (p.positionMs >= 55_000L || !PlayerRepository.state.value.isPlaying)
+            }
         } finally {
             compose.runOnIdle { PlayerRepository.clearQueue(context) }
             audio.delete()
