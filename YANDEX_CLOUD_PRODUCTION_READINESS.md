@@ -21,7 +21,7 @@
 - `backend-pro-yc`: `npm ci --ignore-scripts`, `npm test` — **6/6 PASS**; `npm run build:function`, `node --check deploy/index.js`, локальный smoke bundle `/health` — **PASS**. Smoke не является проверкой развернутого endpoint.
 - `backend-pro-worker`: `npm test` — **8/8 PASS**, `npm run typecheck` — **PASS**.
 - Android: `:app:testDebugUnitTest` и `:app:assembleBenchmark` — **PASS**; Android source не менялся этим изменением.
-- PR #170 GitHub Actions: run `49380860381`, job `build-and-test` завершился за 2 секунды с `steps: []`; лога нет. Это не результат тестирования и не зелёный CI. У аккаунта GitHub ранее отображалось ограничение платежей/spending limit; восстановить запуск может владелец аккаунта. CI всё ещё требуется.
+- PR #170 GitHub Actions: последний run `49386840006`; `backend-tests` и `build-and-test` завершились за 2–3 секунды с `steps: []`; логов нет. Это не результат тестирования и не зелёный CI. Ранее в аккаунте GitHub отображалось ограничение платежей/spending limit; причина для этого run по логам недоступна. CI всё ещё требуется.
 - Ранее владелец сообщил об успешном YDB integration и проверках с `OUKITELS11526013` на старой версии тестовой функции. Эти исторические результаты не подтверждают новую сборку/миграцию и здесь не повторялись.
 
 ## Развёрнутое окружение и ограничения доказательств
