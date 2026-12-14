@@ -5,8 +5,13 @@ import com.gxbriel.soundo.ads.AdManager
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.SavePaymentMethod
+import java.math.BigDecimal
+import java.util.Currency
 
 class ProEntitlementRepositoryTest {
 
@@ -56,5 +61,23 @@ class ProEntitlementRepositoryTest {
             ProEntitlementRepository.clearNotice()
             assertEquals(error, ProEntitlementRepository.status.value)
         }
+    }
+
+    @Test
+    fun `buildPaymentParameters excludes YOO_MONEY when authCenterClientId is absent`() {
+        val params = ProEntitlementRepository.buildPaymentParameters(
+            title = "СаунДо PRO",
+            subtitle = "Разовая покупка",
+            clientApplicationKey = "test_client_key",
+            shopId = "1536972",
+        )
+        assertEquals(BigDecimal("99.00"), params.amount.value)
+        assertEquals(Currency.getInstance("RUB"), params.amount.currency)
+        assertEquals(SavePaymentMethod.OFF, params.savePaymentMethod)
+        assertNull(params.authCenterClientId)
+        assertFalse(params.paymentMethodTypes.contains(PaymentMethodType.YOO_MONEY))
+        assertTrue(params.paymentMethodTypes.contains(PaymentMethodType.BANK_CARD))
+        assertTrue(params.paymentMethodTypes.contains(PaymentMethodType.SBP))
+        assertTrue(params.paymentMethodTypes.contains(PaymentMethodType.SBERBANK))
     }
 }
