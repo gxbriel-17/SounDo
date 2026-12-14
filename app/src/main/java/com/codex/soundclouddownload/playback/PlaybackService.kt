@@ -1,42 +1,39 @@
 package com.gxbriel.soundo.playback
 
 import android.app.PendingIntent
-import android.app.Notification
 import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.IntentFilter
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.LruCache
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.session.CommandButton
-import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.MediaNotification
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import androidx.core.content.ContextCompat
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.ListeningExecutorService
+import com.google.common.util.concurrent.MoreExecutors
 import com.gxbriel.soundo.MainActivity
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.network.SoundoNetworkDispatcher
-import com.google.common.collect.ImmutableList
-import java.net.HttpURLConnection
-import java.net.InetSocketAddress
-import java.net.Proxy
-import java.net.URL
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.FutureTask
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -53,7 +50,7 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private lateinit var notificationArtworkProvider: ArtworkMediaNotificationProvider
+    private lateinit var sessionBitmapLoader: SoundoSessionBitmapLoader
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: android.content.Intent?) {
             if (intent?.action != android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
@@ -68,8 +65,8 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         // Media3's delegate resolves NotificationManager in its constructor; the Service must be attached first.
-        notificationArtworkProvider = ArtworkMediaNotificationProvider(this)
-        setMediaNotificationProvider(notificationArtworkProvider)
+        setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
+        sessionBitmapLoader = SoundoSessionBitmapLoader(this)
         val dataSourceFactory = com.gxbriel.soundo.network.SoundoNetworkDispatcher.createMediaDataSourceFactory(this)
         val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(this).apply {
             setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
@@ -103,6 +100,7 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setId("soundcloud_archive_playback")
             .setSessionActivity(sessionActivity)
+            .setBitmapLoader(sessionBitmapLoader)
             .build()
         ContextCompat.registerReceiver(
             this,
@@ -139,7 +137,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        if (::notificationArtworkProvider.isInitialized) notificationArtworkProvider.close()
+        if (::sessionBitmapLoader.isInitialized) sessionBitmapLoader.close()
         runCatching { unregisterReceiver(noisyReceiver) }
         mediaSession?.run {
             val checkpoint = PlayerRepository.onServiceStopping(player)
@@ -179,164 +177,87 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private class ArtworkMediaNotificationProvider(
+    /** Single shared BitmapLoader for MediaSessionLegacyStub and DefaultMediaNotificationProvider. */
+    private class SoundoSessionBitmapLoader(
         private val context: Context,
-    ) : MediaNotification.Provider {
+    ) : BitmapLoader {
         private companion object {
             const val NOTIFICATION_ARTWORK_MAX_SIDE = 512
             const val MAX_COMPRESSED_ARTWORK_BYTES = 16 * 1024 * 1024
             const val ARTWORK_CACHE_BYTES = 8 * 1024 * 1024
         }
 
-        private data class ArtworkKey(
-            val mediaId: String,
-            val uri: String?,
-            val artworkDataIdentity: Int,
-            val artworkDataSize: Int,
-            val maxSide: Int,
-        )
-
-        private val delegate = DefaultMediaNotificationProvider(context)
-        private val artworkCache = object : LruCache<ArtworkKey, Bitmap>(ARTWORK_CACHE_BYTES) {
-            override fun sizeOf(key: ArtworkKey, value: Bitmap): Int = value.allocationByteCount
+        private val artworkCache = object : LruCache<String, Bitmap>(ARTWORK_CACHE_BYTES) {
+            override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
         }
         private val artworkLock = Any()
-        private val artworkLoading = mutableMapOf<ArtworkKey, FutureTask<Unit>>()
+        private val inFlight = mutableMapOf<String, ListenableFuture<Bitmap>>()
         private val active = AtomicBoolean(true)
-        private val artworkExecutor = ThreadPoolExecutor(
-            1,
-            1,
-            0L,
-            TimeUnit.MILLISECONDS,
-            ArrayBlockingQueue(1),
-            { runnable -> Thread(runnable, "soundo-notification-artwork").apply { isDaemon = true } },
-            ThreadPoolExecutor.AbortPolicy(),
+        private val executor: ListeningExecutorService = MoreExecutors.listeningDecorator(
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "soundo-session-artwork").apply { isDaemon = true }
+            },
         )
 
-        private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        override fun supportsMimeType(mimeType: String): Boolean =
+            mimeType.startsWith("image/", ignoreCase = true)
 
-        override fun createNotification(
-            mediaSession: MediaSession,
-            customLayout: ImmutableList<CommandButton>,
-            actionFactory: MediaNotification.ActionFactory,
-            callback: MediaNotification.Provider.Callback,
-        ): MediaNotification {
-            val mediaNotification = delegate.createNotification(mediaSession, customLayout, actionFactory, callback)
-            val mediaItem = mediaSession.player.currentMediaItem ?: return mediaNotification
-            val metadata = mediaItem.mediaMetadata
-            val artwork = cachedOrLoadArtwork(
-                mediaId = mediaItem.mediaId,
-                rawUri = metadata.artworkUri?.toString(),
-                artworkData = metadata.artworkData,
-                mediaSession = mediaSession,
-                customLayout = customLayout,
-                actionFactory = actionFactory,
-                callback = callback,
-            )
-            if (artwork != null) {
-                val notification = Notification.Builder
-                    .recoverBuilder(context, mediaNotification.notification)
-                    .setLargeIcon(artwork)
-                    .build()
-                AppLogger.i(TAG, "MEDIA_NOTIFICATION_ARTWORK_READY")
-                return MediaNotification(mediaNotification.notificationId, notification)
-            } else {
-                AppLogger.w(TAG, "MEDIA_NOTIFICATION_ARTWORK_MISSING")
+        override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
+            val key = "bytes:${data.size}:${data.contentHashCode()}"
+            return loadOrCoalesce(key) {
+                decodeArtwork(data) ?: throw IllegalStateException("Artwork decode returned null")
             }
-            return mediaNotification
+        }
+
+        override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+            val rawUri = uri.toString()
+            val key = "uri:$rawUri"
+            return loadOrCoalesce(key) {
+                loadArtwork(rawUri) ?: throw IllegalStateException("Artwork load returned null")
+            }
+        }
+
+        private fun loadOrCoalesce(key: String, loader: () -> Bitmap): ListenableFuture<Bitmap> {
+            synchronized(artworkLock) {
+                if (!active.get()) {
+                    return Futures.immediateFailedFuture(IllegalStateException("BitmapLoader closed"))
+                }
+                artworkCache.get(key)?.let { cached ->
+                    return Futures.immediateFuture(cached)
+                }
+                inFlight[key]?.let { existing ->
+                    return existing
+                }
+                val future = executor.submit<Bitmap> {
+                    try {
+                        val bitmap = loader()
+                        synchronized(artworkLock) {
+                            if (active.get() && !Thread.currentThread().isInterrupted) {
+                                artworkCache.put(key, bitmap)
+                            }
+                        }
+                        AppLogger.i(TAG, "MEDIA_NOTIFICATION_ARTWORK_READY")
+                        bitmap
+                    } finally {
+                        synchronized(artworkLock) {
+                            inFlight.remove(key)
+                        }
+                    }
+                }
+                inFlight[key] = future
+                return future
+            }
         }
 
         fun close() {
             if (!active.compareAndSet(true, false)) return
             synchronized(artworkLock) {
-                artworkLoading.values.forEach { it.cancel(true) }
-                artworkLoading.clear()
+                inFlight.values.forEach { it.cancel(true) }
+                inFlight.clear()
                 artworkCache.evictAll()
             }
-            artworkExecutor.shutdownNow()
-            mainHandler.removeCallbacksAndMessages(null)
+            executor.shutdownNow()
         }
-
-        override fun handleCustomCommand(
-            session: MediaSession,
-            action: String,
-            extras: android.os.Bundle,
-        ): Boolean = delegate.handleCustomCommand(session, action, extras)
-
-        private fun cachedOrLoadArtwork(
-            mediaId: String,
-            rawUri: String?,
-            artworkData: ByteArray?,
-            mediaSession: MediaSession,
-            customLayout: ImmutableList<CommandButton>,
-            actionFactory: MediaNotification.ActionFactory,
-            callback: MediaNotification.Provider.Callback,
-        ): Bitmap? {
-            if (rawUri.isNullOrBlank() && artworkData == null) return null
-            val key = artworkKey(mediaId, rawUri, artworkData)
-            synchronized(artworkLock) {
-                if (!active.get()) return null
-                artworkCache.get(key)?.let { return it }
-                artworkLoading.entries.toList().forEach { (pendingKey, task) ->
-                    if (pendingKey != key) {
-                        artworkLoading.remove(pendingKey)
-                        task.cancel(true)
-                    }
-                }
-                artworkExecutor.purge()
-                if (artworkLoading.containsKey(key)) return null
-                lateinit var task: FutureTask<Unit>
-                task = FutureTask {
-                    try {
-                        val bitmap = if (artworkData != null) decodeArtwork(artworkData) else loadArtwork(rawUri.orEmpty())
-                        val cached = bitmap != null && synchronized(artworkLock) {
-                            if (!active.get() || Thread.currentThread().isInterrupted) {
-                                false
-                            } else {
-                                artworkCache.put(key, bitmap)
-                                true
-                            }
-                        }
-                        if (cached) {
-                            mainHandler.post {
-                                if (isCurrentArtwork(mediaSession, key)) {
-                                    callback.onNotificationChanged(
-                                        createNotification(mediaSession, customLayout, actionFactory, callback),
-                                    )
-                                }
-                            }
-                        }
-                    } finally {
-                        synchronized(artworkLock) {
-                            if (artworkLoading[key] === task) artworkLoading.remove(key)
-                        }
-                    }
-                    Unit
-                }
-                artworkLoading[key] = task
-                try {
-                    artworkExecutor.execute(task)
-                } catch (_: RejectedExecutionException) {
-                    artworkLoading.remove(key, task)
-                }
-            }
-            return null
-        }
-
-        private fun isCurrentArtwork(mediaSession: MediaSession, expected: ArtworkKey): Boolean {
-            if (!active.get()) return false
-            val mediaItem = mediaSession.player.currentMediaItem ?: return false
-            val metadata = mediaItem.mediaMetadata
-            return artworkKey(mediaItem.mediaId, metadata.artworkUri?.toString(), metadata.artworkData) == expected
-        }
-
-        private fun artworkKey(mediaId: String, uri: String?, data: ByteArray?): ArtworkKey = ArtworkKey(
-            mediaId = mediaId,
-            uri = uri,
-            artworkDataIdentity = data?.let(System::identityHashCode) ?: 0,
-            artworkDataSize = data?.size ?: 0,
-            maxSide = NOTIFICATION_ARTWORK_MAX_SIDE,
-        )
 
         private fun loadArtwork(rawUri: String): Bitmap? = runCatching {
             val bytes = when {
@@ -355,12 +276,12 @@ class PlaybackService : MediaSessionService() {
                     }
                 }
                 rawUri.startsWith("file://") -> {
-                    val file = java.io.File(rawUri.removePrefix("file://"))
+                    val file = File(rawUri.removePrefix("file://"))
                     if (file.exists() && file.length() in 1..MAX_COMPRESSED_ARTWORK_BYTES.toLong()) {
                         file.inputStream().use(::readArtworkBytes)
                     } else null
                 }
-                rawUri.startsWith("content://") -> context.contentResolver.openInputStream(android.net.Uri.parse(rawUri))
+                rawUri.startsWith("content://") -> context.contentResolver.openInputStream(Uri.parse(rawUri))
                     ?.use(::readArtworkBytes)
                 else -> null
             } ?: return null
@@ -404,11 +325,10 @@ class PlaybackService : MediaSessionService() {
                 .replace("-original.jpg", "-t500x500.jpg")
                 .replace("-original.png", "-t500x500.png")
 
-
         private fun Bitmap.scaledForNotification(): Bitmap {
             val maxSide = maxOf(width, height)
-            if (maxSide <= 512) return this
-            val scale = 512f / maxSide
+            if (maxSide <= NOTIFICATION_ARTWORK_MAX_SIDE) return this
+            val scale = NOTIFICATION_ARTWORK_MAX_SIDE.toFloat() / maxSide
             return Bitmap.createScaledBitmap(
                 this,
                 (width * scale).roundToInt().coerceAtLeast(1),
