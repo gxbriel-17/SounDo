@@ -1,45 +1,63 @@
 param(
-    [string]$FunctionName = "soundo-pro-yc-test",
+    [Parameter(Mandatory = $true)][string]$TargetCloudId,
+    [Parameter(Mandatory = $true)][string]$TargetFolderId,
+    [Parameter(Mandatory = $true)][string]$FunctionName,
+    [Parameter(Mandatory = $true)][string]$ServiceAccountId,
+    [Parameter(Mandatory = $true)][string]$YdbEndpoint,
+    [Parameter(Mandatory = $true)][string]$YdbDatabase,
     [string]$Runtime = "nodejs22",
     [string]$Memory = "256m",
     [string]$ExecutionTimeout = "15s",
-    [string]$ServiceAccountId = "aje2g4q3bb3mkdtc9kab",
-    [string]$YdbEndpoint = "grpcs://ydb.serverless.yandexcloud.net:2135",
-    [string]$YdbDatabase = "/ru-central1/b1g30o5bjql2fllmjpng/etn348c95q1gqj2v3bak",
     [switch]$DryRun
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $backendDir = Join-Path $repoRoot "backend-pro-yc"
-$stage = Join-Path $env:TEMP ("soundo-yc-pkg-" + [guid]::NewGuid().ToString("N"))
 $zipPath = Join-Path $env:TEMP ("soundo-yc-pkg-" + [guid]::NewGuid().ToString("N") + ".zip")
 
 try {
-    New-Item -ItemType Directory -Path $stage | Out-Null
-    Copy-Item (Join-Path $backendDir "index.js") $stage
-    Copy-Item (Join-Path $backendDir "package.json") $stage
-    Copy-Item (Join-Path $backendDir "package-lock.json") $stage
-    Copy-Item -Recurse (Join-Path $backendDir "src") (Join-Path $stage "src")
+    $activeCloud = (& yc config get cloud-id).Trim()
+    if ($LASTEXITCODE -ne 0 -or $activeCloud -ne $TargetCloudId) {
+        throw "Refusing deployment: active yc cloud '$activeCloud' does not match required TargetCloudId '$TargetCloudId'."
+    }
+    $activeFolder = (& yc config get folder-id).Trim()
+    if ($LASTEXITCODE -ne 0 -or $activeFolder -ne $TargetFolderId) {
+        throw "Refusing deployment: active yc folder '$activeFolder' does not match required TargetFolderId '$TargetFolderId'."
+    }
+
+    Push-Location $backendDir
+    try {
+        & npm run build:function
+        if ($LASTEXITCODE -ne 0) { throw "Function bundle build failed." }
+    } finally {
+        Pop-Location
+    }
+
+    $deployDir = Join-Path $backendDir "deploy"
+    if (-not (Test-Path (Join-Path $deployDir "index.js")) -or -not (Test-Path (Join-Path $deployDir "package.json"))) {
+        throw "Bundled function output is incomplete."
+    }
 
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
-        Get-ChildItem -Path $stage -Recurse -File | ForEach-Object {
-            $rel = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
-            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        Get-ChildItem -Path $deployDir -File | ForEach-Object {
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $_.Name, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
         }
     } finally {
         $zip.Dispose()
     }
+
     $sizeBytes = (Get-Item $zipPath).Length
-    Write-Output "Package size: $sizeBytes bytes ($([math]::Round($sizeBytes / 1024, 2)) KB)"
+    Write-Output "Target cloud: $TargetCloudId; folder: $TargetFolderId; function: $FunctionName"
+    Write-Output "Bundled package size: $sizeBytes bytes"
     if ($sizeBytes -gt 3500000) {
-        throw "Package exceeds Yandex Cloud Functions 3.5 MB direct upload limit ($sizeBytes bytes)"
+        throw "Package exceeds Yandex Cloud Functions 3.5 MB direct upload limit ($sizeBytes bytes)."
     }
     if ($DryRun) {
-        Write-Output "DryRun=true: skipping yc serverless function version create."
+        Write-Output "DryRun=true: package validated; skipping function version creation."
         return
     }
 
@@ -53,7 +71,7 @@ try {
         --source-path $zipPath `
         --environment "YDB_ENDPOINT=$YdbEndpoint,YDB_DATABASE=$YdbDatabase,PAYMENTS_ENABLED=false,YOOKASSA_EXPECT_TEST=true,YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED=true" `
         --format json
+    if ($LASTEXITCODE -ne 0) { throw "Yandex Cloud Function version creation failed." }
 } finally {
-    Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
     Remove-Item -Force $zipPath -ErrorAction SilentlyContinue
 }

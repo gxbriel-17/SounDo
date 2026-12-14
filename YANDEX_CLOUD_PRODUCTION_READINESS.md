@@ -1,116 +1,66 @@
-# Yandex Cloud Production Readiness — SounDo PRO
+# SounDo PRO — Yandex Cloud production readiness
 
-Дата: 2026-12-14  
-Репозиторий: `gxbriel-17/SounDo` (ветка PR #170 `codex/yandex-cloud-preparation`, Issue #42).
+Дата проверки: 2026-12-14. Репозиторий `gxbriel-17/SounDo`; PR [#170](https://github.com/gxbriel-17/SounDo/pull/170), Issue [#42](https://github.com/gxbriel-17/SounDo/issues/42).
 
-> **Статус:** Тестовый backend развёрнут и проверен. Production-переключение и `PAYMENTS_ENABLED="true"` **не выполнялись** и ожидают отдельного разрешения владельца. Действующий Cloudflare Worker (`soundo-pro-yookassa`) и Android `PRO_BACKEND_URL` не изменялись и сохранены как резерв/откат.
+## Решение и статус
 
----
+**Production не готов к переключению.** `PAYMENTS_ENABLED` остаётся `false`; Android `PRO_BACKEND_URL`, Cloudflare Worker, D1 и webhook не менялись. Cloudflare остаётся кандидатом для быстрого отката. Реальные платежи не выполнялись.
 
-## 1. Что реализовано
+Реализация адаптера/упаковки и локальные проверки готовы. Развёртывание новой версии, применение миграции YDB, интеграционная проверка текущего кода с YDB и sandbox YooKassa здесь не подтверждены. Причина: заявленная цель (`cloud-drizzle-592/default`) не совпадает с ранее инвентаризированным стендом `soundo-cloud/default`; в `cloud-drizzle-592/default` были обнаружены только `soundo-deployer`, без YDB и Cloud Function, а связь биллинга с этим облаком не подтверждена. Не направлять автоматический deploy в другое облако.
 
-- **`backend-pro-yc/`** — Node.js 22 serverless-реализация SounDo PRO API с полным сохранением логики `backend-pro-worker`:
-  - `index.js` — ESM entrypoint (`export { handler } from "./src/handler.mjs"`).
-  - `src/handler.mjs` — HTTP-обработчик Cloud Functions (`GET /health`, `POST /v1/orders`, `GET /v1/orders/:id`, `POST /v1/orders/:id/payment`, `POST /v1/restore`, `POST /v1/yookassa/webhook`), поддержка прямых URL Cloud Functions через `?route=...` и стандартных путей `/v1/...`.
-  - `src/ydb-store.mjs` — `YdbProStore` (YDB Serverless + сериализуемые транзакции + `context.token.access_token`) и `InMemoryProStore` для детерминированных тестов.
-  - `src/payment-validation.mjs` — серверная валидация суммы `99.00 RUB`, SKU `soundo_pro_lifetime`, `order_id`, `test/live`, проверка полных/частичных возвратов.
-  - `src/license.mjs` — подпись RS256-лицензий (`webcrypto.subtle`).
-  - `schema/0001_initial.yql` — схема YDB (`pro_orders`, `pro_payment_attempts`, `pro_active_attempts`, `pro_request_limits`).
-  - `.ycignore` — исключение `node_modules/`, `test/`, `schema/`, `README.md` из пакета деплоя.
-- **`tools/yandex-cloud/deploy-pro-yc.ps1`** — воспроизводимая упаковка в POSIX-ZIP (`16 773` байта / `16.77 KB`, без `node_modules/` и без Object Storage) с проверкой лимита `3.5 MB` и деплоем в Cloud Functions.
+## Код и упаковка
 
----
+- `backend-pro-yc/` содержит HTTP API, YooKassa server-side payment/status/refund reconciliation, RS256 license, восстановление заказа и YDB store.
+- Добавлен bundler `npm run build:function`: CJS bundle **2,824,009 байт**; проверенный ZIP — **556,665 байт**, ниже лимита прямой загрузки 3.5 MB. Object Storage не требуется, функции не удалялись.
+- YDB rate-limit retention добавлена в базовую схему и отдельную миграцию `0002_rate_limit_retention.yql`; миграция нужна для существующей БД. В целевой `cloud-drizzle-592` её не применяли.
+- Интеграционный скрипт `npm run test:integration` подготовлен, но требует staging DB и временный токен; в рамках этой проверки не запускался.
+- `tools/yandex-cloud/deploy-pro-yc.ps1` теперь собирает single-file bundle и требует явно переданные cloud/folder/function/SA/YDB параметры; перед deploy он сверяет активные `yc cloud-id` и `folder-id` с целевыми.
 
-## 2. Что реально развёрнуто
+## Фактические проверки
 
-| Ресурс | Идентификатор / Имя | Назначение / Параметры |
-|---|---|---|
-| Организация | `SounDo` (`bpfd50ncbvun3negfmkc`) | Выделенная организация проекта |
-| Облако | `soundo-cloud` (`b1g30o5bjql2fllmjpng`) | Облако для SounDo |
-| Каталог | `default` (`b1g6j0pobugr459ublfc`) | Рабочий каталог |
-| Runtime SA | `soundo-pro-runtime` (`aje2g4q3bb3mkdtc9kab`) | Минимальная роль `ydb.editor` только на каталог |
-| YDB Serverless | `soundo-pro-test` (`etn348c95q1gqj2v3bak`) | `grpcs://ydb.serverless.yandexcloud.net:2135`, БД `/ru-central1/b1g30o5bjql2fllmjpng/etn348c95q1gqj2v3bak`, применена `0001_initial.yql` |
-| Cloud Function | `soundo-pro-yc-test` (`d4ea86sr944i5465hkto`) | `https://functions.yandexcloud.net/d4ea86sr944i5465hkto`, `allUsers`, `PAYMENTS_ENABLED=false` |
+- `backend-pro-yc`: `npm ci --ignore-scripts`, `npm test` — **6/6 PASS**; `npm run build:function`, `node --check deploy/index.js`, локальный smoke bundle `/health` — **PASS**. Smoke не является проверкой развернутого endpoint.
+- `backend-pro-worker`: `npm test` — **8/8 PASS**, `npm run typecheck` — **PASS**.
+- Android: `:app:testDebugUnitTest` и `:app:assembleBenchmark` — **PASS**; Android source не менялся этим изменением.
+- PR #170 GitHub Actions: run `49380860381`, job `build-and-test` завершился за 2 секунды с `steps: []`; лога нет. Это не результат тестирования и не зелёный CI. У аккаунта GitHub ранее отображалось ограничение платежей/spending limit; восстановить запуск может владелец аккаунта. CI всё ещё требуется.
+- Ранее владелец сообщил об успешном YDB integration и проверках с `OUKITELS11526013` на старой версии тестовой функции. Эти исторические результаты не подтверждают новую сборку/миграцию и здесь не повторялись.
 
-### Активная версия функции на endpoint
-- **Version ID:** `d4e2rji8gqj268esqh7f` (тег `$latest`, статус `ACTIVE`)
-- **Runtime / Entrypoint:** `nodejs22`, `index.handler`
-- **Ресурсы:** `256 MB` RAM, timeout `15s`, `concurrency: 1`
-- **Размер архива деплоя:** `16 773` байта (`16.77 KB` — в 208× меньше лимита прямой загрузки `3.5 MB`; Object Storage не требуется)
-- **Размер образа:** `8 441 856` байт (~`8.05 MB`)
+## Развёрнутое окружение и ограничения доказательств
 
----
+В PR/предыдущем отчёте описан стенд `soundo-cloud` (`b1g30o5bjql2fllmjpng`), DB `soundo-pro-test` (`etn348c95q1gqj2v3bak`), функция `soundo-pro-yc-test` (`d4ea86sr944i5465hkto`), публичный вызов `allUsers`, `PAYMENTS_ENABLED=false`. Ранее наблюдался `$latest` `d4etlldf9jvj6d4j1r06`; в другом историческом отчёте указана версия `d4e2rji8gqj268esqh7f`. Текущая версия после новых изменений не проверена; endpoint не объявляется обновлённым.
 
-## 3. Результаты тестирования
+Запрошенный целевой `cloud-drizzle-592` (`b1gisrt39j0ml7jhopk7`), каталог `default` (`b1gm377q21i8m4ukebi0`) при последнем доступном read-only inventory содержал SA `soundo-deployer`, но не функцию/YDB/API Gateway. CLI в текущем checkout/сессии сейчас не доступен в PATH, поэтому подтвердить более свежие данные не удалось.
 
-1. **Backend unit & lifecycle tests (`backend-pro-yc`, `npm test`):** **PASS (4/4)**:
-   - Полный цикл PRO: `/health`, `?route=/health`, создание заказа, ротация `accessToken`, отклонение старого токена, создание платежа (`pending` + `confirmationUrl`), идемпотентность повторного запроса, защита от поддельного webhook при `pending`, выдача и криптографическая проверка RS256-лицензии, дублирующийся webhook, `restore`, отзыв после полного возврата `99.00 RUB`.
-   - Сбой ЮKassa `502` + несовпадение `paymentToken` (`409`) + повтор с тем же токеном (`canceled`).
-   - Отклонение неподдерживаемых методов (`OPTIONS`/`DELETE` → `405`, без `Access-Control-Allow-Origin`), запрет повторного платежа по уже `succeeded` заказу, сохранение PRO при частичном возврате (`50.00 RUB`).
-   - Rate limiting по `requestContext.identity.sourceIp` без доверия к поддельному `X-Forwarded-For`.
-2. **Интеграционный тест реальной YDB Serverless (`soundo-pro-test`):** **PASS (`YDB_INTEGRATION_PASS`)**:
-   - Rate limit в YDB (`5` запросов разрешено, `6`-й отклонён).
-   - Создание заказа, транзакционное переиспользование `pro_active_attempts` и `idempotence_key`, привязка `payment_token_sha256`, сохранение `succeeded` и очистка `pro_active_attempts`, поиск по `payment_id`.
-3. **Живой HTTPS-тест с `OUKITELS11526013` (сеть РФ, `https://functions.yandexcloud.net/d4ea86sr944i5465hkto`):** **PASS**:
-   - `GET ?route=/health` → `200 {"ok":true,"checkoutEnabled":false,"runtime":"yandex-cloud-functions"}` (`525 ms`).
-   - `OPTIONS` / `DELETE ?route=/v1/orders` → `405 {"error":"method_not_allowed"}`.
-   - `POST ?route=/v1/orders` → `{"orderId":"2be38011-56a6-4e8a-8294-f26932b6dd54","status":"ready"}`.
-   - `GET ?route=/v1/orders/{id}` → `200 {"orderId":"...","status":"ready"}`.
-   - `POST ?route=/v1/orders/{id}/payment` (при `PAYMENTS_ENABLED=false`) → `503 {"error":"checkout_not_enabled"}`.
-   - `POST ?route=/v1/restore` → `200 {"orderId":"...","status":"ready"}`.
-4. **Android (`SounDo-perms`):** `:app:testDebugUnitTest` и `:app:assembleBenchmark` — **PASS** (`BUILD SUCCESSFUL`).
-5. **GitHub Actions CI (PR #169 / #170):** `build-and-test` завершается за `2s` с `steps: []` и `log not found` (инфраструктурное/биллинговое ограничение GitHub Actions на аккаунте, до запуска шагов workflow).
+## Безопасность
 
----
+- Публичный `allUsers` нужен для клиентского HTTPS API/webhook; это означает, что запуск функции доступен извне и сам по себе может создавать расход до применения внутрипроцессного rate limit.
+- Клиентские order операции требуют случайный access token; recovery code — высокоэнтропийный. IP rate limit использует платформенный `sourceIp`, игнорируя caller `X-Forwarded-For`.
+- Webhook рассматривается как сигнал: платёж и возвраты сверяются прямым запросом к YooKassa; подтверждённые сумма, валюта, SKU, статус и paid проверяются до выдачи лицензии. Идемпотентность повторной оплаты и webhook покрыта unit tests.
+- В коде нет YooKassa production secrets; они не включались в APK. Но интеграционный auth/реальная YooKassa sandbox-конфигурация не проверены.
+- CORS не разрешён, `OPTIONS` и неподдерживаемые методы получают `405`; это подходит native Android клиенту, но не browser web app.
+- Нужен повторный security review окончательного deployed SHA и проверка логов без секретов перед production.
 
-## 4. Проверка безопасности
+## Стоимость и ограничения квот
 
-- **Входная авторизация и доступ:** публичный вызов `allUsers` допустим для клиентского API; `POST /v1/orders/:id/payment` и `GET /v1/orders/:id` защищены высокоэнтропийным `X-Order-Access` (сравнение SHA-256 через `crypto.timingSafeEqual`).
-- **Rate limiting:** HMAC-ключ по `requestContext.identity.sourceIp` (подделанный `X-Forwarded-For` игнорируется) в таблице `pro_request_limits`.
-- **CORS и методы:** разрешены только `GET` и `POST`; `OPTIONS`/`PUT`/`DELETE` возвращают `405` без `Access-Control-Allow-Origin`.
-- **YooKassa webhook:** тело уведомления считается только подсказкой; статус платежа и возвраты всегда перепроверяются серверным запросом к `https://api.yookassa.ru/v3/payments/{id}` и `/v3/refunds`.
-- **Ошибки и логи:** необработанные сбои возвращают только `503 {"error":"temporarily_unavailable"}`; тела запросов, токены и ключи не логируются.
+Последний прочитанный отчёт потребления `soundo-cloud` за 2026-12-14 показывал **0.000667784 ₽ начисления**, полностью покрытые грантом; фактический расход к оплате — 0 ₽ за этот период. По строкам: Functions — 0, YDB — 0, Monium — 0.000667784 ₽ (грант-offset). Это не доказывает постоянную бесплатность. В `cloud-drizzle-592` тестовая нагрузка не запускалась.
 
----
+Cloud Functions и YDB имеют бесплатные месячные allowances; превышение тарифицируется. Notifications — не spend cap. Function invocation может быть оплачиваемым до rate-limit приложения. Поэтому постоянную стоимость 0 ₽ при публичном доступе гарантировать нельзя без механизма жёсткого лимита расходов. API Gateway, Object Storage и Lockbox не создавались для этой работы. Bundling позволил избежать Object Storage.
 
-## 5. Лимиты, фактическое потребление и прогноз расходов
+## Секреты и оставшиеся проверки
 
-- На момент отчёта платные доп. сервисы (**API Gateway**, **Lockbox**, **Object Storage**, **Cloud Logging**) **не подключены**.
-- **Бесплатные ежемесячные квоты Yandex Cloud:**
-  - Cloud Functions: `1 000 000` вызовов и `10 ГБ×ч` бесплатно.
-  - YDB Serverless: `1 000 000` RU и `1 ГБ` хранения бесплатно.
-  - Исходящий трафик: первые `100 ГБ/мес` бесплатно.
-- При нагрузке `1 000–10 000` запросов/мес (100–1 000 покупателей PRO) расчётное потребление составляет `< 2%` бесплатной квоты Functions и `< 5%` бесплатной квоты YDB (`0 ₽/мес`).
-- **Ограничение:** бюджетные уведомления Yandex Cloud **не останавливают ресурсы автоматически** при выходе за бесплатную квоту.
+Для отдельной sandbox функции понадобятся `YOOKASSA_SHOP_ID`, sandbox `YOOKASSA_SECRET_KEY`, `PRO_LICENSE_PRIVATE_KEY_PKCS8`, `PRO_LICENSE_KEY_ID`, а также явные sandbox flags. Не передавать их в Android, Git, shell history, PR или логи. Выбрать и проверить разрешённый владельцем механизм хранения секретов; Lockbox пока не подключён. `PAYMENTS_ENABLED=true` не включать до sandbox acceptance.
 
----
+1. Сверить целевое облако/каталог, billing association, YDB и функцию; подтвердить ID тестовых ресурсов. Не использовать `soundo-cloud` по умолчанию.
+2. Запустить защищённый deployment script в подтверждённом контексте и создать только тестовую версию с платежами выключенными.
+3. Проверить фактический `$latest`/версию, настройки доступа и HTTPS после deploy.
+4. Применить `0002_rate_limit_retention.yql` к staging YDB; выполнить `npm run test:integration` на staging и проверить сохранение, транзакции, лимиты и очистку.
+5. Настроить отдельные sandbox secrets безопасным способом; провести тестовую YooKassa оплату, webhook retry, restore, отмену и возврат без live credentials/real charge.
+6. Убедиться в фактическом доступе из российской сети; проверить Android тестовый сценарий. Не менять production URL и webhook без отдельного подтверждения владельца.
+7. Восстановить GitHub Actions billing; дождаться зелёного CI. После этого заново проверить ветку/PR и обновить Issue #42.
 
-## 6. Что нужно для запуска YooKassa и готовность Android
+## План production и rollback
 
-### Секреты, которые необходимо добавить на функцию перед включением
-- `YOOKASSA_SHOP_ID` (`1536972`)
-- `YOOKASSA_SECRET_KEY` (секретный ключ магазина ЮKassa)
-- `PRO_LICENSE_PRIVATE_KEY_PKCS8` и `PRO_LICENSE_KEY_ID` (те же ключи подписи, чья публичная часть уже вшита в APK в `res/raw/pro_license_public_key`)
-- `PAYMENTS_ENABLED=true`
-- Для теста: `YOOKASSA_EXPECT_TEST=true` (для прода: `YOOKASSA_EXPECT_TEST=false` и `MANUAL_RECEIPTS_CONFIRMED=true`)
+После отдельного разрешения владельца: сохранить Cloudflare Worker/D1 и его секреты; добавить проверенные production secrets только в утверждённое хранилище; убедиться, что YDB содержит нужные заказы/лицензии или согласован безопасный cutover; прогнать финальные backend/Android/network checks; включить webhook и backend URL в согласованном порядке; проверить PRO на реальном устройстве. При сбое вернуть Android backend URL и YooKassa webhook на Cloudflare. Ни один из этих production шагов сейчас не выполнен.
 
-### Готовность Android-клиента
-- После PR #169 (`fb3429d`) исправлены `PaymentParameters` (исключён `YOO_MONEY` без `authCenterClientId`), восстановление `proOrder` после пересоздания Activity и обработка `checkout_not_enabled`.
-- **Нюанс URL:** прямой адрес `https://functions.yandexcloud.net/<id>` не принимает подпути (`/v1/orders` → `ProxyIntegrationError`) и работает через `?route=/v1/orders`. При переключении на Yandex Cloud нужно либо:
-  - добавить поддержку `?route=` в `YooKassaBackendClient.kt` (когда `PRO_BACKEND_URL` указывает на `functions.yandexcloud.net`), **либо**
-  - подключить бесплатный в пределах `100 000` запросов/мес **Yandex API Gateway** с обычными путями `/v1/...` (тогда `YooKassaBackendClient.kt` менять не нужно).
+## Итог
 
----
-
-## 7. План переключения на production и быстрого отката
-
-### Переключение на Yandex Cloud (только после подтверждения владельца)
-1. Добавить секреты `YOOKASSA_SHOP_ID`, `YOOKASSA_SECRET_KEY`, `PRO_LICENSE_PRIVATE_KEY_PKCS8`, `PRO_LICENSE_KEY_ID` и при необходимости перенести существующие записи `pro_orders` / `pro_payment_attempts` из D1 в YDB.
-2. Включить `PAYMENTS_ENABLED=true` + `YOOKASSA_EXPECT_TEST=true` на тестовой версии функции и прогнать sandbox-покупку `99 ₽` + webhook + `restore`.
-3. Переключить `YOOKASSA_EXPECT_TEST=false`, `MANUAL_RECEIPTS_CONFIRMED=true` (боевой режим).
-4. Настроить webhook URL в кабинете ЮKassa на Yandex Cloud endpoint (`?route=/v1/yookassa/webhook` или `/v1/yookassa/webhook` через API Gateway).
-5. Обновить `PRO_BACKEND_URL` в `local.properties` / CI, собрать release APK и проверить контрольную покупку `99 ₽` на `OUKITELS11526013`.
-
-### План быстрого отката на Cloudflare
-1. Cloudflare Worker `soundo-pro-yookassa`, D1 `soundo-pro` и все 8 секретов **сохранены без изменений**.
-2. Для отката достаточно вернуть webhook URL в кабинете ЮKassa на Cloudflare Worker и откатить `PRO_BACKEND_URL` в сборке (или выпустить hotfix).
+Код готов к следующему staging циклу, но **не готов к production**: целевое облако пока не содержит нужных ресурсов, новый deploy и интеграционные проверки отсутствуют, sandbox credentials/test payment не проверены, расходы могут выйти за бесплатные allowances, а CI заблокирован на аккаунте. Issue #42 остаётся открытым.

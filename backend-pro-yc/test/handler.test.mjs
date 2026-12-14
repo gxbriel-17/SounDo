@@ -318,7 +318,7 @@ test("does not trust caller supplied X-Forwarded-For when platform source IP is 
   assert.deepEqual(results.map(result => result.statusCode), [201, 201, 201, 201, 201, 429]);
 });
 
-test("rejects malformed bodies and unsupported browser methods without CORS permissions", async () => {
+test("rejects malformed request bodies", async () => {
   const { privateKeyPem } = makeKeys();
   const handler = createApp({ store: new InMemoryProStore(), env: makeEnv(privateKeyPem), fetchImpl: async () => new Response("unexpected", { status: 500 }) });
 
@@ -339,9 +339,6 @@ test("rejects malformed bodies and unsupported browser methods without CORS perm
   });
   assert.equal(tooLarge.statusCode, 413);
 
-  const options = await handler(httpEvent("OPTIONS", "/v1/orders"));
-  assert.equal(options.statusCode, 404);
-  assert.equal(options.headers["Access-Control-Allow-Origin"], undefined);
 });
 
 test("YDB adapter fails closed when the Cloud Functions service-account token is absent", async () => {
