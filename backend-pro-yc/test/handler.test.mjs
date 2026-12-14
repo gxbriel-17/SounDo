@@ -232,3 +232,16 @@ test("rejects token mismatch on uncertain attempt, handles YooKassa failure, and
   assert.equal(retryOk.statusCode, 200);
   assert.equal(JSON.parse(retryOk.body).status, "canceled");
 });
+
+test("does not trust caller supplied X-Forwarded-For when platform source IP is missing", async () => {
+  const { privateKeyPem } = makeKeys();
+  const handler = createApp({ store: new InMemoryProStore(), env: makeEnv(privateKeyPem), fetchImpl: async () => new Response("unexpected", { status: 500 }) });
+  const results = [];
+  for (let i = 0; i < 6; i++) {
+    const event = httpEvent("POST", "/v1/orders", { recoveryCode: String.fromCharCode(67 + i).repeat(32) });
+    delete event.requestContext.identity.sourceIp;
+    event.headers["X-Forwarded-For"] = `203.0.113.${i + 1}`;
+    results.push(await handler(event));
+  }
+  assert.deepEqual(results.map(result => result.statusCode), [201, 201, 201, 201, 201, 429]);
+});

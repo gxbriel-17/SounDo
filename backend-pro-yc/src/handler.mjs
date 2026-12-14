@@ -382,8 +382,8 @@ function normalizeHeaders(headers) {
 function extractClientIp(event, headers) {
   const sourceIp = event?.requestContext?.identity?.sourceIp;
   if (typeof sourceIp === "string" && sourceIp.trim()) return sourceIp.trim();
-  const xff = headers["x-forwarded-for"];
-  if (typeof xff === "string" && xff.trim()) return xff.split(",")[0].trim();
+  // X-Forwarded-For is supplied by the caller and can be forged. Without the
+  // platform request context, put requests in one conservative shared bucket.
   return "unknown";
 }
 
