@@ -134,6 +134,11 @@ object AudioCodecInspector {
                 extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) == expectedMime
             } ?: return null
             val inputFormat = extractor.getTrackFormat(trackIndex)
+            val declaredDurationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                inputFormat.getLong(MediaFormat.KEY_DURATION)
+            } else {
+                0L
+            }
             extractor.selectTrack(trackIndex)
             decoder = MediaCodec.createDecoderByType(expectedMime)
             decoder.configure(inputFormat, null, null, 0)
@@ -145,11 +150,38 @@ object AudioCodecInspector {
             var channelCount = 0
             var bytesPerSample = 2
             var decodedDurationUs = 0L
+            var maxSeenSampleTimeUs = 0L
             val info = MediaCodec.BufferInfo()
-            val deadline = SystemClock.elapsedRealtime() + 120_000L
+            val startMs = SystemClock.elapsedRealtime()
+            val decodeDeadlineMs = startMs + 20_000L
+            val isLongStream = declaredDurationUs > 15L * 60L * 1_000_000L
 
-            while (!outputEnded && SystemClock.elapsedRealtime() < deadline) {
+            while (!outputEnded) {
                 if (shouldCancel()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
+
+                // For long mixes/streams (>15 min) or slow devices, once real PCM frames have been
+                // verified, fast-scan remaining compressed packets to EOS so valid 1-2h files do not
+                // time out and get deleted.
+                val nowMs = SystemClock.elapsedRealtime()
+                if ((isLongStream && decodedDurationUs >= 5_000_000L) ||
+                    (nowMs >= decodeDeadlineMs && decodedDurationUs > 0L)
+                ) {
+                    while (!inputEnded) {
+                        if (shouldCancel()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                        val sampleTimeUs = extractor.sampleTime
+                        if (sampleTimeUs > maxSeenSampleTimeUs) {
+                            maxSeenSampleTimeUs = sampleTimeUs
+                        }
+                        if (!extractor.advance()) {
+                            inputEnded = true
+                            outputEnded = true
+                        }
+                    }
+                    break
+                }
+
+                if (nowMs >= startMs + 120_000L) break
+
                 if (!inputEnded) {
                     val inputIndex = decoder.dequeueInputBuffer(10_000L)
                     if (inputIndex >= 0) {
@@ -160,7 +192,11 @@ object AudioCodecInspector {
                             decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEnded = true
                         } else {
-                            decoder.queueInputBuffer(inputIndex, 0, sampleSize, extractor.sampleTime, 0)
+                            val sampleTimeUs = extractor.sampleTime
+                            if (sampleTimeUs > maxSeenSampleTimeUs) {
+                                maxSeenSampleTimeUs = sampleTimeUs
+                            }
+                            decoder.queueInputBuffer(inputIndex, 0, sampleSize, sampleTimeUs, 0)
                             extractor.advance()
                         }
                     }
@@ -192,8 +228,9 @@ object AudioCodecInspector {
                     }
                 }
             }
-            if (!outputEnded || decodedDurationUs <= 0L) return null
-            return decodedDurationUs / 1000L
+            val effectiveDurationUs = maxOf(decodedDurationUs, maxSeenSampleTimeUs)
+            if (!outputEnded || effectiveDurationUs <= 0L) return null
+            return effectiveDurationUs / 1000L
         } catch (e: SoundCloudException) {
             if (e.error is SoundCloudError.DownloadCancelled) throw e
             AppLogger.w(TAG, "Full audio decode validation failed: ${e.javaClass.simpleName}")
