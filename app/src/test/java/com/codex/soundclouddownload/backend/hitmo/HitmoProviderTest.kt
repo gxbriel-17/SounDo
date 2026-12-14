@@ -123,6 +123,26 @@ class HitmoProviderTest {
     }
 
     @Test
+    fun genericDownloadButtonParsesHrefRegardlessOfAttributeOrder() {
+        val html = """
+            <li class="tracks__item track">
+                <div class="track__title">First</div><div class="track__desc">Artist</div>
+                <a href="/stream?id=first" class="track__download-btn"></a>
+            </li>
+            <li class="tracks__item track">
+                <div class="track__title">Second</div><div class="track__desc">Artist</div>
+                <a class="track__download-btn" href="/stream?id=second"></a>
+            </li>
+        """.trimIndent()
+
+        val tracks = HitmoHtmlParser.parseSearchPage(html)
+
+        assertEquals(2, tracks.size)
+        assertEquals("https://eu.hitmoz.com/stream?id=first", tracks[0].downloadUrl)
+        assertEquals("https://eu.hitmoz.com/stream?id=second", tracks[1].downloadUrl)
+    }
+
+    @Test
     fun isPreviewAudioUrlDetectsPreviewPathsCaseInsensitively() {
         assertTrue(HitmoHtmlParser.isPreviewAudioUrl("https://eu.hitmoz.com/get/cuts/1/demo.mp3"))
         assertTrue(HitmoHtmlParser.isPreviewAudioUrl("https://cdn.example.test/Preview/audio"))
