@@ -14,7 +14,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.Amount
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentParameters
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.SavePaymentMethod
+import java.math.BigDecimal
 import java.security.SecureRandom
+import java.util.Currency
 
 sealed interface ProLicenseStatus {
     data object Free : ProLicenseStatus
@@ -62,6 +68,33 @@ object ProEntitlementRepository {
     val backendConfigured: Boolean
         get() = BuildConfig.PRO_BACKEND_URL.startsWith("https://", ignoreCase = true)
 
+    fun buildPaymentParameters(
+        title: String,
+        subtitle: String,
+        clientApplicationKey: String = BuildConfig.YOOKASSA_CLIENT_KEY,
+        shopId: String = BuildConfig.YOOKASSA_SHOP_ID,
+    ): PaymentParameters = PaymentParameters(
+        amount = Amount(BigDecimal("99.00"), Currency.getInstance("RUB")),
+        title = title,
+        subtitle = subtitle,
+        clientApplicationKey = clientApplicationKey,
+        shopId = shopId,
+        savePaymentMethod = SavePaymentMethod.OFF,
+        // YooMoney Wallet requires an OAuth authCenterClientId; omit it until configured so SDK 8.4.0 does not throw.
+        paymentMethodTypes = setOf(
+            PaymentMethodType.BANK_CARD,
+            PaymentMethodType.SBP,
+            PaymentMethodType.SBERBANK,
+        ),
+    )
+
+    internal suspend fun currentOrder(context: Context): YooKassaOrder? = lock.withLock {
+        val store = store(context)
+        val id = store.get(KEY_ORDER_ID)
+        val access = store.get(KEY_ORDER_ACCESS)
+        if (!id.isNullOrBlank() && !access.isNullOrBlank()) YooKassaOrder(id, access) else null
+    }
+
     suspend fun initialize(context: Context) = lock.withLock {
         val license = store(context).get(KEY_LICENSE)
         _status.value = license?.let {
@@ -107,7 +140,10 @@ object ProEntitlementRepository {
             ProCheckoutSession(order, recoveryCode, existingResult)
         }.onFailure {
             if (it is CancellationException) throw it
-            _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
+            val notice = if ((it as? YooKassaBackendException)?.code == "checkout_not_enabled") {
+                ProPaymentNotice.GATEWAY_NOT_CONNECTED
+            } else ProPaymentNotice.PAYMENT_FAILED
+            _status.value = ProLicenseStatus.Error(notice)
         }.getOrNull()
     }
 
@@ -124,7 +160,10 @@ object ProEntitlementRepository {
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
             // Keep the encrypted, short-lived one-use token to reconcile the same attempt after a timeout.
-            _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
+            val notice = if ((error as? YooKassaBackendException)?.code == "checkout_not_enabled") {
+                ProPaymentNotice.GATEWAY_NOT_CONNECTED
+            } else ProPaymentNotice.PAYMENT_FAILED
+            _status.value = ProLicenseStatus.Error(notice)
             throw error
         }
     }

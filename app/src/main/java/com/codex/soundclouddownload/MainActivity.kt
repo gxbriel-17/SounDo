@@ -646,11 +646,18 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
             val tokenization = if (result.resultCode == Activity.RESULT_OK && result.data != null) {
                 runCatching { Checkout.createTokenizationResult(result.data!!) }.getOrNull()
             } else null
-            val order = proOrder
-            if (tokenization == null || order == null) {
+            if (tokenization == null) {
                 com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
             } else {
                 proScope.launch {
+                    val order = proOrder ?: withContext(Dispatchers.IO) {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.currentOrder(context)
+                    }
+                    if (order == null) {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+                        return@launch
+                    }
+                    proOrder = order
                     val payment = runCatching {
                         withContext(Dispatchers.IO) {
                             com.gxbriel.soundo.pro.ProEntitlementRepository.submitPayment(context, order, tokenization.paymentToken)
@@ -1116,15 +1123,15 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                             session.existingResult.confirmationUrl?.let { confirmationRequest = session.existingResult }
                             return@launch
                         }
-                        val params = PaymentParameters(
-                            amount = Amount(BigDecimal("99.00"), Currency.getInstance("RUB")),
+                        val params = com.gxbriel.soundo.pro.ProEntitlementRepository.buildPaymentParameters(
                             title = context.getString(R.string.pro_title),
                             subtitle = context.getString(R.string.pro_one_time_caption),
-                            clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
-                            shopId = BuildConfig.YOOKASSA_SHOP_ID,
-                            savePaymentMethod = SavePaymentMethod.OFF,
                         )
-                        tokenizationLauncher.launch(Checkout.createTokenizeIntent(activity, params))
+                        runCatching {
+                            tokenizationLauncher.launch(Checkout.createTokenizeIntent(activity, params))
+                        }.onFailure {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+                        }
                     }
                 },
                 onRestoreClick = { code ->
