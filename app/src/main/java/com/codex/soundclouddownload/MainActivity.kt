@@ -590,6 +590,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
                     permissionRequestInFlight = false
+                    PermissionCoordinator.syncGrantedPermissions(context)
                     permissionRefresh++
                     val storageGranted = PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_STORAGE)
                     val settingsCapability = permissionSettingsCapability
@@ -715,22 +716,29 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             permissionRequestInFlight = false
             permissionRefresh++
+            if (result.isEmpty()) return@rememberLauncherForActivityResult
+            PermissionCoordinator.syncGrantedPermissions(context)
             val audioPermission = PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION.SDK_INT).firstOrNull()
             if (audioPermission != null && result[audioPermission] == true) {
                 LibraryRepository.syncFromStorageAsync(context, force = true)
             }
-            val denied = result.entries.firstOrNull { !it.value }
-            val deniedCapability = denied?.key?.let { PermissionCoordinator.capabilityForPermission(it, Build.VERSION.SDK_INT) }
-            if (denied != null && deniedCapability != null) {
-                val activity = context as? Activity
-                val decision = PermissionCoordinator.requestDecision(
-                    granted = false,
-                    attempts = PermissionCoordinator.attempts(context, denied.key),
-                    shouldShowRationale = activity?.shouldShowRequestPermissionRationale(denied.key) == true,
-                )
-                permissionPromptCapability = when (decision) {
-                    PermissionDecision.SHOW_RATIONALE, PermissionDecision.OPEN_SETTINGS -> deniedCapability
-                    else -> null
+            val deniedKeys = result.filterValues { !it }.keys
+            if (deniedKeys.isNotEmpty()) {
+                PermissionCoordinator.recordConfirmedDenials(context, deniedKeys)
+                val denied = deniedKeys.first()
+                val deniedCapability = PermissionCoordinator.capabilityForPermission(denied, Build.VERSION.SDK_INT)
+                if (deniedCapability != null) {
+                    val activity = context as? Activity
+                    val decision = PermissionCoordinator.requestDecision(
+                        granted = false,
+                        confirmedDenials = PermissionCoordinator.confirmedDenials(context, denied),
+                        shouldShowRationale = activity?.shouldShowRequestPermissionRationale(denied) == true,
+                    )
+                    if (deniedCapability == PermissionCapability.DOWNLOAD_STORAGE ||
+                        decision == PermissionDecision.OPEN_SETTINGS
+                    ) {
+                        permissionPromptCapability = deniedCapability
+                    }
                 }
             }
         }
@@ -742,7 +750,6 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                 return
             }
             if (permissionRequestInFlight) return
-            PermissionCoordinator.recordRequest(context, missing)
             permissionRequestInFlight = true
             permissionLauncher.launch(missing.toTypedArray())
         }
@@ -751,12 +758,9 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
             val permissions = PermissionCoordinator.permissionsFor(capability, Build.VERSION.SDK_INT)
             if (permissions.isEmpty()) {
                 if (capability == PermissionCapability.DOWNLOAD_NOTIFICATIONS &&
-                    PermissionCoordinator.shouldOpenNotificationSettings(
-                        runtimePermissionSatisfied = true,
-                        notificationsEnabled = PermissionCoordinator.isGranted(context, capability),
-                    )
+                    !PermissionCoordinator.isGranted(context, capability)
                 ) {
-                    runCatching { context.startActivity(PermissionCoordinator.notificationSettingsIntent(context)) }
+                    permissionPromptCapability = capability
                 }
                 return
             }
@@ -766,12 +770,9 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                 if (capability == PermissionCapability.AUDIO_LIBRARY) {
                     LibraryRepository.syncFromStorageAsync(context, force = true)
                 } else if (capability == PermissionCapability.DOWNLOAD_NOTIFICATIONS &&
-                    PermissionCoordinator.shouldOpenNotificationSettings(
-                        runtimePermissionSatisfied = true,
-                        notificationsEnabled = PermissionCoordinator.isGranted(context, capability),
-                    )
+                    !PermissionCoordinator.isGranted(context, capability)
                 ) {
-                    runCatching { context.startActivity(PermissionCoordinator.notificationSettingsIntent(context)) }
+                    permissionPromptCapability = capability
                 }
                 return
             }
@@ -780,13 +781,16 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
             when (
                 PermissionCoordinator.requestDecision(
                     granted = false,
-                    attempts = PermissionCoordinator.attempts(context, permission),
+                    confirmedDenials = PermissionCoordinator.confirmedDenials(context, permission),
                     shouldShowRationale = activity?.shouldShowRequestPermissionRationale(permission) == true,
                 )
             ) {
                 PermissionDecision.REQUEST -> launchPermissionRequest(missing)
-                PermissionDecision.SHOW_RATIONALE, PermissionDecision.OPEN_SETTINGS -> permissionPromptCapability = capability
-                else -> Unit
+                PermissionDecision.DENIED,
+                PermissionDecision.SHOW_RATIONALE,
+                PermissionDecision.OPEN_SETTINGS -> permissionPromptCapability = capability
+                PermissionDecision.GRANTED,
+                PermissionDecision.NOT_REQUIRED -> Unit
             }
         }
 
@@ -985,23 +989,51 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
         val promptCapability = permissionPromptCapability
         if (promptCapability != null) {
             val promptPermission = PermissionCoordinator.permissionsFor(promptCapability, Build.VERSION.SDK_INT).firstOrNull()
-            val promptDecision = promptPermission?.let { permission ->
+            val runtimeGranted = PermissionCoordinator.isRuntimePermissionGranted(context, promptCapability)
+            val notificationState = if (promptCapability == PermissionCapability.DOWNLOAD_NOTIFICATIONS) {
+                PermissionCoordinator.notificationState(context)
+            } else null
+            val promptDecision = if (promptPermission != null && !runtimeGranted) {
                 PermissionCoordinator.requestDecision(
                     granted = false,
-                    attempts = PermissionCoordinator.attempts(context, permission),
-                    shouldShowRationale = (context as? Activity)?.shouldShowRequestPermissionRationale(permission) == true,
+                    confirmedDenials = PermissionCoordinator.confirmedDenials(context, promptPermission),
+                    shouldShowRationale = (context as? Activity)?.shouldShowRequestPermissionRationale(promptPermission) == true,
                 )
+            } else {
+                PermissionDecision.OPEN_SETTINGS
             }
-            val canRetryPermission = promptDecision == PermissionDecision.SHOW_RATIONALE
+            val canRetryPermission = !runtimeGranted &&
+                (promptDecision == PermissionDecision.SHOW_RATIONALE || promptDecision == PermissionDecision.DENIED)
             val title = when (promptCapability) {
                 PermissionCapability.AUDIO_LIBRARY -> "Доступ к музыке"
                 PermissionCapability.DOWNLOAD_STORAGE -> "Доступ для сохранения"
-                PermissionCapability.DOWNLOAD_NOTIFICATIONS -> "Уведомления о загрузке"
+                PermissionCapability.DOWNLOAD_NOTIFICATIONS -> if (runtimeGranted && notificationState?.appNotificationsEnabled == true && !notificationState.downloadChannelEnabled) {
+                    "Канал уведомлений отключён"
+                } else {
+                    "Уведомления о загрузке"
+                }
             }
             val message = when (promptCapability) {
-                PermissionCapability.AUDIO_LIBRARY -> "Разрешение нужно, чтобы показывать музыку, уже сохранённую на устройстве. Ваши загруженные в СаунДо треки останутся доступны и без него."
-                PermissionCapability.DOWNLOAD_STORAGE -> "На этой версии Android разрешение нужно для сохранения скачанных треков в общую музыку устройства."
-                PermissionCapability.DOWNLOAD_NOTIFICATIONS -> "Разрешите уведомления, чтобы видеть ход загрузок. Это не влияет на скачивание."
+                PermissionCapability.AUDIO_LIBRARY -> if (canRetryPermission) {
+                    "Разрешение нужно, чтобы показывать музыку, уже сохранённую на устройстве. Ваши загруженные в СаунДо треки останутся доступны и без него."
+                } else {
+                    "Системный запрос больше недоступен. Откройте Настройки → Разрешения → Музыка и аудио и разрешите доступ."
+                }
+                PermissionCapability.DOWNLOAD_STORAGE -> if (canRetryPermission) {
+                    "На этой версии Android разрешение нужно для сохранения скачанных треков в общую музыку устройства."
+                } else {
+                    "Откройте Настройки → Разрешения и включите доступ к памяти для сохранения треков."
+                }
+                PermissionCapability.DOWNLOAD_NOTIFICATIONS -> when {
+                    runtimeGranted && notificationState?.appNotificationsEnabled == true && !notificationState.downloadChannelEnabled ->
+                        "Разрешение выдано, но канал «Загрузка треков» отключён в настройках уведомлений. Включите его, чтобы видеть прогресс."
+                    runtimeGranted && notificationState?.appNotificationsEnabled == false ->
+                        "Разрешение выдано, но уведомления приложения отключены в настройках системы. Скачивание продолжит работать и без них."
+                    canRetryPermission ->
+                        "Разрешите уведомления, чтобы видеть ход загрузок. Это не влияет на скачивание."
+                    else ->
+                        "Откройте Настройки → Уведомления и включите уведомления для СаунДо."
+                }
             }
             AlertDialog(
                 onDismissRequest = {
@@ -1017,9 +1049,15 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                             launchPermissionRequest(listOf(promptPermission))
                         } else {
                             permissionSettingsCapability = promptCapability
-                            val intent = if (promptCapability == PermissionCapability.DOWNLOAD_NOTIFICATIONS) {
-                                PermissionCoordinator.notificationSettingsIntent(context)
-                            } else PermissionCoordinator.appSettingsIntent(context)
+                            val intent = when {
+                                promptCapability == PermissionCapability.DOWNLOAD_NOTIFICATIONS &&
+                                    runtimeGranted && notificationState?.appNotificationsEnabled == true &&
+                                    !notificationState.downloadChannelEnabled ->
+                                    PermissionCoordinator.channelSettingsIntent(context)
+                                promptCapability == PermissionCapability.DOWNLOAD_NOTIFICATIONS ->
+                                    PermissionCoordinator.notificationSettingsIntent(context)
+                                else -> PermissionCoordinator.appSettingsIntent(context)
+                            }
                             runCatching { context.startActivity(intent) }
                                 .onFailure {
                                     permissionSettingsCapability = null

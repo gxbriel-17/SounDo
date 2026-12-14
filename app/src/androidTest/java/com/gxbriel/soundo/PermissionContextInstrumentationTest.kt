@@ -54,4 +54,26 @@ class PermissionContextInstrumentationTest {
             scenario.close()
         }
     }
+
+    @Test
+    fun confirmedDenialsPersistMigrateAndResetWhenGranted() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val permission = PermissionCoordinator.permissionsFor(PermissionCapability.AUDIO_LIBRARY, Build.VERSION.SDK_INT).first()
+        PermissionCoordinator.clearDenials(context, permission)
+        try {
+            assertEquals(0, PermissionCoordinator.confirmedDenials(context, permission))
+            PermissionCoordinator.recordConfirmedDenials(context, listOf(permission))
+            assertEquals(1, PermissionCoordinator.confirmedDenials(context, permission))
+            PermissionCoordinator.recordConfirmedDenials(context, listOf(permission))
+            assertEquals(2, PermissionCoordinator.confirmedDenials(context, permission))
+
+            // Legacy migration from attempts:<permission>
+            PermissionCoordinator.clearDenials(context, permission)
+            context.getSharedPreferences("permission_center", android.content.Context.MODE_PRIVATE)
+                .edit().putInt("attempts:$permission", 1).commit()
+            assertEquals(1, PermissionCoordinator.confirmedDenials(context, permission))
+        } finally {
+            PermissionCoordinator.clearDenials(context, permission)
+        }
+    }
 }
