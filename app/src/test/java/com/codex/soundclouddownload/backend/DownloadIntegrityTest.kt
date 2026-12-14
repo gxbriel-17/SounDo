@@ -97,6 +97,15 @@ class DownloadIntegrityTest {
         assertTrue(SoundCloudTranscodingSelector.isSnippet(preview))
         assertNull(SoundCloudTranscodingSelector.selectBest(SoundCloudMedia(listOf(preview, truncated)), 180_000))
     }
+
+    @Test fun unknownExpectedDurationDoesNotDiscardNonPreviewTranscodings() {
+        val full = SoundCloudTranscoding("https://example.test/audio", durationMs = 180_000)
+        val preview = SoundCloudTranscoding("https://example.test/preview", durationMs = 30_000)
+        val media = SoundCloudMedia(listOf(preview, full))
+
+        assertEquals(full, SoundCloudTranscodingSelector.selectBest(media))
+        assertEquals(full, SoundCloudTranscodingSelector.selectMatching(media, full.url))
+    }
     @Test fun duplicateRequiresVerifiedMatchingDuration() {
         assertFalse(DownloadIntegrity.canReuse("audio/mpeg", 30_000, 180_000, 1_200_000))
         assertFalse(DownloadIntegrity.canReuse("audio/mpeg", 180_000, 0, 1_200_000))

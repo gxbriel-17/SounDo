@@ -30,8 +30,11 @@ object SoundCloudTranscodingSelector {
     }
 
     fun isFullCandidate(tc: SoundCloudTranscoding, expectedDurationMs: Long): Boolean =
-        !isSnippet(tc) && (tc.durationMs == null ||
-            !DownloadIntegrity.isTooShort(tc.durationMs, expectedDurationMs))
+        !isSnippet(tc) && (
+            expectedDurationMs <= 0L ||
+                tc.durationMs == null ||
+                !DownloadIntegrity.isTooShort(tc.durationMs, expectedDurationMs)
+            )
 
     fun selectMatching(media: SoundCloudMedia?, targetUrlOrPreset: String?, expectedDurationMs: Long = 0L): SoundCloudTranscoding? {
         if (targetUrlOrPreset.isNullOrBlank()) return selectBest(media, expectedDurationMs)
