@@ -25,6 +25,9 @@ export function createApp({ store, env = process.env, fetchImpl = globalThis.fet
     try {
       activeStore.setContextToken?.(context?.token?.access_token);
       const method = String(event?.httpMethod || "GET").toUpperCase();
+      if (method !== "GET" && method !== "POST") {
+        return json({ error: "method_not_allowed" }, 405);
+      }
       const rawUrl = String(event?.url || event?.path || "/");
       const url = new URL(rawUrl.startsWith("http") ? rawUrl : `https://yc.local${rawUrl}`);
       const routeOverride = event?.queryStringParameters?.route;

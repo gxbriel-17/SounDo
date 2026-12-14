@@ -233,6 +233,78 @@ test("rejects token mismatch on uncertain attempt, handles YooKassa failure, and
   assert.equal(JSON.parse(retryOk.body).status, "canceled");
 });
 
+test("rejects unsupported HTTP methods/CORS preflight, prevents double payment on succeeded order, and checks partial refunds", async () => {
+  const { privateKeyPem } = makeKeys();
+  const store = new InMemoryProStore();
+  let ykCreateCalls = 0;
+  const paymentId = "44444444-4444-4444-8444-444444444444";
+  const refunds = [{ payment_id: paymentId, status: "succeeded", amount: { value: "50.00", currency: "RUB" } }];
+
+  const handler = createApp({
+    store,
+    env: makeEnv(privateKeyPem),
+    fetchImpl: async (url, init) => {
+      const order = [...store.orders.values()][0];
+      if (url.endsWith("/v3/payments") && init.method === "POST") {
+        ykCreateCalls += 1;
+        return new Response(
+          JSON.stringify({
+            id: paymentId,
+            status: "succeeded",
+            paid: true,
+            test: true,
+            amount: { value: "99.00", currency: "RUB" },
+            metadata: { order_id: order.id, product_id: "soundo_pro_lifetime" },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith(`/v3/payments/${paymentId}`)) {
+        return new Response(
+          JSON.stringify({
+            id: paymentId,
+            status: "succeeded",
+            paid: true,
+            test: true,
+            amount: { value: "99.00", currency: "RUB" },
+            metadata: { order_id: order.id, product_id: "soundo_pro_lifetime" },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes(`/v3/refunds?payment_id=${paymentId}`)) {
+        return new Response(JSON.stringify({ items: refunds }), { status: 200 });
+      }
+      return new Response("not_found", { status: 404 });
+    },
+  });
+
+  // OPTIONS / DELETE rejected without Access-Control-Allow-Origin
+  const opt = await handler(httpEvent("OPTIONS", "/v1/orders"));
+  assert.equal(opt.statusCode, 405);
+  assert.equal(opt.headers["Access-Control-Allow-Origin"], undefined);
+  const del = await handler(httpEvent("DELETE", "/v1/orders"));
+  assert.equal(del.statusCode, 405);
+
+  // Create & pay order (partial 50 RUB refund must NOT revoke PRO)
+  const o = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "C".repeat(32) }));
+  const { orderId, accessToken } = JSON.parse(o.body);
+  const p1 = await handler(
+    httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: "Z".repeat(32) }, { "X-Order-Access": accessToken }),
+  );
+  assert.equal(p1.statusCode, 200);
+  assert.equal(JSON.parse(p1.body).status, "succeeded");
+  assert.ok(JSON.parse(p1.body).license);
+
+  // Repeat payment call on succeeded order must NOT call YooKassa /v3/payments again
+  const p2 = await handler(
+    httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: "W".repeat(32) }, { "X-Order-Access": accessToken }),
+  );
+  assert.equal(p2.statusCode, 200);
+  assert.equal(JSON.parse(p2.body).status, "succeeded");
+  assert.equal(ykCreateCalls, 1);
+});
+
 test("does not trust caller supplied X-Forwarded-For when platform source IP is missing", async () => {
   const { privateKeyPem } = makeKeys();
   const handler = createApp({ store: new InMemoryProStore(), env: makeEnv(privateKeyPem), fetchImpl: async () => new Response("unexpected", { status: 500 }) });
