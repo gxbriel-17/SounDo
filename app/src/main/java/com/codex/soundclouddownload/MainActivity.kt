@@ -1275,7 +1275,16 @@ private fun DownloadScreen(
     val calibrationFlow = remember { SoundCloudCalibrationManager.state }
     val calibrationState by calibrationFlow.collectAsTabActiveState(CalibrationState())
     fun requestDownloadNotificationPermission() {
-        onRequestPermission(PermissionCapability.DOWNLOAD_NOTIFICATIONS)
+        val perm = PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_NOTIFICATIONS, Build.VERSION.SDK_INT).firstOrNull()
+            ?: return
+        val decision = PermissionCoordinator.requestDecision(
+            granted = PermissionCoordinator.isRuntimePermissionGranted(context, PermissionCapability.DOWNLOAD_NOTIFICATIONS),
+            confirmedDenials = PermissionCoordinator.confirmedDenials(context, perm),
+            shouldShowRationale = (context as? Activity)?.shouldShowRequestPermissionRationale(perm) == true,
+        )
+        if (decision == PermissionDecision.REQUEST) {
+            onRequestPermission(PermissionCapability.DOWNLOAD_NOTIFICATIONS)
+        }
     }
 
     fun requireDownloadPermission(action: PendingPermissionDownloadAction): Boolean {
