@@ -108,10 +108,14 @@ android {
 
     signingConfigs {
         create("release") {
-            val releaseKeystorePath = localProperties.getProperty("RELEASE_KEYSTORE_PATH").orEmpty()
-            val releaseKeystorePassword = localProperties.getProperty("RELEASE_KEYSTORE_PASSWORD").orEmpty()
-            val releaseKeyAlias = localProperties.getProperty("RELEASE_KEY_ALIAS").orEmpty()
-            val releaseKeyPassword = localProperties.getProperty("RELEASE_KEY_PASSWORD").orEmpty()
+            val releaseKeystorePath = providers.environmentVariable("RELEASE_KEYSTORE_PATH")
+                .orElse(localProperties.getProperty("RELEASE_KEYSTORE_PATH").orEmpty()).get()
+            val releaseKeystorePassword = providers.environmentVariable("RELEASE_KEYSTORE_PASSWORD")
+                .orElse(localProperties.getProperty("RELEASE_KEYSTORE_PASSWORD").orEmpty()).get()
+            val releaseKeyAlias = providers.environmentVariable("RELEASE_KEY_ALIAS")
+                .orElse(localProperties.getProperty("RELEASE_KEY_ALIAS").orEmpty()).get()
+            val releaseKeyPassword = providers.environmentVariable("RELEASE_KEY_PASSWORD")
+                .orElse(localProperties.getProperty("RELEASE_KEY_PASSWORD").orEmpty()).get()
             if (releaseKeystorePath.isNotBlank()) {
                 storeFile = rootProject.file(releaseKeystorePath)
                 storePassword = releaseKeystorePassword

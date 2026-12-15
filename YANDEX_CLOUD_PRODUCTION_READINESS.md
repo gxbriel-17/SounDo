@@ -94,3 +94,58 @@ Backend unit tests — **8/8 PASS**; `npm run test:integration` — **PASS**. Bu
 - Возобновить GitHub Actions можно только после исправления account billing/spending limit владельцем. После этого дождаться зелёных двух jobs.
 - Sandbox gate остаётся заблокирован отсутствием sandbox реквизитов и стоимостью Lockbox; требуется решение владельца о нулевом бюджете/платном хранении и о разрешении staging-only payments. Пока `PAYMENTS_ENABLED=false`.
 - До production нужны отдельные production secrets, окончательная проверка безопасности, миграция/план переноса пользовательских лицензий, российский Android acceptance и отдельное разрешение на переключение URL/webhook. Cloudflare Worker/D1 остаются нетронутым rollback.
+
+## Дополнительная проверка 15 декабря 2026
+
+### Состояние Cloudflare production и совместимость D1 → YDB
+
+Read-only проверка Cloudflare подтвердила действующий Worker `soundo-pro-yookassa` с production D1 binding `DB` и KV binding `LICENSES_KV`. Значения secret bindings не считывались. Из D1 прочитаны только схема и агрегаты:
+
+- `pro_orders`: 3 строки, все `ready`;
+- `pro_payment_attempts`: 0 строк;
+- `pro_request_limits`: 1 строка;
+- связанный `LICENSES_KV`: 0 ключей.
+
+На момент проверки в D1 нет завершённых покупок или платёжных попыток. Это снимает необходимость переноса существующих оплаченных лицензий в текущем состоянии, но production D1 не менялась и остаётся резервным источником. Три `ready` order нельзя удалять: их recovery/access hashes и идентификаторы можно перенести без изменения формата.
+
+Совместимость полей: D1 `TEXT`/`INTEGER` сопоставляются YDB `Utf8`/`Int64`; D1 `is_test INTEGER` — YDB nullable `Bool`; nullable payment fields сохраняются nullable. Уникальные индексы recovery hash, idempotence key и payment ID сохранены. D1 partial unique index активной попытки переносится в YDB `pro_active_attempts` (по одной записи на `order_id` для `creating`/`pending`). При переносе `pro_request_limits` вычисляется `expire_at = window_ends_at + 900000 ms`; истёкшие окна безопасно пропускаются, новая таблица не импортирует rate-limit bucket от старого backend. Нужен отдельный read-only export, проверка counts/checksums на staging и остановка записи в старую базу только в согласованное окно переключения. Production экспорт/импорт пока не выполнялся.
+
+### Исправления и проверки этого коммита
+
+- Backend теперь запрашивает до 100 возвратов ЮKassa. Если список всё ещё имеет `next_cursor`, проверка завершится fail-closed, без выдачи лицензии: ранее первая страница могла скрыть сумму нескольких возвратов. Добавлен regression test.
+- Android Lint обнаружил неверную API-level guard для `NotificationManager.getNotificationChannel()` на minSdk 24. Добавлена проверка реального SDK и аргумента test seam.
+- `backend-pro-yc`: unit tests **9/9 PASS**; реальный `npm run test:integration` на существующей staging YDB **PASS** (персистентность, конкурентная идемпотентность, rate-limit rollover, terminal release).
+- `backend-pro-worker`: unit tests **8/8 PASS**; `npm run typecheck` **PASS**.
+- Gradle `testDebugUnitTest` и `lintDebug` прошли после исправления API guard; продолжается комплексная сборка `assembleDebug`, `assembleRelease`, `assembleBenchmark`.
+- Свежий GitHub Actions run `49393391571` заблокирован до выделения runner. Аннотация обоих jobs прямо указывает на неуспешные платежи аккаунта или достигнутый spending limit; GitHub Actions CI не выполнялся.
+
+### Credential и платежный статус
+
+В доступном runtime нет `YOOKASSA_SECRET_KEY` в environment, репозиторий GitHub не содержит Actions secrets, а в локальном `local.properties` основного checkout найден ShopID/client key, но **Secret Key отсутствует**. Сами значения не выводились. В Yandex Function secret bindings пока не настроены; Lockbox в cloud отсутствует. Поэтому безопасный запрос к API ЮKassa даже для проверки аутентификации выполнить нельзя. Production-секрет у владельца повторно не запрашивается. Платежи выключены и не создавались.
+
+В локальном checkout настроен release signing keystore; его значения не читались и не копировались в worktree. Текущая сборка PR checkout поэтому может подтвердить compilation/package, но подпись сертификатом RuStore нужно проверять отдельно без переноса signing material. Ни один APK пока не передавался пользователю или в магазин.
+
+### Экономическая модель и порог расходов
+
+Бесплатные квоты сбрасываются ежемесячно, а сверх них включается PAYG; автоматического жёсткого cap на расходы у этой архитектуры нет. Для расчётной иллюстрации принято **6 HTTP вызовов на активного пользователя в месяц**, 256 MiB на Function, среднее время обработки 200 ms, и **15 RU на один вызов**. Время и RU на запрос не являются измеренным production workload и должны быть заменены после пилотной телеметрии.
+
+| MAU | Function invocations | Function GB×hour | YDB RU (модель) | Примерный расход по известным квотам |
+|---:|---:|---:|---:|---|
+| 100 | 600 | 0.009 | 9 тыс. | 0 ₽ в пределах указанных квот* |
+| 1 000 | 6 тыс. | 0.085 | 90 тыс. | 0 ₽ в пределах указанных квот* |
+| 10 000 | 60 тыс. | 0.853 | 0.9 млн | 0 ₽ в пределах указанных квот* |
+| 100 000 | 600 тыс. | 8.533 | 9 млн | около 197.12 ₽ за превышение 8 млн YDB RU* |
+
+\* При условии хранения менее 1 GB, Cloud Logging менее 5 GB ingest/1 GB storage, исходящего трафика менее 100 GB, без платных Lockbox и без злоупотребления публичным endpoint. Расчёт 100k: `(9m − 1m free RU) × 24.64 ₽ / 1m RU`. При сценарии 30 вызовов на пользователя и 100k MAU получается 3m Function calls и 42.67 GB×hour; только Function сверх квот — примерно 249.62 ₽ (32.67 GB×hour × 6.48 ₽ + 2m calls × 18.97 ₽/1m), плюс YDB, storage, logs и network. Следовательно, 0 ₽ нельзя гарантировать при росте/атаке.
+
+Lockbox: одна версия одного секрета стоит примерно **19.73 ₽/месяц** (720 × 0.0274 ₽) плюс 3.79 ₽ за каждые 10,000 операций get; при strict 0 ₽ не подходит. Публичный Worker/Function должен оставаться с отключённым checkout до отдельного решения по secret storage и переменной PAYG стоимости.
+
+Официальные источники тарифов на дату этой проверки: [Cloud Functions](https://yandex.cloud/ru/docs/functions/pricing), [Serverless YDB](https://yandex.cloud/ru/docs/ydb/pricing/serverless), [ежемесячные free-tier объёмы](https://yandex.cloud/ru/docs/billing/concepts/serverless-free-tier), [Lockbox](https://yandex.cloud/ru/docs/lockbox/pricing).
+
+## Актуальные blockers перед production
+
+1. Нет доступного YooKassa Secret Key и безопасной zero-cost серверной secret store; живую merchant-аутентификацию и sandbox/production платежи проверить нельзя.
+2. Текущий YDB runtime SA имеет `ydb.editor` на конкретной БД. Область ограничена одной БД, но роль включает изменение схемы/управление БД; на площадке нет очевидной встроенной data-only роли для данного API. Зафиксировать как остаточный IAM риск до продакшна.
+3. Нет подписанного APK на проверенном release сертификате из текущей PR worktree. Signing secrets не копировались.
+4. Публичный PAYG endpoint не имеет финансового hard cap; free quota не даёт строгой гарантии 0 ₽.
+5. Cloudflare production остаётся доступным rollback. Его 3 `ready` записи не были скопированы/удалены и production URL/webhook не менялись.

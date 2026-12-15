@@ -311,9 +311,15 @@ async function getYooPayment(env, fetchImpl, id) {
 }
 
 async function hasSuccessfulRefund(env, fetchImpl, paymentId) {
-  const response = await ykFetch(env, fetchImpl, `/v3/refunds?payment_id=${encodeURIComponent(paymentId)}`, { method: "GET" });
+  const response = await ykFetch(env, fetchImpl, `/v3/refunds?payment_id=${encodeURIComponent(paymentId)}&limit=100`, { method: "GET" });
   if (!response.ok) throw new Error("yookassa_refund_status_unavailable");
   const result = await response.json();
+  // Never grant/keep PRO based on a truncated first page: a later page may
+  // contain the remaining part of a full refund. Fail closed if pagination is
+  // present; resolving unusually large refund histories can be retried later.
+  if (typeof result.next_cursor === "string" && result.next_cursor.length > 0) {
+    throw new Error("yookassa_refund_list_truncated");
+  }
   return hasFullSuccessfulRefund(result.items ?? [], paymentId, { value: PRO_PRICE_VALUE, currency: PRO_CURRENCY });
 }
 

@@ -305,6 +305,55 @@ test("rejects unsupported HTTP methods/CORS preflight, prevents double payment o
   assert.equal(ykCreateCalls, 1);
 });
 
+test("fails closed when YooKassa refund results are paginated", async () => {
+  const { privateKeyPem } = makeKeys();
+  const store = new InMemoryProStore();
+  const paymentId = "55555555-5555-4555-8555-555555555555";
+  const handler = createApp({
+    store,
+    env: makeEnv(privateKeyPem),
+    fetchImpl: async (url, init) => {
+      const order = [...store.orders.values()][0];
+      if (url.endsWith("/v3/payments") && init.method === "POST") {
+        const body = JSON.parse(init.body);
+        return new Response(JSON.stringify({
+          id: paymentId,
+          status: "succeeded",
+          paid: true,
+          test: true,
+          amount: body.amount,
+          metadata: body.metadata,
+        }), { status: 200 });
+      }
+      if (url.endsWith(`/v3/refunds?payment_id=${paymentId}&limit=100`)) {
+        return new Response(JSON.stringify({ items: [], next_cursor: "remaining-page" }), { status: 200 });
+      }
+      if (url.endsWith(`/v3/payments/${paymentId}`)) {
+        return new Response(JSON.stringify({
+          id: paymentId,
+          status: "succeeded",
+          paid: true,
+          test: true,
+          amount: { value: "99.00", currency: "RUB" },
+          metadata: { order_id: order.id, product_id: "soundo_pro_lifetime" },
+        }), { status: 200 });
+      }
+      return new Response("not_found", { status: 404 });
+    },
+  });
+
+  const created = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "D".repeat(32) }));
+  const { orderId, accessToken } = JSON.parse(created.body);
+  const payment = await handler(httpEvent(
+    "POST",
+    `/v1/orders/${orderId}/payment`,
+    { paymentToken: "T".repeat(32) },
+    { "X-Order-Access": accessToken },
+  ));
+  assert.equal(payment.statusCode, 503);
+  assert.equal(JSON.parse(payment.body).license, undefined);
+});
+
 test("does not trust caller supplied X-Forwarded-For when platform source IP is missing", async () => {
   const { privateKeyPem } = makeKeys();
   const handler = createApp({ store: new InMemoryProStore(), env: makeEnv(privateKeyPem), fetchImpl: async () => new Response("unexpected", { status: 500 }) });
