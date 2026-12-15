@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
-import { Driver, TokenAuthService, TypedValues } from "ydb-sdk";
+import ydbSdk from "ydb-sdk";
+
+// ydb-sdk 5.11.1's `import` export points at CommonJS output. Importing named
+// exports works on newer Node releases that infer CJS exports, but fails on
+// the Node 22 runtime used by Cloud Functions and CI.
+const { Driver, TokenAuthService, TypedValues } = ydbSdk;
 
 const SERIALIZABLE_RW = { serializableReadWrite: {} };
 const MAX_SERIALIZABLE_RETRIES = 6;
