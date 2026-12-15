@@ -396,6 +396,8 @@ test("webhook recovers a payment after the create-payment request timed out", as
   assert.equal(attempt.payment_id, paymentId);
   assert.equal(attempt.status, "pending");
   assert.equal((await store.getOrderById(orderId)).status, "pending");
+  assert.equal(await store.rejectAttempt(attempt.id, orderId), false, "a webhook-attached provider payment must never be released as rejected");
+  assert.equal(await store.attachPaymentIdToInflightAttempt(attempt.id, paymentId), true, "re-attaching the same provider ID is idempotent");
 
   const status = await handler(httpEvent("GET", `/v1/orders/${orderId}`, undefined, { "X-Order-Access": accessToken }));
   assert.equal(status.statusCode, 200);
