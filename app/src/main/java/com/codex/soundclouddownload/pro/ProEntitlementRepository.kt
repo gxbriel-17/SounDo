@@ -168,7 +168,10 @@ object ProEntitlementRepository {
         }
     }
 
-    internal suspend fun refreshPending(context: Context): YooKassaResult? = lock.withLock {
+    internal suspend fun refreshPending(
+        context: Context,
+        retryUncertainPayment: Boolean = false,
+    ): YooKassaResult? = lock.withLock {
         val store = store(context)
         val cachedPro = _status.value as? ProLicenseStatus.Pro
         val id = store.get(KEY_ORDER_ID)
@@ -212,6 +215,10 @@ object ProEntitlementRepository {
         }
         if (result.status == "pending" && result.confirmationUrl == null) {
             val token = store.get(KEY_PAYMENT_TOKEN)
+            if (!shouldRetryUncertainPayment(retryUncertainPayment, token)) {
+                _status.value = cachedPro ?: ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
+                return result
+            }
             if (!token.isNullOrBlank()) {
                 val retry = try {
                     backend.createPayment(order, token)
@@ -371,3 +378,6 @@ object ProEntitlementRepository {
         return out.toString()
     }
 }
+
+internal fun shouldRetryUncertainPayment(explicitRetry: Boolean, paymentToken: String?): Boolean =
+    explicitRetry && !paymentToken.isNullOrBlank()

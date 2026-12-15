@@ -1130,6 +1130,22 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                         if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) confirmationRequest = result
                     }
                 },
+                onRetryPaymentClick = {
+                    proScope.launch {
+                        lastConfirmationUrl = null
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) {
+                                com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(
+                                    context,
+                                    retryUncertainPayment = true,
+                                )
+                            }
+                        }.getOrNull()
+                        if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
+                            confirmationRequest = result
+                        }
+                    }
+                },
                 onBuyClick = {
                     proScope.launch {
                         val activity = context as? Activity

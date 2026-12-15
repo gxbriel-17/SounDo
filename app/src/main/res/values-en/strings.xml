@@ -429,7 +429,8 @@
     <string name="pro_gateway_unavailable_notice">Payments are unavailable: YooKassa gateway or keys are not configured.</string>
     <string name="pro_restore_unavailable_notice">Purchase restoration is unavailable: verification backend is not configured.</string>
     <string name="pro_payment_canceled_notice">Payment was canceled. No completed charge was confirmed; you can try again.</string>
-    <string name="pro_payment_failed_notice">Payment status could not be checked. Try again later; do not pay again until the status updates.</string>
+    <string name="pro_payment_failed_notice">YooKassa did not confirm the payment result. Check its status first; the retry below reuses the same payment attempt.</string>
+    <string name="pro_retry_payment_request">Retry payment request</string>
     <string name="pro_payment_pending_notice">Waiting for payment confirmation from YooKassa…</string>
     <string name="pro_restore_not_found_notice">No purchase was found for this code. Check it and try again.</string>
     <string name="pro_active_license_message">Your lifetime SounDo PRO license is active. No additional purchase is required.</string>

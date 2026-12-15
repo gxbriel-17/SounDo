@@ -91,6 +91,7 @@ fun SoundoProDialog(
     status: ProLicenseStatus,
     recoveryCode: String?,
     onCheckPaymentClick: () -> Unit,
+    onRetryPaymentClick: () -> Unit,
     onBuyClick: () -> Unit,
     onRestoreClick: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -189,6 +190,11 @@ fun SoundoProDialog(
                         if (mustCheckPayment) {
                             TextButton(onClick = onCheckPaymentClick, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
                                 Text(stringResource(R.string.pro_check_payment_status), color = SoundoColors.primary)
+                            }
+                        }
+                        if ((status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.PAYMENT_FAILED) {
+                            TextButton(onClick = onRetryPaymentClick, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.pro_retry_payment_request), color = SoundoColors.primary)
                             }
                         }
                         TextButton(onClick = { SoundoHaptics.tap(view); showRestoreDialog = true },

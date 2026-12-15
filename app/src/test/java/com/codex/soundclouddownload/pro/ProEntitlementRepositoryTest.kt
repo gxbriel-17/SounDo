@@ -64,6 +64,14 @@ class ProEntitlementRepositoryTest {
     }
 
     @Test
+    fun `uncertain payment is retried only after explicit action with saved token`() {
+        assertFalse(shouldRetryUncertainPayment(explicitRetry = false, paymentToken = "saved-token"))
+        assertFalse(shouldRetryUncertainPayment(explicitRetry = true, paymentToken = null))
+        assertFalse(shouldRetryUncertainPayment(explicitRetry = true, paymentToken = " "))
+        assertTrue(shouldRetryUncertainPayment(explicitRetry = true, paymentToken = "saved-token"))
+    }
+
+    @Test
     fun `buildPaymentParameters excludes YOO_MONEY when authCenterClientId is absent`() {
         val params = ProEntitlementRepository.buildPaymentParameters(
             title = "СаунДо PRO",
