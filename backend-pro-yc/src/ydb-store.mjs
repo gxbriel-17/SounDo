@@ -565,7 +565,9 @@ export class YdbProStore {
         DECLARE $aid AS Utf8;
         DECLARE $oid AS Utf8;
         DECLARE $now AS Int64;
-        UPDATE pro_payment_attempts SET status = "rejected", updated_at = $now WHERE id = $aid AND payment_id IS NULL;
+        DECLARE $allowed AS List<Utf8>;
+        UPDATE pro_payment_attempts SET status = "rejected", updated_at = $now
+        WHERE id = $aid AND payment_id IS NULL AND status IN $allowed;
         UPDATE pro_orders SET status = "ready", updated_at = $now WHERE id = $oid AND status = "pending";
         DELETE FROM pro_active_attempts WHERE order_id = $oid AND attempt_id = $aid;
       `;
@@ -573,6 +575,7 @@ export class YdbProStore {
         $aid: TypedValues.utf8(attemptId),
         $oid: TypedValues.utf8(orderId),
         $now: TypedValues.int64(now),
+        $allowed: TypedValues.list(["creating", "uncertain"].map((value) => TypedValues.utf8(value))),
       }, { txId, commitTx: true });
       return true;
     }));
