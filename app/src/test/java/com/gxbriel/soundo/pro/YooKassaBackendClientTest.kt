@@ -46,4 +46,19 @@ class YooKassaBackendClientTest {
             resolveBackendUrl("https://api.example.test/", "/v1/orders"),
         )
     }
+
+    @Test
+    fun parsesSafeProviderRejectionFieldsForFreshTokenRecovery() {
+        val error = parseYooKassaBackendException(
+            422,
+            """{"error":"payment_rejected","providerCode":"invalid_request","providerParameter":"payment_token","diagnosticId":"9f620dfa-40e0-4797-9b8c-010cbb621a77","newTokenRequired":true}""",
+        )
+
+        assertEquals("payment_rejected", error.code)
+        assertEquals("invalid_request", error.providerCode)
+        assertEquals("payment_token", error.providerParameter)
+        assertEquals("9f620dfa-40e0-4797-9b8c-010cbb621a77", error.diagnosticId)
+        assertEquals(true, error.newTokenRequired)
+        assertEquals(false, error.retrySameTokenOnly)
+    }
 }

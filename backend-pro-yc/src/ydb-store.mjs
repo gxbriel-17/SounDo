@@ -75,7 +75,7 @@ export class InMemoryProStore {
   async getLatestAttempt(orderId) {
     const list = [...this.attempts.values()]
       .filter((a) => a.order_id === orderId)
-      .sort((a, b) => b.created_at - a.created_at);
+      .sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id));
     return list[0] ? { ...list[0] } : null;
   }
 
@@ -89,10 +89,13 @@ export class InMemoryProStore {
     if (activeId) {
       return { ...this.attempts.get(activeId) };
     }
-    const latest = await this.getLatestAttempt(orderId);
+    const latest = [...this.attempts.values()]
+      .filter((attempt) => attempt.order_id === orderId)
+      .sort((a, b) => b.created_at - a.created_at)[0];
     if (latest && (latest.status === "succeeded" || latest.status === "refunded")) {
       return latest;
     }
+    const createdAt = Math.max(now, latest ? Number(latest.created_at) + 1 : now);
     const attempt = {
       id: crypto.randomUUID(),
       order_id: orderId,
@@ -101,15 +104,15 @@ export class InMemoryProStore {
       payment_id: null,
       status: "creating",
       is_test: null,
-      created_at: now,
-      updated_at: now,
+      created_at: createdAt,
+      updated_at: createdAt,
     };
     this.attempts.set(attempt.id, attempt);
     this.activeAttempts.set(orderId, attempt.id);
     const order = this.orders.get(orderId);
     if (order) {
       order.status = "pending";
-      order.updated_at = now;
+      order.updated_at = createdAt;
     }
     return { ...attempt };
   }
@@ -152,6 +155,27 @@ export class InMemoryProStore {
     attempt.updated_at = now;
     this.attemptsByPaymentId.set(paymentId, attemptId);
     return true;
+  }
+
+  async rejectAttempt(attemptId, orderId, now = Date.now()) {
+    const attempt = this.attempts.get(attemptId);
+    if (!attempt || attempt.payment_id) return false;
+    attempt.status = "rejected";
+    attempt.updated_at = now;
+    const order = this.orders.get(orderId);
+    if (order && order.status === "pending") {
+      order.status = "ready";
+      order.updated_at = now;
+    }
+    if (this.activeAttempts.get(orderId) === attemptId) this.activeAttempts.delete(orderId);
+    return true;
+  }
+
+  async markAttemptUncertain(attemptId, now = Date.now()) {
+    const attempt = this.attempts.get(attemptId);
+    if (!attempt || attempt.payment_id || ["rejected", "succeeded", "refunded", "canceled"].includes(attempt.status)) return;
+    attempt.status = "uncertain";
+    attempt.updated_at = now;
   }
 
   async markOrderAndAttemptStatus({ attemptId, orderId, attemptStatus, orderStatus, isTest = null, now = Date.now() }) {
@@ -390,7 +414,7 @@ export class YdbProStore {
         SELECT id, order_id, idempotence_key, payment_token_sha256, payment_id, status, is_test, created_at, updated_at
         FROM pro_payment_attempts VIEW pro_attempts_order_idx
         WHERE order_id = $orderId
-        ORDER BY created_at DESC LIMIT 1;
+        ORDER BY created_at DESC, id DESC LIMIT 1;
       `;
       const res = await session.executeQuery(q, { $orderId: TypedValues.utf8(orderId) });
       return rowsToObjects(res.resultSets?.[0])[0] || null;
@@ -429,6 +453,14 @@ export class YdbProStore {
         return rowsToObjects(aRes.resultSets?.[0])[0];
       }
 
+      const latestQ = `
+        DECLARE $orderId AS Utf8;
+        SELECT created_at FROM pro_payment_attempts VIEW pro_attempts_order_idx
+        WHERE order_id = $orderId ORDER BY created_at DESC, id DESC LIMIT 1;
+      `;
+      const latestRes = await session.executeQuery(latestQ, { $orderId: TypedValues.utf8(orderId) }, { txId });
+      const latestCreatedAt = rowsToObjects(latestRes.resultSets?.[0])[0]?.created_at;
+      const createdAt = Math.max(now, latestCreatedAt == null ? now : Number(latestCreatedAt) + 1);
       const attempt = {
         id: crypto.randomUUID(),
         order_id: orderId,
@@ -437,8 +469,8 @@ export class YdbProStore {
         payment_id: null,
         status: "creating",
         is_test: null,
-        created_at: now,
-        updated_at: now,
+        created_at: createdAt,
+        updated_at: createdAt,
       };
       const qInsert = `
         DECLARE $id AS Utf8;
@@ -456,7 +488,7 @@ export class YdbProStore {
           $id: TypedValues.utf8(attempt.id),
           $orderId: TypedValues.utf8(orderId),
           $idem: TypedValues.utf8(attempt.idempotence_key),
-          $now: TypedValues.int64(now),
+          $now: TypedValues.int64(createdAt),
         },
         { txId, commitTx: true },
       );
@@ -506,6 +538,51 @@ export class YdbProStore {
         $ast: TypedValues.utf8(attemptStatus),
         $ost: TypedValues.utf8(orderStatus),
         $test: TypedValues.bool(Boolean(isTest)),
+        $now: TypedValues.int64(now),
+      });
+    });
+  }
+
+  async rejectAttempt(attemptId, orderId, now = Date.now()) {
+    return await this.withSerializableRetry(() => this.withSession(async (session) => {
+      const selectQ = `
+        DECLARE $aid AS Utf8;
+        SELECT payment_id FROM pro_payment_attempts WHERE id = $aid LIMIT 1;
+      `;
+      const selected = await session.executeQuery(selectQ, { $aid: TypedValues.utf8(attemptId) }, { beginTx: SERIALIZABLE_RW });
+      const txId = selected.txMeta?.id;
+      const attempt = rowsToObjects(selected.resultSets?.[0])[0];
+      if (!attempt || attempt.payment_id) {
+        await session.commitTransaction({ txId });
+        return false;
+      }
+      const updateQ = `
+        DECLARE $aid AS Utf8;
+        DECLARE $oid AS Utf8;
+        DECLARE $now AS Int64;
+        UPDATE pro_payment_attempts SET status = "rejected", updated_at = $now WHERE id = $aid AND payment_id IS NULL;
+        UPDATE pro_orders SET status = "ready", updated_at = $now WHERE id = $oid AND status = "pending";
+        DELETE FROM pro_active_attempts WHERE order_id = $oid AND attempt_id = $aid;
+      `;
+      await session.executeQuery(updateQ, {
+        $aid: TypedValues.utf8(attemptId),
+        $oid: TypedValues.utf8(orderId),
+        $now: TypedValues.int64(now),
+      }, { txId, commitTx: true });
+      return true;
+    }));
+  }
+
+  async markAttemptUncertain(attemptId, now = Date.now()) {
+    await this.withSession(async (session) => {
+      const q = `
+        DECLARE $aid AS Utf8;
+        DECLARE $now AS Int64;
+        UPDATE pro_payment_attempts SET status = "uncertain", updated_at = $now
+        WHERE id = $aid AND payment_id IS NULL AND status IN ("creating", "uncertain");
+      `;
+      await session.executeQuery(q, {
+        $aid: TypedValues.utf8(attemptId),
         $now: TypedValues.int64(now),
       });
     });

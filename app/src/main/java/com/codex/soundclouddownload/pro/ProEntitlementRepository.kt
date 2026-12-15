@@ -31,10 +31,14 @@ sealed interface ProLicenseStatus {
 
 enum class ProPaymentNotice {
     GATEWAY_NOT_CONNECTED,
+    PAYMENTS_DISABLED,
     RESTORE_NOT_CONNECTED,
     RESTORE_NOT_FOUND,
     PAYMENT_CANCELED,
     PAYMENT_FAILED,
+    PAYMENT_REJECTED,
+    MOBILE_PAYMENT_TOKEN_REJECTED,
+    PAYMENT_RECONCILIATION_REQUIRED,
     LICENSE_REJECTED,
 }
 
@@ -141,7 +145,7 @@ object ProEntitlementRepository {
         }.onFailure {
             if (it is CancellationException) throw it
             val notice = if ((it as? YooKassaBackendException)?.code == "checkout_not_enabled") {
-                ProPaymentNotice.GATEWAY_NOT_CONNECTED
+                ProPaymentNotice.PAYMENTS_DISABLED
             } else ProPaymentNotice.PAYMENT_FAILED
             _status.value = ProLicenseStatus.Error(notice)
         }.getOrNull()
@@ -159,10 +163,21 @@ object ProEntitlementRepository {
             result
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
-            // Keep the encrypted, short-lived one-use token to reconcile the same attempt after a timeout.
-            val notice = if ((error as? YooKassaBackendException)?.code == "checkout_not_enabled") {
-                ProPaymentNotice.GATEWAY_NOT_CONNECTED
-            } else ProPaymentNotice.PAYMENT_FAILED
+            val backendError = error as? YooKassaBackendException
+            val notice = when (backendError?.code) {
+                "checkout_not_enabled" -> ProPaymentNotice.PAYMENTS_DISABLED
+                "payment_rejected" -> {
+                    store.remove(KEY_PAYMENT_TOKEN)
+                    if (backendError.providerCode == "invalid_request" && backendError.providerParameter == "payment_token") {
+                        ProPaymentNotice.MOBILE_PAYMENT_TOKEN_REJECTED
+                    } else ProPaymentNotice.PAYMENT_REJECTED
+                }
+                "payment_reconciliation_required" -> {
+                    store.remove(KEY_PAYMENT_TOKEN)
+                    ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED
+                }
+                else -> ProPaymentNotice.PAYMENT_FAILED
+            }
             _status.value = ProLicenseStatus.Error(notice)
             throw error
         }
@@ -213,6 +228,11 @@ object ProEntitlementRepository {
             _status.value = ProLicenseStatus.Free
             return result
         }
+        if (result.status == "rejected") {
+            store.remove(KEY_PAYMENT_TOKEN)
+            _status.value = cachedPro ?: ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_REJECTED)
+            return result
+        }
         if (result.status == "pending" && result.confirmationUrl == null) {
             val token = store.get(KEY_PAYMENT_TOKEN)
             if (!shouldRetryUncertainPayment(retryUncertainPayment, token)) {
@@ -224,16 +244,28 @@ object ProEntitlementRepository {
                     backend.createPayment(order, token)
                 } catch (error: Throwable) {
                     if (error is CancellationException) throw error
-                    _status.value = cachedPro ?: ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
+                    val backendError = error as? YooKassaBackendException
+                    if (backendError?.code == "payment_rejected" || backendError?.code == "payment_reconciliation_required") {
+                        store.remove(KEY_PAYMENT_TOKEN)
+                    }
+                    val notice = when (backendError?.code) {
+                        "checkout_not_enabled" -> ProPaymentNotice.PAYMENTS_DISABLED
+                        "payment_rejected" -> if (backendError.providerCode == "invalid_request" && backendError.providerParameter == "payment_token") {
+                            ProPaymentNotice.MOBILE_PAYMENT_TOKEN_REJECTED
+                        } else ProPaymentNotice.PAYMENT_REJECTED
+                        "payment_reconciliation_required" -> ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED
+                        else -> ProPaymentNotice.PAYMENT_FAILED
+                    }
+                    _status.value = cachedPro ?: ProLicenseStatus.Error(notice)
                     throw error
                 }
                 applyReconciledResult(context, retry, cachedPro)
-                if (retry.status != "pending") store.remove(KEY_PAYMENT_TOKEN)
+                if (retry.status != "pending" || retry.confirmationUrl != null) store.remove(KEY_PAYMENT_TOKEN)
                 return retry
             }
         }
         applyReconciledResult(context, result, cachedPro)
-        if (result.status != "pending") store.remove(KEY_PAYMENT_TOKEN)
+        if (result.status != "pending" || result.confirmationUrl != null) store.remove(KEY_PAYMENT_TOKEN)
         result
     }
 
@@ -300,6 +332,7 @@ object ProEntitlementRepository {
                 else activate(context, license)
             }
             "canceled" -> _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_CANCELED)
+            "rejected" -> _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_REJECTED)
             "refunded" -> {
                 store(context).remove(KEY_LICENSE)
                 _status.value = ProLicenseStatus.Free

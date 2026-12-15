@@ -32,6 +32,11 @@ try {
   const paymentTokenHash = crypto.randomBytes(32).toString("base64url");
   const bound = await store.bindAttemptToken(attempt.id, paymentTokenHash, now + 2);
   assert.equal(bound?.payment_token_sha256, paymentTokenHash);
+  assert.equal(await store.rejectAttempt(attempt.id, orderId, now + 3), true);
+  assert.equal((await persistenceVerifier.getLatestAttempt(orderId))?.status, "rejected", "a definitive provider rejection must persist");
+  assert.equal((await persistenceVerifier.getOrderById(orderId))?.status, "ready", "a rejected token must release the pending order");
+  const retryAttempt = await store.createOrReuseActiveAttempt(orderId, now + 4);
+  assert.notEqual(retryAttempt.id, attempt.id, "a fresh token must get a new idempotency attempt after definitive rejection");
 
   assert.equal(await store.allowRequest(bucketKey, 2, 1_000, now), true);
   assert.equal(await store.allowRequest(bucketKey, 2, 1_000, now + 1), true);
@@ -39,7 +44,7 @@ try {
   assert.equal(await store.allowRequest(bucketKey, 2, 1_000, now + 1_000), true);
 
   await store.markOrderAndAttemptStatus({
-    attemptId: attempt.id,
+    attemptId: retryAttempt.id,
     orderId,
     attemptStatus: "canceled",
     orderStatus: "canceled",
@@ -47,9 +52,9 @@ try {
   });
   assert.equal((await persistenceVerifier.getOrderById(orderId))?.status, "canceled", "a fresh driver must read the committed status update");
   const nextAttempt = await store.createOrReuseActiveAttempt(orderId, now + 1_002);
-  assert.notEqual(nextAttempt.id, attempt.id, "terminal attempts must release the active-order slot");
+  assert.notEqual(nextAttempt.id, retryAttempt.id, "terminal attempts must release the active-order slot");
 
-  process.stdout.write("YDB integration: persistence, concurrent active-attempt idempotency, rate-limit rollover, and terminal release PASS\n");
+  process.stdout.write("YDB integration: persistence, concurrent active-attempt idempotency, rejected-token release, rate-limit rollover, and terminal release PASS\n");
 } finally {
   await store.withSession(async (session) => {
     await session.executeQuery(

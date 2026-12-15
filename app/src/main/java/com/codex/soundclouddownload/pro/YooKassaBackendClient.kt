@@ -80,10 +80,9 @@ internal class YooKassaBackendClient {
         val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             http.newCall(request).execute().use { result ->
                 val responseText = result.body?.string().orEmpty()
-                if (!result.isSuccessful) throw YooKassaBackendException(
-                    result.code,
-                    runCatching { JSONObject(responseText).optString("error") }.getOrNull().orEmpty(),
-                )
+                if (!result.isSuccessful) {
+                    throw parseYooKassaBackendException(result.code, responseText)
+                }
                 JSONObject(responseText)
             }
         }
@@ -113,4 +112,25 @@ internal fun resolveBackendUrl(base: String, path: String): String {
     return "$normalizedBase$path"
 }
 
-internal class YooKassaBackendException(val statusCode: Int, val code: String) : Exception("yookassa_backend_$statusCode")
+internal class YooKassaBackendException(
+    val statusCode: Int,
+    val code: String,
+    val providerCode: String? = null,
+    val providerParameter: String? = null,
+    val diagnosticId: String? = null,
+    val retrySameTokenOnly: Boolean = false,
+    val newTokenRequired: Boolean = false,
+) : Exception("yookassa_backend_$statusCode")
+
+internal fun parseYooKassaBackendException(statusCode: Int, responseText: String): YooKassaBackendException {
+    val body = runCatching { JSONObject(responseText) }.getOrNull()
+    return YooKassaBackendException(
+        statusCode = statusCode,
+        code = body?.optString("error").orEmpty(),
+        providerCode = body?.optString("providerCode")?.takeIf(String::isNotBlank),
+        providerParameter = body?.optString("providerParameter")?.takeIf(String::isNotBlank),
+        diagnosticId = body?.optString("diagnosticId")?.takeIf(String::isNotBlank),
+        retrySameTokenOnly = body?.optBoolean("retrySameTokenOnly") == true,
+        newTokenRequired = body?.optBoolean("newTokenRequired") == true,
+    )
+}
