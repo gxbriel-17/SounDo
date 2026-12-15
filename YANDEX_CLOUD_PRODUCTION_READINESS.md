@@ -149,3 +149,23 @@ Lockbox: одна версия одного секрета стоит приме
 3. Нет подписанного APK на проверенном release сертификате из текущей PR worktree. Signing secrets не копировались.
 4. Публичный PAYG endpoint не имеет финансового hard cap; free quota не даёт строгой гарантии 0 ₽.
 5. Cloudflare production остаётся доступным rollback. Его 3 `ready` записи не были скопированы/удалены и production URL/webhook не менялись.
+
+## Проверка candidate `5e3fb399ba4da56229983ba995b24011ae6057d0` — 15 декабря 2026
+
+### Staging deployment и HTTPS
+
+- После push развернута новая версия существующей Function `soundo-pro-yc-test`, без создания ресурсов: version `d4ee62o1v4pmek6e0nnq`, runtime `nodejs22`, 256 MiB, timeout 15 s, runtime SA `soundo-pro-runtime` (`aje2g4q3bb3mkdtc9kab`). Тег `$latest` подтверждён через CLI; Function использует environment только для YDB endpoint/database и флагов test-mode/checkout. `PAYMENTS_ENABLED=false`; production secrets не добавлялись.
+- ZIP backend bundle — **553 602 bytes**, direct-upload limit 3.5 MB соблюдён.
+- На `OUKITELS11526013` (Android 14 / API 34) проверен прямой HTTPS из Android shell через `curl --noproxy '*'`: `/health` вернул `200`, `checkoutEnabled=false`. Затем с телефона проверены создание заказа, чтение `ready`, restore, повторное создание по recovery code (тот же order ID) и payment endpoint (`503 checkout_not_enabled`). Тестовый заказ и связанные записи удалены из staging YDB после smoke. Ни один запрос не создавал платеж в YooKassa.
+
+### Android и release APK
+
+- На телефоне `OUKITELS11526013` отсутствовавший ранее пакет `com.gxbriel.soundo` установлен из текущего Debug APK; приложение открылось без AndroidRuntime fatal exception. На реальном экране PRO показаны цена 99 ₽ и восстановление покупки. Покупка не запускалась; UI тест не является приёмкой платежа.
+- `testDebugUnitTest`, `lintDebug`, `assembleDebug` — **PASS**. `assembleBenchmark` после временной ошибки packaging повторно завершился **PASS**. `assembleRelease` — **PASS** с локальной release signing config; секреты подписи передавались Gradle только через временные process environment variables и сразу удалены.
+- Release APK: подпись `apksigner verify` — **PASS**; 16 KB zip alignment — **PASS**; сканирование распакованных APK entries не обнаружило marker-строк приватного YooKassa/лицензионного ключа. APK SHA-256 `D7A11A458740A9CEA557C6577BC358EA222FC6B0086641A8764BBEAA9182F23A` (168 741 666 bytes). APK не публиковался и не передавался в RuStore.
+
+### CI и оставшиеся условия
+
+- Для `5e3fb39` GitHub Actions run `49496920345` завершился до запуска обоих jobs (`steps: []`, runner не выдан). Проверка annotations сообщила: “The job was not started because recent account payments have failed or your spending limit needs to be increased.” Это проблема billing/spending limit GitHub, а не результат локальных проверок; workflow и billing не менялись.
+- YooKassa Secret Key не найден ни в доступном environment, ни в локальной конфигурации проекта, ни среди GitHub Actions secrets; Cloud Lockbox отсутствует. Коммерческую аутентификацию, sandbox/payment/webhook и реальный возврат подтвердить нельзя. `PAYMENTS_ENABLED` остаётся `false`, production Android URL/webhook и Cloudflare production не менялись.
+- Поэтому backend staging технически развернут и проходит прямой Android smoke, но коммерческая покупка и весь production acceptance **не готовы**. Остаются секрет для серверной аутентификации (или одобренное платное хранение), сверка стоимости/порогов, sandbox-проверки без реальных списаний, повторное выполнение CI после восстановления GitHub billing и отдельное разрешение на production switch.
