@@ -354,6 +354,78 @@ test("fails closed when YooKassa refund results are paginated", async () => {
   assert.equal(JSON.parse(payment.body).license, undefined);
 });
 
+test("staging checkout requires its separate owner-only token when public payments stay disabled", async () => {
+  const { privateKeyPem } = makeKeys();
+  const store = new InMemoryProStore();
+  let paymentCalls = 0;
+  const handler = createApp({
+    store,
+    env: makeEnv(privateKeyPem, {
+      PAYMENTS_ENABLED: "false",
+      STAGING_CHECKOUT_ENABLED: "true",
+      STAGING_CHECKOUT_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString(),
+      STAGING_CHECKOUT_TOKEN: "staging-only-token-1234567890123456",
+    }),
+    fetchImpl: async (url, init) => {
+      paymentCalls += 1;
+      assert.equal(url.endsWith("/v3/payments"), true);
+      assert.equal(init.method, "POST");
+      return new Response(JSON.stringify({
+        id: "66666666-6666-4666-8666-666666666666",
+        status: "pending",
+        paid: false,
+        test: true,
+        amount: { value: "99.00", currency: "RUB" },
+        confirmation: { type: "redirect", confirmation_url: "https://yoomoney.ru/checkout/confirm/staging" },
+        metadata: JSON.parse(init.body).metadata,
+      }), { status: 200 });
+    },
+  });
+  const created = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "E".repeat(32) }));
+  const { orderId, accessToken } = JSON.parse(created.body);
+  const event = httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: "P".repeat(32) }, { "X-Order-Access": accessToken });
+
+  const blocked = await handler(event);
+  assert.equal(blocked.statusCode, 503);
+  assert.equal(JSON.parse(blocked.body).error, "checkout_not_enabled");
+  assert.equal(paymentCalls, 0);
+
+  event.headers["X-Staging-Checkout-Key"] = "staging-only-token-1234567890123456";
+  const allowed = await handler(event);
+  assert.equal(allowed.statusCode, 200);
+  assert.equal(JSON.parse(allowed.body).status, "pending");
+  assert.equal(paymentCalls, 1);
+});
+
+test("staging checkout token expires and fails closed", async () => {
+  const { privateKeyPem } = makeKeys();
+  const store = new InMemoryProStore();
+  let paymentCalls = 0;
+  const handler = createApp({
+    store,
+    env: makeEnv(privateKeyPem, {
+      PAYMENTS_ENABLED: "false",
+      STAGING_CHECKOUT_ENABLED: "true",
+      STAGING_CHECKOUT_EXPIRES_AT: new Date(Date.now() - 1_000).toISOString(),
+      STAGING_CHECKOUT_TOKEN: "staging-only-token-1234567890123456",
+    }),
+    fetchImpl: async () => {
+      paymentCalls += 1;
+      return new Response("unexpected", { status: 500 });
+    },
+  });
+  const created = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "F".repeat(32) }));
+  const { orderId, accessToken } = JSON.parse(created.body);
+  const response = await handler(httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: "P".repeat(32) }, {
+    "X-Order-Access": accessToken,
+    "X-Staging-Checkout-Key": "staging-only-token-1234567890123456",
+  }));
+
+  assert.equal(response.statusCode, 503);
+  assert.equal(JSON.parse(response.body).error, "checkout_not_enabled");
+  assert.equal(paymentCalls, 0);
+});
+
 test("does not trust caller supplied X-Forwarded-For when platform source IP is missing", async () => {
   const { privateKeyPem } = makeKeys();
   const handler = createApp({ store: new InMemoryProStore(), env: makeEnv(privateKeyPem), fetchImpl: async () => new Response("unexpected", { status: 500 }) });

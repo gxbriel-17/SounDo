@@ -9,6 +9,9 @@ param(
     [string]$Runtime = "nodejs22",
     [string]$Memory = "256m",
     [string]$ExecutionTimeout = "15s",
+    [string]$LockboxSecretId,
+    [string]$LockboxVersionId,
+    [switch]$EnableStagingCheckout,
     [switch]$DryRun
 )
 
@@ -73,16 +76,46 @@ try {
         return
     }
 
-    & $YcExecutable serverless function version create `
-        --function-name $FunctionName `
-        --runtime $Runtime `
-        --entrypoint index.handler `
-        --memory $Memory `
-        --execution-timeout $ExecutionTimeout `
-        --service-account-id $ServiceAccountId `
-        --source-path $zipPath `
-        --environment "YDB_ENDPOINT=$YdbEndpoint,YDB_DATABASE=$YdbDatabase,PAYMENTS_ENABLED=false,YOOKASSA_EXPECT_TEST=true,YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED=true" `
-        --format json
+    if ($EnableStagingCheckout -and ([string]::IsNullOrWhiteSpace($LockboxSecretId) -or [string]::IsNullOrWhiteSpace($LockboxVersionId))) {
+        throw "Staging checkout requires an explicit Lockbox secret and version."
+    }
+
+    $stagingEnabled = $EnableStagingCheckout.IsPresent
+    $expectedTest = if ($stagingEnabled) { "false" } else { "true" }
+    $manualReceiptsConfirmed = if ($stagingEnabled) { "true" } else { "false" }
+    $stagingExpiresAt = if ($stagingEnabled) { [DateTimeOffset]::UtcNow.AddDays(7).ToString("o") } else { "" }
+    $versionArgs = @(
+        "serverless", "function", "version", "create",
+        "--function-name", $FunctionName,
+        "--runtime", $Runtime,
+        "--entrypoint", "index.handler",
+        "--memory", $Memory,
+        "--execution-timeout", $ExecutionTimeout,
+        "--service-account-id", $ServiceAccountId,
+        "--source-path", $zipPath,
+        "--environment", "YDB_ENDPOINT=$YdbEndpoint,YDB_DATABASE=$YdbDatabase,PAYMENTS_ENABLED=false,STAGING_CHECKOUT_ENABLED=$($stagingEnabled.ToString().ToLowerInvariant()),STAGING_CHECKOUT_EXPIRES_AT=$stagingExpiresAt,YOOKASSA_EXPECT_TEST=$expectedTest,MANUAL_RECEIPTS_CONFIRMED=$manualReceiptsConfirmed,YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED=true"
+    )
+    if ($LockboxSecretId -or $LockboxVersionId) {
+        if ([string]::IsNullOrWhiteSpace($LockboxSecretId) -or [string]::IsNullOrWhiteSpace($LockboxVersionId)) {
+            throw "Both LockboxSecretId and LockboxVersionId are required."
+        }
+        $secretMappings = @(
+            @{ Environment = "YOOKASSA_SHOP_ID"; Key = "shop_id" },
+            @{ Environment = "YOOKASSA_SECRET_KEY"; Key = "yookassa_secret_key" },
+            @{ Environment = "PRO_LICENSE_PRIVATE_KEY_PKCS8"; Key = "pro_license_private_key_pkcs8" },
+            @{ Environment = "PRO_LICENSE_KEY_ID"; Key = "pro_license_key_id" },
+            @{ Environment = "STAGING_CHECKOUT_TOKEN"; Key = "staging_checkout_token" }
+        )
+        foreach ($mapping in $secretMappings) {
+            $versionArgs += @(
+                "--secret",
+                "environment-variable=$($mapping.Environment),id=$LockboxSecretId,version-id=$LockboxVersionId,key=$($mapping.Key)"
+            )
+        }
+    }
+    $versionArgs += "--format", "json"
+
+    & $YcExecutable @versionArgs
     if ($LASTEXITCODE -ne 0) { throw "Yandex Cloud Function version creation failed." }
 } finally {
     Remove-Item -Force $zipPath -ErrorAction SilentlyContinue

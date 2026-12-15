@@ -89,6 +89,7 @@ android {
         buildConfigField("String", "YOOKASSA_SHOP_ID", "\"${yookassaShopId}\"")
         buildConfigField("String", "YOOKASSA_CLIENT_KEY", "\"${yookassaClientKey}\"")
         buildConfigField("String", "PRO_BACKEND_URL", "\"${proBackendUrl}\"")
+        buildConfigField("String", "PRO_STAGING_CHECKOUT_TOKEN", "\"\"")
         buildConfigField("String", "YANDEX_AD_BANNER_MAIN", "\"R-M-19799207-1\"")
         buildConfigField("String", "YANDEX_AD_BANNER_LIBRARY", "\"R-M-19799207-2\"")
         buildConfigField("String", "YANDEX_AD_BANNER_PLAYER", "\"R-M-19799207-4\"")
@@ -128,6 +129,8 @@ android {
     buildTypes {
         debug {
             // No ads in SoundCloud project
+            val stagingCheckoutToken = providers.environmentVariable("PRO_STAGING_CHECKOUT_TOKEN").orElse("").get()
+            buildConfigField("String", "PRO_STAGING_CHECKOUT_TOKEN", "\"${stagingCheckoutToken}\"")
         }
         release {
             isMinifyEnabled = true

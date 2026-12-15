@@ -1,5 +1,22 @@
 # SounDo PRO — Yandex Cloud staging и production readiness
 
+> **Актуальное состояние на 2026-12-15, 12:20 MSK.** Этот раздел обновляет исторические срезы ниже. Production не переключён, платежи не выполнялись.
+> Разделы ниже фиксируют состояния, проверенные до выдачи владельцем коммерческих ключей и разрешения на Lockbox; при расхождениях актуальны сведения выше.
+
+## Актуальный staging для контролируемой покупки
+
+- По разрешению владельца создан Lockbox secret `soundo-pro-payment-credentials` (`e6q7djfnhmsdoornel96`), версия `e6qnolitgm851vghvmol`. В ней находятся Shop ID, коммерческий YooKassa Secret Key, закрытый ключ подписи лицензий, `kid` и отдельный staging-допуск. YooKassa Secret Key и закрытый ключ лицензий не попадали в репозиторий или APK. **Staging-допуск намеренно включён только в локальный, не публиковавшийся Debug APK**; его срок ограничен датой выше.
+- Только runtime service account `soundo-pro-runtime` (`aje2g4q3bb3mkdtc9kab`) получил `lockbox.payloadViewer` на этот секрет. Пара Lockbox `PRO_LICENSE_PRIVATE_KEY_PKCS8` ↔ публичный ключ Android сверена криптографически; RSA-пара совпала.
+- Read-only `GET /v3/me` с коммерческим ключом вернул HTTP 200: магазин `enabled`, `test=false`, 5 методов оплаты. `fiscalization_enabled=false`; обработка чеков выполняется вручную согласно ранее подтверждённому владельцем процессу. Ни одного запроса создания платежа к ЮKassa не отправлялось.
+- В существующей Function `soundo-pro-yc-test` (`d4ea86sr944i5465hkto`) развернута версия **`d4egjqc7to1h83rsfsj6`**, `$latest`, `nodejs22`, 256 MiB, 15 секунд, runtime SA `soundo-pro-runtime`. Используется прежняя YDB `etn348c95q1gqj2v3bak`; новые облачные ресурсы не создавались.
+- Функция получила все 5 секретов ссылками на версию Lockbox. `PAYMENTS_ENABLED=false` сохранён; коммерческий режим обозначен `YOOKASSA_EXPECT_TEST=false`. Для одной контролируемой проверки включён отдельный `STAGING_CHECKOUT_ENABLED`, который требует staging-заголовок из debug APK. Допуск автоматически истекает **2026-12-22 09:18 UTC**; просроченный допуск закрывается fail-closed. Обычная production/benchmark сборка не содержит staging-токен (у `benchmark` BuildConfig длина значения равна 0).
+- Новый function endpoint после deployment вернул HTTP 200, `checkoutEnabled=false`, версию `d4egjqc7to1h83rsfsj6`. С физического Android `OUKITELS11526013` напрямую, без прокси: HTTP 200; DNS 30 ms, TCP 63 ms, TLS 112 ms, всего 707 ms.
+- Сборка Debug APK с предоставленным мобильным SDK-ключом и staging URL прошла, приложение установлено и открыто на телефоне. Экран SounDo PRO показывает 99 ₽ и восстановление покупки. Кнопка покупки не нажималась; оплата, платежный webhook и изменение производственной конфигурации не выполнялись.
+- Backend tests **11/11 PASS**; `npm run test:integration` на действующей YDB **PASS** (persistency, транзакционные повторы, конкурентный active attempt, rate limit rollover, cleanup тестовых строк); Android `testDebugUnitTest` — **UP-TO-DATE/PASS**; `assembleDebug` — **PASS**; `assembleBenchmark` — **PASS**; целевой Android instrumented-тест проверки RS256 key-id — **PASS**. Полный `connectedDebugAndroidTest` приостановился на `6/75` без сообщённых падений; прогон был остановлен, поэтому полная instrumented suite остаётся NOT VERIFIED.
+- Стоимость согласованного Lockbox: примерно **19,73 ₽/месяц за одну версию** плюс операции чтения (ориентировочно 3,79 ₽ за 10 000 операций согласно тарифной оценке проекта). Расходы Function/YDB/логов по-прежнему зависят от квот и сверхлимитной тарификации.
+- **Готовность:** техническая staging-покупка за 99 ₽ подготовлена для контролируемого действия владельца на этом телефоне. Фактическая оплата и её активация ещё не приняты. Production `PRO_BACKEND_URL`, Cloudflare Worker/D1 и webhook не изменялись; обычные пользователи на новую платёжную схему не переключены.
+- **До публичного запуска:** на экране покупки ещё есть текст-заполнитель условий покупки и политики конфиденциальности; его нужно заменить проверенными документами и данными продавца. Отдельно следует проверить результат контролируемой оплаты/возврата и осознанно переключать webhook и production URL только после приёмки владельцем.
+
 Срез: 2026-12-15. PR [#170](https://github.com/gxbriel-17/SounDo/pull/170), Issue [#42](https://github.com/gxbriel-17/SounDo/issues/42), код backend: commit `c1aa5fba527070bf4f060a94e7fa034f6f829048`.
 
 ## Итог

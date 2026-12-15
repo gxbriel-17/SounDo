@@ -115,8 +115,14 @@ async function createOrder(event, headers, store, env, fetchImpl) {
 }
 
 async function createPayment(event, headers, store, env, fetchImpl, order) {
+  const stagingGateEnabled = env.STAGING_CHECKOUT_ENABLED === "true" && env.PAYMENTS_ENABLED !== "true";
+  const stagingToken = env.STAGING_CHECKOUT_TOKEN || "";
+  const stagingExpiresAt = Date.parse(env.STAGING_CHECKOUT_EXPIRES_AT || "");
+  const stagingAuthorized = stagingGateEnabled && stagingToken.length >= 32 &&
+    Number.isFinite(stagingExpiresAt) && stagingExpiresAt > Date.now() &&
+    constantTimeEqual(headers["x-staging-checkout-key"] || "", stagingToken);
   if (
-    env.PAYMENTS_ENABLED !== "true" ||
+    (env.PAYMENTS_ENABLED !== "true" && !stagingAuthorized) ||
     (env.YOOKASSA_EXPECT_TEST !== "true" && env.MANUAL_RECEIPTS_CONFIRMED !== "true") ||
     env.YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED !== "true" ||
     !env.YOOKASSA_SHOP_ID ||
