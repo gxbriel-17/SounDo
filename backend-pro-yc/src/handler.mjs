@@ -404,7 +404,7 @@ async function yookassaWebhook(event, headers, store, env, fetchImpl) {
   let attempt = await store.getAttemptByPaymentId(paymentId);
   if (!attempt) {
     const latest = await store.getLatestAttempt(order.id);
-    if (!latest || latest.payment_id || !latest.payment_token_sha256 || !["creating", "pending"].includes(latest.status)) {
+    if (!latest || latest.payment_id || !latest.payment_token_sha256 || !["creating", "pending", "uncertain"].includes(latest.status)) {
       return { statusCode: 204, headers: { "Cache-Control": "no-store" }, body: "" };
     }
     const attached = await store.attachPaymentIdToInflightAttempt(latest.id, paymentId);

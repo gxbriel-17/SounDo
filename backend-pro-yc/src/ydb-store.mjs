@@ -594,21 +594,24 @@ export class YdbProStore {
   }
 
   async attachPaymentIdToInflightAttempt(attemptId, paymentId, now = Date.now()) {
-    return await this.withSession(async (session) => {
+    return await this.withSerializableRetry(() => this.withSession(async (session) => {
       const q = `
         DECLARE $aid AS Utf8;
         DECLARE $pid AS Utf8;
         DECLARE $now AS Int64;
-        UPDATE pro_payment_attempts SET payment_id = $pid, updated_at = $now WHERE id = $aid AND payment_id IS NULL;
+        DECLARE $allowed AS List<Utf8>;
+        UPDATE pro_payment_attempts SET payment_id = $pid, updated_at = $now
+        WHERE id = $aid AND payment_id IS NULL AND status IN $allowed;
         SELECT payment_id FROM pro_payment_attempts WHERE id = $aid LIMIT 1;
       `;
       const res = await session.executeQuery(q, {
         $aid: TypedValues.utf8(attemptId),
         $pid: TypedValues.utf8(paymentId),
         $now: TypedValues.int64(now),
+        $allowed: TypedValues.list(["creating", "pending", "uncertain"].map((value) => TypedValues.utf8(value))),
       });
       return rowsToObjects(res.resultSets?.[0])[0]?.payment_id === paymentId;
-    });
+    }));
   }
 
   async markOrderAndAttemptStatus({ attemptId, orderId, attemptStatus, orderStatus, isTest = null, now = Date.now() }) {
