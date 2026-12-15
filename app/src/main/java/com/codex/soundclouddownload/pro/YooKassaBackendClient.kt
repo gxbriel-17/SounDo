@@ -6,6 +6,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.net.URI
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
 internal data class YooKassaOrder(
@@ -62,7 +65,7 @@ internal class YooKassaBackendClient {
         val base = BuildConfig.PRO_BACKEND_URL.trimEnd('/')
         require(base.startsWith("https://", ignoreCase = true)) { "backend_not_configured" }
         val body = json?.toString()?.toRequestBody(JSON_MEDIA_TYPE)
-        val builder = Request.Builder().url("$base$path").header("Accept", "application/json")
+        val builder = Request.Builder().url(resolveBackendUrl(base, path)).header("Accept", "application/json")
         if (json != null) builder.header("Content-Type", "application/json")
         if (accessToken != null) builder.header("X-Order-Access", accessToken)
         if (path.endsWith("/payment") && BuildConfig.DEBUG && BuildConfig.PRO_STAGING_CHECKOUT_TOKEN.isNotBlank()) {
@@ -97,6 +100,17 @@ internal class YooKassaBackendClient {
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
+}
+
+internal fun resolveBackendUrl(base: String, path: String): String {
+    val normalizedBase = base.trimEnd('/')
+    val host = runCatching { URI(normalizedBase).host }.getOrNull()
+    if (host.equals("functions.yandexcloud.net", ignoreCase = true)) {
+        val separator = if ('?' in normalizedBase) '&' else '?'
+        val encodedRoute = URLEncoder.encode(path, StandardCharsets.UTF_8.name())
+        return "$normalizedBase${separator}route=$encodedRoute"
+    }
+    return "$normalizedBase$path"
 }
 
 internal class YooKassaBackendException(val statusCode: Int, val code: String) : Exception("yookassa_backend_$statusCode")

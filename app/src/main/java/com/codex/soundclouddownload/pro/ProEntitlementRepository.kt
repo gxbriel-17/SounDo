@@ -179,6 +179,11 @@ object ProEntitlementRepository {
                 backend.restore(recoveryCode)
             } catch (error: Throwable) {
                 if (error is CancellationException) throw error
+                if ((error as? YooKassaBackendException)?.code == "purchase_not_found") {
+                    store.remove(KEY_PAYMENT_TOKEN)
+                    _status.value = ProLicenseStatus.Free
+                    return null
+                }
                 _status.value = cachedPro ?: ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
                 throw error
             }
@@ -258,6 +263,12 @@ object ProEntitlementRepository {
 
     fun cancelTokenization() {
         if (_status.value !is ProLicenseStatus.Pro) _status.value = ProLicenseStatus.Free
+    }
+
+    fun reportCheckoutFailure() {
+        if (_status.value !is ProLicenseStatus.Pro) {
+            _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
+        }
     }
 
     fun clearNotice() {

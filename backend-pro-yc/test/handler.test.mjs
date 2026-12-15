@@ -39,6 +39,10 @@ function httpEvent(method, path, body, headers = {}, isBase64Encoded = false) {
   };
 }
 
+function routedEvent(method, route, body, headers = {}) {
+  return { ...httpEvent(method, "/", body, headers), queryStringParameters: { route } };
+}
+
 test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 license, restore, refund revocation", async () => {
   const { privateKeyPem, publicKeyObj } = makeKeys();
   const store = new InMemoryProStore();
@@ -98,7 +102,7 @@ test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 lic
 
   // 2. Create order (base64 event supported)
   const recoveryCode = "A".repeat(32);
-  const o1 = await handler(httpEvent("POST", "/v1/orders", { recoveryCode }, {}, true));
+  const o1 = await handler(routedEvent("POST", "/v1/orders", { recoveryCode }));
   assert.equal(o1.statusCode, 201);
   const order1 = JSON.parse(o1.body);
   assert.equal(order1.status, "ready");
@@ -117,7 +121,7 @@ test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 lic
   // 3. Payment creation -> pending with confirmationUrl
   const token1 = "T".repeat(32);
   const p1 = await handler(
-    httpEvent("POST", `/v1/orders/${order1.orderId}/payment`, { paymentToken: token1 }, { "X-Order-Access": order2.accessToken }),
+    routedEvent("POST", `/v1/orders/${order1.orderId}/payment`, { paymentToken: token1 }, { "X-Order-Access": order2.accessToken }),
   );
   assert.equal(p1.statusCode, 200);
   const pay1 = JSON.parse(p1.body);
@@ -126,33 +130,33 @@ test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 lic
 
   // Retry while pending does NOT call YooKassa /v3/payments again
   const p2 = await handler(
-    httpEvent("POST", `/v1/orders/${order1.orderId}/payment`, { paymentToken: token1 }, { "X-Order-Access": order2.accessToken }),
+    routedEvent("POST", `/v1/orders/${order1.orderId}/payment`, { paymentToken: token1 }, { "X-Order-Access": order2.accessToken }),
   );
   assert.equal(p2.statusCode, 200);
   assert.equal(seenIdem.length, 1);
 
   // 4. Forged webhook while YooKassa still reports pending does NOT grant PRO
   const whPending = await handler(
-    httpEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
+    routedEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
   );
   assert.equal(whPending.statusCode, 204);
-  const stPending = await handler(httpEvent("GET", `/v1/orders/${order1.orderId}`, undefined, { "X-Order-Access": order2.accessToken }));
+  const stPending = await handler(routedEvent("GET", `/v1/orders/${order1.orderId}`, undefined, { "X-Order-Access": order2.accessToken }));
   assert.equal(JSON.parse(stPending.body).status, "pending");
   assert.equal(JSON.parse(stPending.body).license, undefined);
 
   // 5. YooKassa confirms succeeded + paid -> webhook + status issue verifiable RS256 license
   ykState = { status: "succeeded", paid: true, refunds: [] };
   const whOk = await handler(
-    httpEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
+    routedEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
   );
   assert.equal(whOk.statusCode, 204);
   // Duplicate webhook is safe/idempotent
   const whDup = await handler(
-    httpEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
+    routedEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
   );
   assert.equal(whDup.statusCode, 204);
 
-  const stOk = await handler(httpEvent("GET", `/v1/orders/${order1.orderId}`, undefined, { "X-Order-Access": order2.accessToken }));
+  const stOk = await handler(routedEvent("GET", `/v1/orders/${order1.orderId}`, undefined, { "X-Order-Access": order2.accessToken }));
   const okBody = JSON.parse(stOk.body);
   assert.equal(okBody.status, "succeeded");
   assert.ok(okBody.license);
@@ -172,14 +176,14 @@ test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 lic
   assert.equal(claims.currency, "RUB");
 
   // 6. Restore by recoveryCode returns license
-  const rst = await handler(httpEvent("POST", "/v1/restore", { recoveryCode }));
+  const rst = await handler(routedEvent("POST", "/v1/restore", { recoveryCode }));
   assert.equal(rst.statusCode, 200);
   assert.equal(JSON.parse(rst.body).status, "succeeded");
   assert.ok(JSON.parse(rst.body).license);
 
   // 7. Full refund revokes PRO on restore/status
   ykState.refunds = [{ payment_id: paymentId, status: "succeeded", amount: { value: "99.00", currency: "RUB" } }];
-  const rstRefunded = await handler(httpEvent("POST", "/v1/restore", { recoveryCode }));
+  const rstRefunded = await handler(routedEvent("POST", "/v1/restore", { recoveryCode }));
   assert.equal(rstRefunded.statusCode, 200);
   assert.equal(JSON.parse(rstRefunded.body).status, "refunded");
   assert.equal(JSON.parse(rstRefunded.body).license, undefined);

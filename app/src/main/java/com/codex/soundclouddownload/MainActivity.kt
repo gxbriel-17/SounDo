@@ -640,6 +640,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                     delay(waitMs)
                     waitMs = (waitMs * 2).coerceAtMost(8_000L)
                 }
+                com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
             }
         }
         val tokenizationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -647,14 +648,18 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                 runCatching { Checkout.createTokenizationResult(result.data!!) }.getOrNull()
             } else null
             if (tokenization == null) {
-                com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+                if (result.resultCode == Activity.RESULT_CANCELED) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+                } else {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                }
             } else {
                 proScope.launch {
                     val order = proOrder ?: withContext(Dispatchers.IO) {
                         com.gxbriel.soundo.pro.ProEntitlementRepository.currentOrder(context)
                     }
                     if (order == null) {
-                        com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
                         return@launch
                     }
                     proOrder = order
@@ -678,6 +683,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                             if (com.gxbriel.soundo.pro.ProEntitlementRepository.isProActive || status?.status == "canceled") return@launch
                             waitMs = (waitMs * 2).coerceAtMost(8_000L)
                         }
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
                     }
                 }
             }
@@ -703,10 +709,18 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                 "yoo_money" -> PaymentMethodType.YOO_MONEY
                 else -> PaymentMethodType.BANK_CARD
             }
-            val activity = context as? Activity ?: return@LaunchedEffect
+            val activity = context as? Activity
+            if (activity == null) {
+                com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                return@LaunchedEffect
+            }
             confirmationRequest = null
             lastConfirmationUrl = request.confirmationUrl
-            val confirmationUrl = request.confirmationUrl ?: return@LaunchedEffect
+            val confirmationUrl = request.confirmationUrl
+            if (confirmationUrl.isNullOrBlank()) {
+                com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                return@LaunchedEffect
+            }
             val confirmationIntent = runCatching {
                 Checkout.createConfirmationIntent(
                     activity,
@@ -715,8 +729,13 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                     BuildConfig.YOOKASSA_CLIENT_KEY,
                     BuildConfig.YOOKASSA_SHOP_ID,
                 )
-            }.getOrNull() ?: return@LaunchedEffect
-            confirmationLauncher.launch(confirmationIntent)
+            }.getOrNull()
+            if (confirmationIntent == null) {
+                com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                return@LaunchedEffect
+            }
+            runCatching { confirmationLauncher.launch(confirmationIntent) }
+                .onFailure { com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure() }
         }
         var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
         var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
@@ -1113,7 +1132,11 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                 },
                 onBuyClick = {
                     proScope.launch {
-                        val activity = context as? Activity ?: return@launch
+                        val activity = context as? Activity
+                        if (activity == null) {
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                            return@launch
+                        }
                         val session = withContext(Dispatchers.IO) {
                             com.gxbriel.soundo.pro.ProEntitlementRepository.preparePurchase(context)
                         } ?: return@launch
@@ -1130,7 +1153,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                         runCatching {
                             tokenizationLauncher.launch(Checkout.createTokenizeIntent(activity, params))
                         }.onFailure {
-                            com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
                         }
                     }
                 },
