@@ -10,15 +10,16 @@ import java.security.spec.X509EncodedKeySpec
 object ProLicenseVerifier {
     private const val EXPECTED_AUDIENCE = "com.gxbriel.soundo"
     private const val EXPECTED_SKU = "soundo_pro_lifetime"
-    private const val EXPECTED_KEY_ID = "soundo-pro-2026-12"
+    const val LEGACY_KEY_ID = "soundo-pro-2026-12"
+    const val YANDEX_KEY_ID = "soundo-pro-yc-2026-12"
 
-    fun verify(token: String, publicKeyPem: String, allowTestPayments: Boolean): ProLicenseStatus.Pro? = runCatching {
+    fun verify(token: String, publicKeys: Map<String, String>, allowTestPayments: Boolean): ProLicenseStatus.Pro? = runCatching {
         val parts = token.split('.')
         require(parts.size == 3)
         val header = JSONObject(decode(parts[0]).toString(Charsets.UTF_8))
         val payload = JSONObject(decode(parts[1]).toString(Charsets.UTF_8))
         require(header.getString("alg") == "RS256")
-        require(header.getString("kid") == EXPECTED_KEY_ID)
+        val publicKeyPem = publicKeys[header.getString("kid")] ?: error("unknown_license_key")
         require(payload.getString("iss") == "soundo-pro")
         require(payload.getString("aud") == EXPECTED_AUDIENCE)
         require(payload.getString("sku") == EXPECTED_SKU)

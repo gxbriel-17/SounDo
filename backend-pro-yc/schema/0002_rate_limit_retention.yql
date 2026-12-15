@@ -1,0 +1,7 @@
+-- Add bounded retention for public-IP rate-limit buckets on existing databases.
+ALTER TABLE pro_request_limits ADD COLUMN expire_at Uint64 NOT NULL DEFAULT 0;
+UPDATE pro_request_limits
+SET expire_at = Unwrap(CAST(window_ends_at AS Uint64)) + 900000;
+ALTER TABLE pro_request_limits DROP INDEX pro_limits_expiry_idx;
+ALTER TABLE pro_request_limits ADD INDEX pro_limits_expiry_idx GLOBAL ON (expire_at);
+ALTER TABLE pro_request_limits SET (TTL = Interval("PT15M") ON expire_at AS MILLISECONDS);

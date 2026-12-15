@@ -154,20 +154,6 @@ fun SoundoProDialog(
                             Text(stringResource(R.string.pro_active_license_message),
                                 style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium), color = SoundoColors.textPrimary)
                         }
-                        if (!recoveryCode.isNullOrBlank()) {
-                            Column(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(SoundoRadius.medium))
-                                    .background(SoundoColors.primaryContainer.copy(alpha = 0.3f)).padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(stringResource(R.string.pro_recovery_code_title),
-                                    style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Bold), color = SoundoColors.textPrimary)
-                                Text(recoveryCode, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
-                                TextButton(onClick = { clipboard.setText(AnnotatedString(recoveryCode)) }) {
-                                    Text(stringResource(R.string.pro_recovery_code_copy), color = SoundoColors.primary)
-                                }
-                            }
-                        }
                     } else {
                         Button(
                             onClick = { SoundoHaptics.tap(view); onBuyClick() },
@@ -210,6 +196,22 @@ fun SoundoProDialog(
                             Text(stringResource(R.string.pro_restore_purchase),
                                 style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
                                 color = SoundoColors.primary)
+                        }
+                    }
+                    if (!recoveryCode.isNullOrBlank()) {
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(SoundoRadius.medium))
+                                .background(SoundoColors.primaryContainer.copy(alpha = 0.3f)).padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(stringResource(R.string.pro_recovery_code_title),
+                                style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Bold), color = SoundoColors.textPrimary)
+                            Text(recoveryCode, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
+                            Text(stringResource(R.string.pro_recovery_code_warning),
+                                style = SoundoTypography.meta, color = SoundoColors.textMuted)
+                            TextButton(onClick = { clipboard.setText(AnnotatedString(recoveryCode)) }) {
+                                Text(stringResource(R.string.pro_recovery_code_copy), color = SoundoColors.primary)
+                            }
                         }
                     }
                     Spacer(Modifier.height(2.dp))

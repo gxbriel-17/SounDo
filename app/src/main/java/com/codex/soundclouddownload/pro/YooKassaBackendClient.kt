@@ -65,6 +65,9 @@ internal class YooKassaBackendClient {
         val builder = Request.Builder().url("$base$path").header("Accept", "application/json")
         if (json != null) builder.header("Content-Type", "application/json")
         if (accessToken != null) builder.header("X-Order-Access", accessToken)
+        if (path.endsWith("/payment") && BuildConfig.DEBUG && BuildConfig.PRO_STAGING_CHECKOUT_TOKEN.isNotBlank()) {
+            builder.header("X-Staging-Checkout-Key", BuildConfig.PRO_STAGING_CHECKOUT_TOKEN)
+        }
         when (method) {
             "POST" -> builder.post(body ?: ByteArray(0).toRequestBody(JSON_MEDIA_TYPE))
             "GET" -> builder.get()

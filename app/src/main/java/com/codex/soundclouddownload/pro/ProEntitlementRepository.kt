@@ -98,7 +98,7 @@ object ProEntitlementRepository {
     suspend fun initialize(context: Context) = lock.withLock {
         val license = store(context).get(KEY_LICENSE)
         _status.value = license?.let {
-            ProLicenseVerifier.verify(it, publicKey(context), allowTestPayments = BuildConfig.DEBUG)
+            ProLicenseVerifier.verify(it, publicKeys(context), allowTestPayments = BuildConfig.DEBUG)
         } ?: ProLicenseStatus.Free
         _initialized.value = true
         if (_status.value is ProLicenseStatus.Pro) {
@@ -315,7 +315,7 @@ object ProEntitlementRepository {
     }
 
     private suspend fun activate(context: Context, token: String): Boolean {
-        val valid = ProLicenseVerifier.verify(token, publicKey(context), allowTestPayments = BuildConfig.DEBUG)
+        val valid = ProLicenseVerifier.verify(token, publicKeys(context), allowTestPayments = BuildConfig.DEBUG)
         if (valid == null) {
             _status.value = ProLicenseStatus.Error(ProPaymentNotice.LICENSE_REJECTED)
             return false
@@ -335,7 +335,12 @@ object ProEntitlementRepository {
         secureStore ?: ProLicenseStore(context).also { secureStore = it }
     }
 
-    private fun publicKey(context: Context): String = context.resources.openRawResource(com.gxbriel.soundo.R.raw.pro_license_public_key)
+    private fun publicKeys(context: Context): Map<String, String> = mapOf(
+        ProLicenseVerifier.LEGACY_KEY_ID to readPublicKey(context, com.gxbriel.soundo.R.raw.pro_license_public_key),
+        ProLicenseVerifier.YANDEX_KEY_ID to readPublicKey(context, com.gxbriel.soundo.R.raw.pro_license_public_key_yc),
+    )
+
+    private fun readPublicKey(context: Context, resourceId: Int): String = context.resources.openRawResource(resourceId)
         .bufferedReader(Charsets.UTF_8).use { it.readText() }
 
     private fun newRecoveryCode(): String {
