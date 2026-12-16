@@ -55,6 +55,14 @@ export function createApp({ store, env = process.env, fetchImpl = globalThis.fet
       const headers = normalizeHeaders(event?.headers);
       const clientIp = extractClientIp(event, headers);
 
+      if (method === "GET" && pathname === "/payment/return") {
+        return {
+          statusCode: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'" },
+          body: "<!doctype html><html lang=ru><meta charset=utf-8><title>SounDo</title><p>Вернитесь в SounDo для проверки статуса оплаты.</p></html>",
+        };
+      }
+
       if (method === "GET" && pathname === "/health") {
         return json({ ok: true, checkoutEnabled: env.PAYMENTS_ENABLED === "true", runtime: "yandex-cloud-functions" });
       }
@@ -141,10 +149,13 @@ async function createPayment(event, headers, store, env, fetchImpl, order, conte
   const stagingAuthorized = stagingGateEnabled && stagingToken.length >= 32 &&
     Number.isFinite(stagingExpiresAt) && stagingExpiresAt > Date.now() &&
     constantTimeEqual(headers["x-staging-checkout-key"] || "", stagingToken);
+  const body = readBody(event, headers);
+  const smartPayment = body.smartPayment === true;
   if (
     (env.PAYMENTS_ENABLED !== "true" && !stagingAuthorized) ||
     (env.YOOKASSA_EXPECT_TEST !== "true" && env.MANUAL_RECEIPTS_CONFIRMED !== "true") ||
-    env.YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED !== "true" ||
+    (!smartPayment && env.YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED !== "true") ||
+    (smartPayment && !isHttpsUrl(env.SMART_PAYMENT_RETURN_URL)) ||
     !env.YOOKASSA_SHOP_ID ||
     !env.YOOKASSA_SECRET_KEY ||
     !env.PRO_LICENSE_PRIVATE_KEY_PKCS8 ||
@@ -153,14 +164,13 @@ async function createPayment(event, headers, store, env, fetchImpl, order, conte
     return json({ error: "checkout_not_enabled" }, 503);
   }
   logPaymentStage("payment_request_received", context);
-  const body = readBody(event, headers);
   const token = typeof body.paymentToken === "string" ? body.paymentToken : "";
-  if (token.length < 20 || token.length > 4096) return json({ error: "invalid_payment_token" }, 400);
+  if (!smartPayment && (token.length < 20 || token.length > 4096)) return json({ error: "invalid_payment_token" }, 400);
   if (order.status === "succeeded" || order.status === "refunded") {
     return await orderStatus(store, env, fetchImpl, order);
   }
 
-  const tokenHash = sha256Base64Url(token);
+  const tokenHash = sha256Base64Url(smartPayment ? `smart:${order.id}` : token);
   let attempt = await store.getLatestAttempt(order.id);
   if (attempt?.status === "pending" && attempt.payment_id) {
     return await orderStatus(store, env, fetchImpl, order, attempt);
@@ -169,7 +179,7 @@ async function createPayment(event, headers, store, env, fetchImpl, order, conte
     return await orderStatus(store, env, fetchImpl, order, attempt);
   }
   if (!attempt || attempt.status === "canceled" || attempt.status === "rejected") {
-    if (attempt?.payment_token_sha256 && constantTimeEqual(attempt.payment_token_sha256, tokenHash)) {
+    if (!smartPayment && attempt?.payment_token_sha256 && constantTimeEqual(attempt.payment_token_sha256, tokenHash)) {
       return json({ error: "new_payment_token_required" }, 409);
     }
     attempt = await store.createOrReuseActiveAttempt(order.id);
@@ -199,12 +209,12 @@ async function createPayment(event, headers, store, env, fetchImpl, order, conte
   }
 
   const payload = {
-    payment_token: token,
+    ...(smartPayment ? { confirmation: { type: "redirect", return_url: env.SMART_PAYMENT_RETURN_URL } } : { payment_token: token }),
     amount: { value: PRO_PRICE_VALUE, currency: PRO_CURRENCY },
     capture: true,
     save_payment_method: false,
     description: "РЎР°СѓРЅР”Рѕ PRO вЂ” Р±РµСЃСЃСЂРѕС‡РЅРѕРµ РѕС‚РєР»СЋС‡РµРЅРёРµ СЂРµРєР»Р°РјС‹",
-    metadata: { product_id: PRO_PRODUCT_ID, order_id: order.id },
+    metadata: { product_id: PRO_PRODUCT_ID, order_id: order.id, ...(smartPayment ? { checkout_flow: "smart" } : {}) },
   };
   const diagnosticId = crypto.randomUUID();
   let response;
@@ -330,6 +340,7 @@ async function orderStatusData(store, env, fetchImpl, order, attempt, knownPayme
     return {
       orderId: order.id,
       status: ["creating", "uncertain"].includes(currentAttempt?.status) ? "pending" : order.status,
+      checkoutFlow: currentAttempt?.payment_token_sha256 === sha256Base64Url(`smart:${order.id}`) ? "smart" : null,
     };
   }
   const payment = knownPayment ?? (await getYooPayment(env, fetchImpl, currentAttempt.payment_id));
@@ -369,6 +380,7 @@ async function orderStatusData(store, env, fetchImpl, order, attempt, knownPayme
     status,
     confirmationUrl: payment.confirmation?.confirmation_url ?? null,
     paymentMethodType: payment.payment_method?.type ?? null,
+    checkoutFlow: payment.metadata?.checkout_flow === "smart" ? "smart" : null,
   };
 }
 
@@ -452,6 +464,15 @@ async function hasSuccessfulRefund(env, fetchImpl, paymentId) {
     throw new Error("yookassa_refund_list_truncated");
   }
   return hasFullSuccessfulRefund(result.items ?? [], paymentId, { value: PRO_PRICE_VALUE, currency: PRO_CURRENCY });
+}
+
+function isHttpsUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
 }
 
 async function ykFetch(env, fetchImpl, path, init) {

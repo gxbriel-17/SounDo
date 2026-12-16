@@ -21,6 +21,7 @@ internal data class YooKassaResult(
     val license: String? = null,
     val confirmationUrl: String? = null,
     val paymentMethodType: String? = null,
+    val checkoutFlow: String? = null,
 )
 
 /** App-facing API only. YooKassa credentials are never sent from the APK. */
@@ -43,11 +44,15 @@ internal class YooKassaBackendClient {
                 license = body.nullableString("license"),
                 confirmationUrl = body.confirmationUrl(),
                 paymentMethodType = body.nullableString("paymentMethodType"),
+                checkoutFlow = body.nullableString("checkoutFlow"),
             )
         }
 
     suspend fun createPayment(order: YooKassaOrder, token: String): YooKassaResult =
         request("POST", "/v1/orders/${order.id}/payment", JSONObject().put("paymentToken", token), order.accessToken, ::parseResult)
+
+    suspend fun createSmartPayment(order: YooKassaOrder): YooKassaResult =
+        request("POST", "/v1/orders/${order.id}/payment", JSONObject().put("smartPayment", true), order.accessToken, ::parseResult)
 
     suspend fun status(order: YooKassaOrder): YooKassaResult =
         request("GET", "/v1/orders/${order.id}", null, order.accessToken, ::parseResult)
@@ -94,6 +99,7 @@ internal class YooKassaBackendClient {
         license = body.nullableString("license"),
         confirmationUrl = body.confirmationUrl(),
         paymentMethodType = body.nullableString("paymentMethodType"),
+        checkoutFlow = body.nullableString("checkoutFlow"),
     )
 
     private companion object {

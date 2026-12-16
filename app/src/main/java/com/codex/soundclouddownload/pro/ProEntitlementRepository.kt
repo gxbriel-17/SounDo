@@ -58,6 +58,7 @@ object ProEntitlementRepository {
     private const val KEY_ORDER_ID = "checkout_order_id"
     private const val KEY_ORDER_ACCESS = "checkout_order_access"
     private const val KEY_PAYMENT_TOKEN = "checkout_payment_token"
+    private const val KEY_SMART_PAYMENT = "checkout_smart_payment"
 
     private val lock = Mutex()
     private val reconciliationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -71,6 +72,8 @@ object ProEntitlementRepository {
     val isProActive: Boolean get() = _status.value is ProLicenseStatus.Pro
     val publicClientConfigured: Boolean
         get() = BuildConfig.YOOKASSA_SHOP_ID.isNotBlank() && BuildConfig.YOOKASSA_CLIENT_KEY.isNotBlank()
+    val usesSmartPayment: Boolean
+        get() = runCatching { java.net.URI(BuildConfig.PRO_BACKEND_URL).host.equals("functions.yandexcloud.net", ignoreCase = true) }.getOrDefault(false)
     val backendConfigured: Boolean
         get() = BuildConfig.PRO_BACKEND_URL.startsWith("https://", ignoreCase = true)
 
@@ -114,7 +117,7 @@ object ProEntitlementRepository {
 
     internal suspend fun preparePurchase(context: Context): ProCheckoutSession? = lock.withLock {
         if (isProActive || _status.value is ProLicenseStatus.Pending) return null
-        if (!publicClientConfigured || !backendConfigured) {
+        if ((!usesSmartPayment && !publicClientConfigured) || !backendConfigured) {
             _status.value = ProLicenseStatus.Error(ProPaymentNotice.GATEWAY_NOT_CONNECTED)
             return null
         }
@@ -167,6 +170,36 @@ object ProEntitlementRepository {
             } else ProPaymentNotice.PAYMENT_FAILED
             _status.value = ProLicenseStatus.Error(notice)
         }.getOrNull()
+    }
+
+    internal suspend fun submitSmartPayment(context: Context, order: YooKassaOrder): YooKassaResult = lock.withLock {
+        val store = store(context)
+        store.put(KEY_SMART_PAYMENT, "true")
+        _status.value = ProLicenseStatus.Pending
+        try {
+            checkoutDiagnostic("smart_payment_request_started")
+            val result = backend.createSmartPayment(order)
+            checkoutDiagnostic("smart_payment_response", result.status)
+            applyResult(context, result)
+            if (result.status == "pending" && result.confirmationUrl == null) {
+                _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
+            }
+            if (result.status != "pending") store.remove(KEY_SMART_PAYMENT)
+            result
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            val backendError = error as? YooKassaBackendException
+            checkoutDiagnostic("smart_payment_failed")
+            val notice = when (backendError?.code) {
+                "checkout_not_enabled" -> ProPaymentNotice.PAYMENTS_DISABLED
+                "payment_rejected" -> ProPaymentNotice.PAYMENT_REJECTED
+                "payment_reconciliation_required" -> ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED
+                else -> ProPaymentNotice.PAYMENT_FAILED
+            }
+            if (backendError?.code in setOf("payment_rejected", "checkout_not_enabled")) store.remove(KEY_SMART_PAYMENT)
+            _status.value = ProLicenseStatus.Error(notice)
+            throw error
+        }
     }
 
     internal suspend fun submitPayment(context: Context, order: YooKassaOrder, token: String): YooKassaResult = lock.withLock {
@@ -252,15 +285,37 @@ object ProEntitlementRepository {
             store.remove(KEY_ORDER_ID)
             store.remove(KEY_ORDER_ACCESS)
             store.remove(KEY_PAYMENT_TOKEN)
+            store.remove(KEY_SMART_PAYMENT)
             _status.value = ProLicenseStatus.Free
             return result
         }
         if (result.status == "rejected") {
+            store.remove(KEY_SMART_PAYMENT)
             store.remove(KEY_PAYMENT_TOKEN)
             _status.value = cachedPro ?: ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_REJECTED)
             return result
         }
         if (result.status == "pending" && result.confirmationUrl == null) {
+            val smartPayment = store.get(KEY_SMART_PAYMENT) == "true"
+            if ((smartPayment || result.checkoutFlow == "smart") && retryUncertainPayment) {
+                checkoutDiagnostic("smart_payment_retry_started")
+                val retried = try {
+                    backend.createSmartPayment(order)
+                } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
+                    val code = (error as? YooKassaBackendException)?.code
+                    if (code == "payment_rejected") store.remove(KEY_SMART_PAYMENT)
+                    _status.value = cachedPro ?: ProLicenseStatus.Error(
+                        if (code == "payment_reconciliation_required") ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED
+                        else if (code == "payment_rejected") ProPaymentNotice.PAYMENT_REJECTED
+                        else ProPaymentNotice.PAYMENT_FAILED
+                    )
+                    throw error
+                }
+                applyReconciledResult(context, retried, cachedPro)
+                if (retried.status != "pending") store.remove(KEY_SMART_PAYMENT)
+                return retried
+            }
             val token = store.get(KEY_PAYMENT_TOKEN)
             if (retryUncertainPayment) checkoutDiagnostic("retry_token_available", (!token.isNullOrBlank()).toString())
             if (retryUncertainPayment && token.isNullOrBlank()) {
