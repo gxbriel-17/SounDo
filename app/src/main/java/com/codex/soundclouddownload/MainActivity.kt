@@ -1175,7 +1175,9 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
                 } catch (error: Exception) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.checkoutFailureDiagnostic(error)
                     com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                    showProDialog = true
                     null
                 }
                 if (payment?.confirmationUrl != null) confirmationRequest = payment

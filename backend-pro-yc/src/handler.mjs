@@ -59,7 +59,7 @@ export function createApp({ store, env = process.env, fetchImpl = globalThis.fet
         return {
           statusCode: 200,
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'" },
-          body: "<!doctype html><html lang=ru><meta charset=utf-8><title>SounDo</title><p>¬ернитесь в SounDo дл€ проверки статуса оплаты.</p></html>",
+          body: "<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>SounDo</title><p>&#1042;&#1077;&#1088;&#1085;&#1080;&#1090;&#1077;&#1089;&#1100; &#1074; SounDo &#1076;&#1083;&#1103; &#1087;&#1088;&#1086;&#1074;&#1077;&#1088;&#1082;&#1080; &#1086;&#1087;&#1083;&#1072;&#1090;&#1099;.</p><p><a href='soundo-pro://return'>&#1042;&#1077;&#1088;&#1085;&#1091;&#1090;&#1100;&#1089;&#1103; &#1074; SounDo</a></p></html>",
         };
       }
 
@@ -89,6 +89,7 @@ export function createApp({ store, env = process.env, fetchImpl = globalThis.fet
       }
 
       const match = pathname.match(ORDER_PATH_RE);
+      if (method === "POST" && match?.[2] === "payment") logPaymentStage("payment_route_entered", context);
       if (match) {
         if (!(await allowRequest(activeStore, env, clientIp, `order-access:${match[1]}`, 120, 5 * 60_000))) {
           return json({ error: "rate_limited" }, 429);
@@ -165,6 +166,7 @@ async function createPayment(event, headers, store, env, fetchImpl, order, conte
   }
   logPaymentStage("payment_request_received", context);
   const token = typeof body.paymentToken === "string" ? body.paymentToken : "";
+  if (smartPayment && token) return json({ error: "ambiguous_payment_flow" }, 400);
   if (!smartPayment && (token.length < 20 || token.length > 4096)) return json({ error: "invalid_payment_token" }, 400);
   if (order.status === "succeeded" || order.status === "refunded") {
     return await orderStatus(store, env, fetchImpl, order);

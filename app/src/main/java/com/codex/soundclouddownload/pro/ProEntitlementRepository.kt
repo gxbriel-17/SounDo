@@ -188,6 +188,7 @@ object ProEntitlementRepository {
             result
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
+            checkoutFailureDiagnostic(error)
             val backendError = error as? YooKassaBackendException
             checkoutDiagnostic("smart_payment_failed")
             val notice = when (backendError?.code) {
@@ -391,6 +392,15 @@ object ProEntitlementRepository {
 
     fun cancelTokenization() {
         if (_status.value !is ProLicenseStatus.Pro) _status.value = ProLicenseStatus.Free
+    }
+
+    internal fun checkoutFailureDiagnostic(error: Throwable) {
+        val backend = error as? YooKassaBackendException
+        val code = backend?.code?.takeIf { it in setOf("checkout_not_enabled", "payment_rejected", "payment_outcome_unknown", "payment_attempt_uncertain", "payment_reconciliation_required", "temporarily_unavailable", "new_payment_token_required") }
+        val providerCode = backend?.providerCode?.takeIf { it in setOf("invalid_request", "invalid_credentials", "forbidden", "not_found", "too_many_requests") }
+        val parameter = backend?.providerParameter?.takeIf { it in setOf("payment_token", "amount", "currency", "capture", "metadata", "confirmation", "description") }
+        AppLogger.w("SounDoCheckout", "stage=payment_failed http=" + (backend?.statusCode ?: 0) + " code=" + (code ?: "unknown") + " provider=" + (providerCode ?: "unknown") + " parameter=" + (parameter ?: "unknown") + " exception=" + error.javaClass.simpleName)
+        AnalyticsManager.event("pro_checkout_failure", mapOf("http" to (backend?.statusCode ?: 0), "code" to (code ?: "unknown")))
     }
 
     internal fun checkoutDiagnostic(stage: String, detail: String? = null) {
