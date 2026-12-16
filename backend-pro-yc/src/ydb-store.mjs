@@ -4,7 +4,7 @@ import ydbSdk from "ydb-sdk";
 // ydb-sdk 5.11.1's `import` export points at CommonJS output. Importing named
 // exports works on newer Node releases that infer CJS exports, but fails on
 // the Node 22 runtime used by Cloud Functions and CI.
-const { Driver, TokenAuthService, TypedValues } = ydbSdk;
+const { Driver, TokenAuthService, TypedValues, Types } = ydbSdk;
 
 const SERIALIZABLE_RW = { serializableReadWrite: {} };
 const MAX_SERIALIZABLE_RETRIES = 6;
@@ -552,12 +552,12 @@ export class YdbProStore {
     return await this.withSerializableRetry(() => this.withSession(async (session) => {
       const selectQ = `
         DECLARE $aid AS Utf8;
-        SELECT payment_id FROM pro_payment_attempts WHERE id = $aid LIMIT 1;
+        SELECT order_id, payment_id, status FROM pro_payment_attempts WHERE id = $aid LIMIT 1;
       `;
       const selected = await session.executeQuery(selectQ, { $aid: TypedValues.utf8(attemptId) }, { beginTx: SERIALIZABLE_RW });
       const txId = selected.txMeta?.id;
       const attempt = rowsToObjects(selected.resultSets?.[0])[0];
-      if (!attempt || attempt.payment_id) {
+      if (!attempt || attempt.payment_id || attempt.order_id !== orderId || !["creating", "uncertain"].includes(attempt.status)) {
         await session.commitTransaction({ txId });
         return false;
       }
@@ -575,7 +575,7 @@ export class YdbProStore {
         $aid: TypedValues.utf8(attemptId),
         $oid: TypedValues.utf8(orderId),
         $now: TypedValues.int64(now),
-        $allowed: TypedValues.list(["creating", "uncertain"].map((value) => TypedValues.utf8(value))),
+        $allowed: TypedValues.list(Types.UTF8, ["creating", "uncertain"]),
       }, { txId, commitTx: true });
       return true;
     }));
@@ -611,7 +611,7 @@ export class YdbProStore {
         $aid: TypedValues.utf8(attemptId),
         $pid: TypedValues.utf8(paymentId),
         $now: TypedValues.int64(now),
-        $allowed: TypedValues.list(["creating", "pending", "uncertain"].map((value) => TypedValues.utf8(value))),
+        $allowed: TypedValues.list(Types.UTF8, ["creating", "pending", "uncertain"]),
       });
       return rowsToObjects(res.resultSets?.[0])[0]?.payment_id === paymentId;
     }));

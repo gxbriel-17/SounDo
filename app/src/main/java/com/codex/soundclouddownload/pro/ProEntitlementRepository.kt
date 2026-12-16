@@ -3,6 +3,8 @@ package com.gxbriel.soundo.pro
 import android.content.Context
 import com.gxbriel.soundo.BuildConfig
 import com.gxbriel.soundo.ads.AdManager
+import com.gxbriel.soundo.analytics.AnalyticsManager
+import com.gxbriel.soundo.backend.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -141,6 +143,21 @@ object ProEntitlementRepository {
                     store.put(KEY_ORDER_ACCESS, it.accessToken)
                 }
             }
+            if (!existingId.isNullOrBlank() && !existingAccess.isNullOrBlank()) {
+                existingResult = backend.status(order)
+                if (existingResult.status == "succeeded" && existingResult.license != null) {
+                    activate(context, existingResult.license!!)
+                    return null
+                }
+                if (existingResult.status == "refunded") {
+                    applyResult(context, existingResult)
+                    return null
+                }
+                if (existingResult.status == "pending" && existingResult.confirmationUrl == null) {
+                    _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
+                    return null
+                }
+            }
             ProCheckoutSession(order, recoveryCode, existingResult)
         }.onFailure {
             if (it is CancellationException) throw it
@@ -154,10 +171,13 @@ object ProEntitlementRepository {
     internal suspend fun submitPayment(context: Context, order: YooKassaOrder, token: String): YooKassaResult = lock.withLock {
         require(token.isNotBlank())
         val store = store(context)
+        checkoutDiagnostic("token_received")
         store.put(KEY_PAYMENT_TOKEN, token)
         _status.value = ProLicenseStatus.Pending
         try {
+            checkoutDiagnostic("payment_request_started")
             val result = backend.createPayment(order, token)
+            checkoutDiagnostic("payment_response", result.status)
             applyResult(context, result)
             if (result.status != "pending") store.remove(KEY_PAYMENT_TOKEN)
             result
@@ -210,6 +230,7 @@ object ProEntitlementRepository {
         }
         val order = YooKassaOrder(id, access)
         if (cachedPro == null) _status.value = ProLicenseStatus.Pending
+        checkoutDiagnostic(if (retryUncertainPayment) "retry_status_started" else "status_started")
         val result = try {
             backend.status(order)
         } catch (error: Throwable) {
@@ -217,6 +238,7 @@ object ProEntitlementRepository {
             _status.value = cachedPro ?: ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
             throw error
         }
+        checkoutDiagnostic("status_response", result.status)
         if (result.status == "ready") {
             if (cachedPro != null) {
                 _status.value = cachedPro
@@ -235,11 +257,17 @@ object ProEntitlementRepository {
         }
         if (result.status == "pending" && result.confirmationUrl == null) {
             val token = store.get(KEY_PAYMENT_TOKEN)
+            if (retryUncertainPayment) checkoutDiagnostic("retry_token_available", (!token.isNullOrBlank()).toString())
+            if (retryUncertainPayment && token.isNullOrBlank()) {
+                _status.value = cachedPro ?: ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED)
+                return result
+            }
             if (!shouldRetryUncertainPayment(retryUncertainPayment, token)) {
                 _status.value = cachedPro ?: ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
                 return result
             }
             if (!token.isNullOrBlank()) {
+                checkoutDiagnostic("retry_payment_request_started")
                 val retry = try {
                     backend.createPayment(order, token)
                 } catch (error: Throwable) {
@@ -304,7 +332,17 @@ object ProEntitlementRepository {
         if (_status.value !is ProLicenseStatus.Pro) _status.value = ProLicenseStatus.Free
     }
 
+    internal fun checkoutDiagnostic(stage: String, detail: String? = null) {
+        val safeDetail = detail?.takeIf { it in setOf("ready", "pending", "succeeded", "canceled", "rejected", "refunded", "true", "false") }
+        AppLogger.i("SounDoCheckout", "stage=$stage detail=${safeDetail ?: "none"}")
+        AnalyticsManager.event("pro_checkout_stage", buildMap<String, Any> {
+            put("stage", stage)
+            safeDetail?.let { put("detail", it) }
+        })
+    }
+
     fun reportCheckoutFailure() {
+        checkoutDiagnostic("checkout_failed")
         if (_status.value !is ProLicenseStatus.Pro) {
             _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
         }

@@ -152,6 +152,7 @@ async function createPayment(event, headers, store, env, fetchImpl, order, conte
   ) {
     return json({ error: "checkout_not_enabled" }, 503);
   }
+  logPaymentStage("payment_request_received", context);
   const body = readBody(event, headers);
   const token = typeof body.paymentToken === "string" ? body.paymentToken : "";
   if (token.length < 20 || token.length > 4096) return json({ error: "invalid_payment_token" }, 400);
@@ -208,6 +209,7 @@ async function createPayment(event, headers, store, env, fetchImpl, order, conte
   const diagnosticId = crypto.randomUUID();
   let response;
   try {
+    logPaymentStage("provider_request_started", context);
     response = await ykFetch(env, fetchImpl, "/v3/payments", {
       method: "POST",
       headers: { "Idempotence-Key": attempt.idempotence_key },
@@ -226,6 +228,7 @@ async function createPayment(event, headers, store, env, fetchImpl, order, conte
     });
     return json({ error: "payment_outcome_unknown", diagnosticId, retrySameTokenOnly: true }, 503);
   }
+  logPaymentStage("provider_response_received", context, response.status);
   if (!response.ok) {
     const providerError = await readProviderError(response);
     if (isDefinitiveProviderRejection(response.status, providerError.code)) {
@@ -480,6 +483,10 @@ function isDefinitiveProviderRejection(status, code) {
 function contextRequestId(context) {
   const value = context?.request_id ?? context?.requestId;
   return typeof value === "string" && /^[A-Za-z0-9-]{1,80}$/.test(value) ? value : null;
+}
+
+function logPaymentStage(stage, context, httpStatus = undefined) {
+  console.info(JSON.stringify({ message: "soundo_payment_stage", stage, requestId: contextRequestId(context), httpStatus }));
 }
 
 function logPaymentDiagnostic(fields) {

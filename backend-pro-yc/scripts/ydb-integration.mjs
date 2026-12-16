@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { TypedValues } from "ydb-sdk";
+import ydbSdk from "ydb-sdk";
+const { TypedValues } = ydbSdk;
 import { YdbProStore } from "../src/ydb-store.mjs";
 
 const endpoint = process.env.YDB_TEST_ENDPOINT || process.env.YDB_ENDPOINT;

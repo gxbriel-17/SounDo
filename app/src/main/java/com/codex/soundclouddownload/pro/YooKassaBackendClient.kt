@@ -40,9 +40,9 @@ internal class YooKassaBackendClient {
             } else null
             order to YooKassaResult(
                 status = status,
-                license = body.optString("license").takeIf(String::isNotBlank),
-                confirmationUrl = body.optString("confirmationUrl").takeIf(String::isNotBlank),
-                paymentMethodType = body.optString("paymentMethodType").takeIf(String::isNotBlank),
+                license = body.nullableString("license"),
+                confirmationUrl = body.confirmationUrl(),
+                paymentMethodType = body.nullableString("paymentMethodType"),
             )
         }
 
@@ -91,14 +91,23 @@ internal class YooKassaBackendClient {
 
     private fun parseResult(body: JSONObject) = YooKassaResult(
         status = body.optString("status", "unknown"),
-        license = body.optString("license").takeIf(String::isNotBlank),
-        confirmationUrl = body.optString("confirmationUrl").takeIf(String::isNotBlank),
-        paymentMethodType = body.optString("paymentMethodType").takeIf(String::isNotBlank),
+        license = body.nullableString("license"),
+        confirmationUrl = body.confirmationUrl(),
+        paymentMethodType = body.nullableString("paymentMethodType"),
     )
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
+}
+
+internal fun JSONObject.nullableString(key: String): String? =
+    (opt(key) as? String)?.trim()?.takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
+
+internal fun JSONObject.confirmationUrl(): String? = nullableString("confirmationUrl")?.takeIf { value ->
+    runCatching { URI(value) }.getOrNull()?.let { uri ->
+        uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() && uri.userInfo == null
+    } == true
 }
 
 internal fun resolveBackendUrl(base: String, path: String): String {
@@ -126,10 +135,10 @@ internal fun parseYooKassaBackendException(statusCode: Int, responseText: String
     val body = runCatching { JSONObject(responseText) }.getOrNull()
     return YooKassaBackendException(
         statusCode = statusCode,
-        code = body?.optString("error").orEmpty(),
-        providerCode = body?.optString("providerCode")?.takeIf(String::isNotBlank),
-        providerParameter = body?.optString("providerParameter")?.takeIf(String::isNotBlank),
-        diagnosticId = body?.optString("diagnosticId")?.takeIf(String::isNotBlank),
+        code = body?.nullableString("error").orEmpty(),
+        providerCode = body?.nullableString("providerCode"),
+        providerParameter = body?.nullableString("providerParameter"),
+        diagnosticId = body?.nullableString("diagnosticId"),
         retrySameTokenOnly = body?.optBoolean("retrySameTokenOnly") == true,
         newTokenRequired = body?.optBoolean("newTokenRequired") == true,
     )

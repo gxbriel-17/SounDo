@@ -5,6 +5,14 @@ import org.junit.Test
 
 class YooKassaBackendClientTest {
     @Test
+    fun nullableResponseFieldsDoNotBecomeConfirmationUrls() {
+        val body = org.json.JSONObject("""{"confirmationUrl":null,"paymentMethodType":null}""")
+        assertEquals(null, body.nullableString("confirmationUrl"))
+        assertEquals(null, body.nullableString("paymentMethodType"))
+        assertEquals(null, body.nullableString("missing"))
+    }
+
+    @Test
     fun yandexFunctionUsesRouteQueryInsteadOfAppendingPathToFunctionId() {
         assertEquals(
             "https://functions.yandexcloud.net/function-id?route=%2Fv1%2Forders%2Forder-id%2Fpayment",

@@ -1117,36 +1117,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
 
         }
 
-        if (showProDialog) {
-            com.gxbriel.soundo.ui.components.SoundoProDialog(
-                status = proStatus,
-                recoveryCode = recoveryCode,
-                onCheckPaymentClick = {
-                    proScope.launch {
-                        lastConfirmationUrl = null
-                        val result = runCatching {
-                            withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
-                        }.getOrNull()
-                        if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) confirmationRequest = result
-                    }
-                },
-                onRetryPaymentClick = {
-                    proScope.launch {
-                        lastConfirmationUrl = null
-                        val result = runCatching {
-                            withContext(Dispatchers.IO) {
-                                com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(
-                                    context,
-                                    retryUncertainPayment = true,
-                                )
-                            }
-                        }.getOrNull()
-                        if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
-                            confirmationRequest = result
-                        }
-                    }
-                },
-                onBuyClick = {
+        val startProCheckout: () -> Unit = {
                     proScope.launch {
                         val activity = context as? Activity
                         if (activity == null) {
@@ -1172,7 +1143,48 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                             com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
                         }
                     }
+                }
+
+        if (showProDialog) {
+            com.gxbriel.soundo.ui.components.SoundoProDialog(
+                status = proStatus,
+                recoveryCode = recoveryCode,
+                onCheckPaymentClick = {
+                    proScope.launch {
+                        lastConfirmationUrl = null
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) { com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context) }
+                        }.getOrNull()
+                        if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) confirmationRequest = result
+                    }
                 },
+                onRetryPaymentClick = {
+                    proScope.launch {
+                        lastConfirmationUrl = null
+                        val result = try {
+                            withContext(Dispatchers.IO) {
+                                com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(
+                                    context,
+                                    retryUncertainPayment = true,
+                                )
+                            }
+                        } catch (error: kotlinx.coroutines.CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            if (BuildConfig.DEBUG) {
+                                android.util.Log.w("SounDoCheckout", "retry failed: ${error.javaClass.simpleName}")
+                            }
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                            null
+                        }
+                        if (result?.status in setOf("ready", "rejected", "canceled")) {
+                            startProCheckout()
+                        } else if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
+                            confirmationRequest = result
+                        }
+                    }
+                },
+                onBuyClick = startProCheckout,
                 onRestoreClick = { code ->
                     proScope.launch {
                         val result = withContext(Dispatchers.IO) {
