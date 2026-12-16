@@ -39,6 +39,10 @@ function httpEvent(method, path, body, headers = {}, isBase64Encoded = false) {
   };
 }
 
+function routedEvent(method, route, body, headers = {}) {
+  return { ...httpEvent(method, "/", body, headers), queryStringParameters: { route } };
+}
+
 test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 license, restore, refund revocation", async () => {
   const { privateKeyPem, publicKeyObj } = makeKeys();
   const store = new InMemoryProStore();
@@ -98,7 +102,7 @@ test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 lic
 
   // 2. Create order (base64 event supported)
   const recoveryCode = "A".repeat(32);
-  const o1 = await handler(httpEvent("POST", "/v1/orders", { recoveryCode }, {}, true));
+  const o1 = await handler(routedEvent("POST", "/v1/orders", { recoveryCode }));
   assert.equal(o1.statusCode, 201);
   const order1 = JSON.parse(o1.body);
   assert.equal(order1.status, "ready");
@@ -117,7 +121,7 @@ test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 lic
   // 3. Payment creation -> pending with confirmationUrl
   const token1 = "T".repeat(32);
   const p1 = await handler(
-    httpEvent("POST", `/v1/orders/${order1.orderId}/payment`, { paymentToken: token1 }, { "X-Order-Access": order2.accessToken }),
+    routedEvent("POST", `/v1/orders/${order1.orderId}/payment`, { paymentToken: token1 }, { "X-Order-Access": order2.accessToken }),
   );
   assert.equal(p1.statusCode, 200);
   const pay1 = JSON.parse(p1.body);
@@ -126,33 +130,33 @@ test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 lic
 
   // Retry while pending does NOT call YooKassa /v3/payments again
   const p2 = await handler(
-    httpEvent("POST", `/v1/orders/${order1.orderId}/payment`, { paymentToken: token1 }, { "X-Order-Access": order2.accessToken }),
+    routedEvent("POST", `/v1/orders/${order1.orderId}/payment`, { paymentToken: token1 }, { "X-Order-Access": order2.accessToken }),
   );
   assert.equal(p2.statusCode, 200);
   assert.equal(seenIdem.length, 1);
 
   // 4. Forged webhook while YooKassa still reports pending does NOT grant PRO
   const whPending = await handler(
-    httpEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
+    routedEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
   );
   assert.equal(whPending.statusCode, 204);
-  const stPending = await handler(httpEvent("GET", `/v1/orders/${order1.orderId}`, undefined, { "X-Order-Access": order2.accessToken }));
+  const stPending = await handler(routedEvent("GET", `/v1/orders/${order1.orderId}`, undefined, { "X-Order-Access": order2.accessToken }));
   assert.equal(JSON.parse(stPending.body).status, "pending");
   assert.equal(JSON.parse(stPending.body).license, undefined);
 
   // 5. YooKassa confirms succeeded + paid -> webhook + status issue verifiable RS256 license
   ykState = { status: "succeeded", paid: true, refunds: [] };
   const whOk = await handler(
-    httpEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
+    routedEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
   );
   assert.equal(whOk.statusCode, 204);
   // Duplicate webhook is safe/idempotent
   const whDup = await handler(
-    httpEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
+    routedEvent("POST", "/v1/yookassa/webhook", { type: "notification", event: "payment.succeeded", object: { id: paymentId } }),
   );
   assert.equal(whDup.statusCode, 204);
 
-  const stOk = await handler(httpEvent("GET", `/v1/orders/${order1.orderId}`, undefined, { "X-Order-Access": order2.accessToken }));
+  const stOk = await handler(routedEvent("GET", `/v1/orders/${order1.orderId}`, undefined, { "X-Order-Access": order2.accessToken }));
   const okBody = JSON.parse(stOk.body);
   assert.equal(okBody.status, "succeeded");
   assert.ok(okBody.license);
@@ -172,14 +176,14 @@ test("full PRO purchase lifecycle: health, order idempotency, payment, RS256 lic
   assert.equal(claims.currency, "RUB");
 
   // 6. Restore by recoveryCode returns license
-  const rst = await handler(httpEvent("POST", "/v1/restore", { recoveryCode }));
+  const rst = await handler(routedEvent("POST", "/v1/restore", { recoveryCode }));
   assert.equal(rst.statusCode, 200);
   assert.equal(JSON.parse(rst.body).status, "succeeded");
   assert.ok(JSON.parse(rst.body).license);
 
   // 7. Full refund revokes PRO on restore/status
   ykState.refunds = [{ payment_id: paymentId, status: "succeeded", amount: { value: "99.00", currency: "RUB" } }];
-  const rstRefunded = await handler(httpEvent("POST", "/v1/restore", { recoveryCode }));
+  const rstRefunded = await handler(routedEvent("POST", "/v1/restore", { recoveryCode }));
   assert.equal(rstRefunded.statusCode, 200);
   assert.equal(JSON.parse(rstRefunded.body).status, "refunded");
   assert.equal(JSON.parse(rstRefunded.body).license, undefined);
@@ -212,11 +216,13 @@ test("rejects token mismatch on uncertain attempt, handles YooKassa failure, and
   const o = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "B".repeat(32) }));
   const { orderId, accessToken } = JSON.parse(o.body);
 
-  // YooKassa 502 keeps creating attempt and returns 502
+  // An ambiguous YooKassa 502 keeps the attempt active and reports an unknown outcome.
   const failPay = await handler(
     httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: "X".repeat(32) }, { "X-Order-Access": accessToken }),
   );
-  assert.equal(failPay.statusCode, 502);
+  assert.equal(failPay.statusCode, 503);
+  assert.equal(JSON.parse(failPay.body).error, "payment_outcome_unknown");
+  assert.equal((await store.getLatestAttempt(orderId)).status, "uncertain");
 
   // Different token on same uncertain attempt -> 409
   const mismatch = await handler(
@@ -231,6 +237,232 @@ test("rejects token mismatch on uncertain attempt, handles YooKassa failure, and
   );
   assert.equal(retryOk.statusCode, 200);
   assert.equal(JSON.parse(retryOk.body).status, "canceled");
+});
+
+test("definitive provider rejection releases the attempt and requires a fresh token without leaking details", async () => {
+  const { privateKeyPem } = makeKeys();
+  const store = new InMemoryProStore();
+  let paymentCalls = 0;
+  const paymentId = "77777777-7777-4777-8777-777777777777";
+  const handler = createApp({
+    store,
+    env: makeEnv(privateKeyPem),
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/v3/payments") && init.method === "POST") {
+        paymentCalls += 1;
+        if (paymentCalls === 1) {
+          return new Response(JSON.stringify({
+            type: "error",
+            id: "88888888-8888-4888-8888-888888888888",
+            code: "invalid_request",
+            parameter: "payment_token",
+            description: "must never be returned or logged: provider private details",
+          }), { status: 400 });
+        }
+        const body = JSON.parse(init.body);
+        return new Response(JSON.stringify({
+          id: paymentId,
+          status: "pending",
+          paid: false,
+          test: true,
+          amount: body.amount,
+          confirmation: { type: "redirect", confirmation_url: "https://yoomoney.ru/checkout/confirm/test" },
+          metadata: body.metadata,
+        }), { status: 200 });
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+  });
+  const created = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "G".repeat(32) }));
+  const { orderId, accessToken } = JSON.parse(created.body);
+  const firstToken = "first_payment_token_for_test_12345";
+  const first = await handler(httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: firstToken }, { "X-Order-Access": accessToken }));
+  const firstBody = JSON.parse(first.body);
+  assert.equal(first.statusCode, 422);
+  assert.equal(firstBody.error, "payment_rejected");
+  assert.equal(firstBody.providerCode, "invalid_request");
+  assert.equal(firstBody.providerParameter, "payment_token");
+  assert.equal(firstBody.newTokenRequired, true);
+  assert.equal(firstBody.description, undefined);
+  assert.equal(first.body.includes(firstToken), false);
+  assert.equal(store.activeAttempts.has(orderId), false);
+  assert.equal((await store.getOrderById(orderId)).status, "ready");
+  assert.equal((await store.getLatestAttempt(orderId)).status, "rejected");
+
+  const sameToken = await handler(httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: firstToken }, { "X-Order-Access": accessToken }));
+  assert.equal(sameToken.statusCode, 409);
+  assert.equal(JSON.parse(sameToken.body).error, "new_payment_token_required");
+  assert.equal(paymentCalls, 1);
+
+  const second = await handler(httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: "fresh_payment_token_for_test_98765" }, { "X-Order-Access": accessToken }));
+  assert.equal(second.statusCode, 200);
+  assert.equal(JSON.parse(second.body).confirmationUrl, "https://yoomoney.ru/checkout/confirm/test");
+  assert.equal(paymentCalls, 2);
+  assert.notEqual(
+    store.attempts.get([...store.attempts.keys()][0]).idempotence_key,
+    store.attempts.get([...store.attempts.keys()][1]).idempotence_key,
+  );
+});
+
+test("transport timeout remains uncertain and only repeats the same idempotent request", async () => {
+  const { privateKeyPem } = makeKeys();
+  const store = new InMemoryProStore();
+  let fail = true;
+  const idemKeys = [];
+  const paymentId = "99999999-9999-4999-8999-999999999999";
+  const handler = createApp({
+    store,
+    env: makeEnv(privateKeyPem),
+    fetchImpl: async (url, init) => {
+      if (!url.endsWith("/v3/payments") || init.method !== "POST") return new Response("unexpected", { status: 500 });
+      idemKeys.push(init.headers["Idempotence-Key"]);
+      if (fail) throw Object.assign(new Error("transport diagnostic must not escape"), { name: "TimeoutError" });
+      const body = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        id: paymentId,
+        status: "pending",
+        paid: false,
+        test: true,
+        amount: body.amount,
+        confirmation: { type: "redirect", confirmation_url: "https://yoomoney.ru/checkout/confirm/test" },
+        metadata: body.metadata,
+      }), { status: 200 });
+    },
+  });
+  const created = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "H".repeat(32) }));
+  const { orderId, accessToken } = JSON.parse(created.body);
+  const token = "same_payment_token_for_test_12345";
+  const event = () => httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: token }, { "X-Order-Access": accessToken });
+  const failed = await handler(event());
+  assert.equal(failed.statusCode, 503);
+  assert.equal(JSON.parse(failed.body).error, "payment_outcome_unknown");
+  assert.equal((await store.getLatestAttempt(orderId)).status, "uncertain");
+  assert.equal(store.activeAttempts.has(orderId), true);
+
+  const different = await handler(httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: "different_payment_token_for_test_123" }, { "X-Order-Access": accessToken }));
+  assert.equal(different.statusCode, 409);
+  assert.equal(JSON.parse(different.body).error, "payment_attempt_uncertain");
+  fail = false;
+  const recovered = await handler(event());
+  assert.equal(recovered.statusCode, 200);
+  assert.equal(idemKeys.length, 2);
+  assert.equal(idemKeys[0], idemKeys[1]);
+});
+
+test("webhook recovers a payment after the create-payment request timed out", async () => {
+  const { privateKeyPem } = makeKeys();
+  const store = new InMemoryProStore();
+  const paymentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  let providerPayment = null;
+  let createCalls = 0;
+  const handler = createApp({
+    store,
+    env: makeEnv(privateKeyPem),
+    fetchImpl: async (url, init = {}) => {
+      if (url.endsWith("/v3/payments") && init.method === "POST") {
+        createCalls += 1;
+        const payload = JSON.parse(init.body);
+        providerPayment = {
+          id: paymentId,
+          status: "pending",
+          paid: false,
+          test: true,
+          amount: payload.amount,
+          confirmation: { type: "redirect", confirmation_url: "https://yoomoney.ru/checkout/confirm/recovered" },
+          metadata: payload.metadata,
+        };
+        throw Object.assign(new Error("simulated response lost after provider accepted payment"), { name: "TimeoutError" });
+      }
+      if (url.endsWith(`/v3/payments/${paymentId}`)) return new Response(JSON.stringify(providerPayment), { status: 200 });
+      if (url.includes(`/v3/refunds?payment_id=${paymentId}`)) return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      return new Response("unexpected", { status: 500 });
+    },
+  });
+
+  const orderResponse = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "J".repeat(32) }));
+  const { orderId, accessToken } = JSON.parse(orderResponse.body);
+  const paymentResponse = await handler(httpEvent("POST", `/v1/orders/${orderId}/payment`,
+    { paymentToken: "sbp_token_lost_response_123456789" }, { "X-Order-Access": accessToken }));
+  assert.equal(paymentResponse.statusCode, 503);
+  assert.equal((await store.getLatestAttempt(orderId)).status, "uncertain");
+
+  const webhook = await handler(httpEvent("POST", "/v1/yookassa/webhook", {
+    type: "notification",
+    event: "payment.waiting_for_capture",
+    object: { id: paymentId },
+  }));
+  assert.equal(webhook.statusCode, 204);
+  const attempt = await store.getLatestAttempt(orderId);
+  assert.equal(attempt.payment_id, paymentId);
+  assert.equal(attempt.status, "pending");
+  assert.equal((await store.getOrderById(orderId)).status, "pending");
+  assert.equal(await store.rejectAttempt(attempt.id, orderId), false, "a webhook-attached provider payment must never be released as rejected");
+
+  const status = await handler(httpEvent("GET", `/v1/orders/${orderId}`, undefined, { "X-Order-Access": accessToken }));
+  assert.equal(status.statusCode, 200);
+  assert.equal(JSON.parse(status.body).confirmationUrl, providerPayment.confirmation.confirmation_url);
+  assert.equal(createCalls, 1, "webhook/status recovery must not start another payment");
+});
+
+test("uncertain attempt past YooKassa idempotency window is blocked for reconciliation", async () => {
+  const { privateKeyPem } = makeKeys();
+  const store = new InMemoryProStore();
+  let paymentCalls = 0;
+  const handler = createApp({
+    store,
+    env: makeEnv(privateKeyPem),
+    fetchImpl: async () => {
+      paymentCalls += 1;
+      return new Response("unexpected", { status: 500 });
+    },
+  });
+  const created = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "J".repeat(32) }));
+  const { orderId, accessToken } = JSON.parse(created.body);
+  const attempt = await store.createOrReuseActiveAttempt(orderId, Date.now() - 25 * 60 * 60_000);
+  const oldToken = "old_payment_token_for_test_12345";
+  const tokenHash = crypto.createHash("sha256").update(oldToken).digest("base64url");
+  await store.bindAttemptToken(attempt.id, tokenHash, Date.now() - 25 * 60 * 60_000);
+  await store.markAttemptUncertain(attempt.id, Date.now() - 25 * 60 * 60_000);
+  const response = await handler(httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: oldToken }, { "X-Order-Access": accessToken }));
+  assert.equal(response.statusCode, 409);
+  assert.equal(JSON.parse(response.body).error, "payment_reconciliation_required");
+  assert.equal(paymentCalls, 0);
+  assert.equal(store.activeAttempts.has(orderId), true);
+});
+
+test("concurrent identical submissions share one active attempt and YooKassa idempotency key", async () => {
+  const { privateKeyPem } = makeKeys();
+  const store = new InMemoryProStore();
+  const seenKeys = [];
+  const paymentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const handler = createApp({
+    store,
+    env: makeEnv(privateKeyPem),
+    fetchImpl: async (url, init) => {
+      if (!url.endsWith("/v3/payments") || init.method !== "POST") return new Response("unexpected", { status: 500 });
+      seenKeys.push(init.headers["Idempotence-Key"]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const body = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        id: paymentId,
+        status: "pending",
+        paid: false,
+        test: true,
+        amount: body.amount,
+        confirmation: { type: "redirect", confirmation_url: "https://yoomoney.ru/checkout/confirm/test" },
+        metadata: body.metadata,
+      }), { status: 200 });
+    },
+  });
+  const created = await handler(httpEvent("POST", "/v1/orders", { recoveryCode: "K".repeat(32) }));
+  const { orderId, accessToken } = JSON.parse(created.body);
+  const event = httpEvent("POST", `/v1/orders/${orderId}/payment`, { paymentToken: "concurrent_payment_token_for_test_123" }, { "X-Order-Access": accessToken });
+  const [left, right] = await Promise.all([handler(event), handler(event)]);
+  assert.equal(left.statusCode, 200);
+  assert.equal(right.statusCode, 200);
+  assert.equal(seenKeys.length, 2);
+  assert.equal(seenKeys[0], seenKeys[1]);
+  assert.equal([...store.attempts.values()].filter((attempt) => attempt.order_id === orderId).length, 1);
 });
 
 test("rejects unsupported HTTP methods/CORS preflight, prevents double payment on succeeded order, and checks partial refunds", async () => {

@@ -5,6 +5,26 @@ import { YdbProStore } from "./ydb-store.mjs";
 
 const MAX_BODY_BYTES = 16_384;
 const ORDER_PATH_RE = /^\/v1\/orders\/([0-9a-f-]{36})(?:\/(payment))?$/i;
+const YK_IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60_000;
+const YK_REQUEST_TIMEOUT_MS = 9_000;
+const YK_ERROR_CODES = new Set([
+  "invalid_request",
+  "invalid_credentials",
+  "forbidden",
+  "not_found",
+  "too_many_requests",
+]);
+const YK_ERROR_PARAMETERS = new Set([
+  "payment_token",
+  "amount",
+  "currency",
+  "capture",
+  "save_payment_method",
+  "description",
+  "metadata",
+  "Idempotence-Key",
+  "Content-Type",
+]);
 
 let defaultStore = null;
 
@@ -35,8 +55,16 @@ export function createApp({ store, env = process.env, fetchImpl = globalThis.fet
       const headers = normalizeHeaders(event?.headers);
       const clientIp = extractClientIp(event, headers);
 
+      if (method === "GET" && pathname === "/payment/return") {
+        return {
+          statusCode: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'" },
+          body: "<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>SounDo</title><p>&#1042;&#1077;&#1088;&#1085;&#1080;&#1090;&#1077;&#1089;&#1100; &#1074; SounDo &#1076;&#1083;&#1103; &#1087;&#1088;&#1086;&#1074;&#1077;&#1088;&#1082;&#1080; &#1086;&#1087;&#1083;&#1072;&#1090;&#1099;.</p><p><a href='soundo-pro://return'>&#1042;&#1077;&#1088;&#1085;&#1091;&#1090;&#1100;&#1089;&#1103; &#1074; SounDo</a></p></html>",
+        };
+      }
+
       if (method === "GET" && pathname === "/health") {
-        return json({ ok: true, checkoutEnabled: env.PAYMENTS_ENABLED === "true", runtime: "yandex-cloud-functions" });
+        return json({ ok: true, checkoutEnabled: env.PAYMENTS_ENABLED === "true", checkoutFlow: "smart", runtime: "yandex-cloud-functions" });
       }
 
       if (method === "POST" && pathname === "/v1/yookassa/webhook") {
@@ -61,6 +89,7 @@ export function createApp({ store, env = process.env, fetchImpl = globalThis.fet
       }
 
       const match = pathname.match(ORDER_PATH_RE);
+      if (method === "POST" && match?.[2] === "payment") logPaymentStage("payment_route_entered", context);
       if (match) {
         if (!(await allowRequest(activeStore, env, clientIp, `order-access:${match[1]}`, 120, 5 * 60_000))) {
           return json({ error: "rate_limited" }, 429);
@@ -71,7 +100,7 @@ export function createApp({ store, env = process.env, fetchImpl = globalThis.fet
           if (!(await allowRequest(activeStore, env, clientIp, `payment:${order.id}`, 5, 15 * 60_000))) {
             return json({ error: "rate_limited" }, 429);
           }
-          return await createPayment(event, headers, activeStore, env, fetchImpl, order);
+          return await createPayment(event, headers, activeStore, env, fetchImpl, order, context);
         }
         if (method === "GET" && !match[2]) {
           return await orderStatus(activeStore, env, fetchImpl, order);
@@ -111,20 +140,23 @@ async function createOrder(event, headers, store, env, fetchImpl) {
     accessTokenSha256: sha256Base64Url(accessToken),
     recoveryCodeSha256: recoveryHash,
   });
-  return json({ orderId: id, accessToken, status: "ready" }, 201);
+  return json({ orderId: id, accessToken, status: "ready", checkoutFlow: "smart" }, 201);
 }
 
-async function createPayment(event, headers, store, env, fetchImpl, order) {
+async function createPayment(event, headers, store, env, fetchImpl, order, context) {
   const stagingGateEnabled = env.STAGING_CHECKOUT_ENABLED === "true" && env.PAYMENTS_ENABLED !== "true";
   const stagingToken = env.STAGING_CHECKOUT_TOKEN || "";
   const stagingExpiresAt = Date.parse(env.STAGING_CHECKOUT_EXPIRES_AT || "");
   const stagingAuthorized = stagingGateEnabled && stagingToken.length >= 32 &&
     Number.isFinite(stagingExpiresAt) && stagingExpiresAt > Date.now() &&
     constantTimeEqual(headers["x-staging-checkout-key"] || "", stagingToken);
+  const body = readBody(event, headers);
+  const smartPayment = body.smartPayment === true;
   if (
     (env.PAYMENTS_ENABLED !== "true" && !stagingAuthorized) ||
     (env.YOOKASSA_EXPECT_TEST !== "true" && env.MANUAL_RECEIPTS_CONFIRMED !== "true") ||
-    env.YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED !== "true" ||
+    (!smartPayment && env.YK_MOBILE_TOKEN_PAYMENTS_CONFIRMED !== "true") ||
+    (smartPayment && !isHttpsUrl(env.SMART_PAYMENT_RETURN_URL)) ||
     !env.YOOKASSA_SHOP_ID ||
     !env.YOOKASSA_SECRET_KEY ||
     !env.PRO_LICENSE_PRIVATE_KEY_PKCS8 ||
@@ -132,13 +164,15 @@ async function createPayment(event, headers, store, env, fetchImpl, order) {
   ) {
     return json({ error: "checkout_not_enabled" }, 503);
   }
-  const body = readBody(event, headers);
+  logPaymentStage("payment_request_received", context);
   const token = typeof body.paymentToken === "string" ? body.paymentToken : "";
-  if (token.length < 20 || token.length > 4096) return json({ error: "invalid_payment_token" }, 400);
+  if (smartPayment && token) return json({ error: "ambiguous_payment_flow" }, 400);
+  if (!smartPayment && (token.length < 20 || token.length > 4096)) return json({ error: "invalid_payment_token" }, 400);
   if (order.status === "succeeded" || order.status === "refunded") {
     return await orderStatus(store, env, fetchImpl, order);
   }
 
+  const tokenHash = sha256Base64Url(smartPayment ? `smart:${order.id}` : token);
   let attempt = await store.getLatestAttempt(order.id);
   if (attempt?.status === "pending" && attempt.payment_id) {
     return await orderStatus(store, env, fetchImpl, order, attempt);
@@ -146,12 +180,14 @@ async function createPayment(event, headers, store, env, fetchImpl, order) {
   if (attempt?.status === "succeeded" || attempt?.status === "refunded") {
     return await orderStatus(store, env, fetchImpl, order, attempt);
   }
-  if (!attempt || attempt.status === "canceled") {
+  if (!attempt || attempt.status === "canceled" || attempt.status === "rejected") {
+    if (!smartPayment && attempt?.payment_token_sha256 && constantTimeEqual(attempt.payment_token_sha256, tokenHash)) {
+      return json({ error: "new_payment_token_required" }, 409);
+    }
     attempt = await store.createOrReuseActiveAttempt(order.id);
   }
   if (!attempt) return json({ error: "payment_attempt_unavailable" }, 503);
 
-  const tokenHash = sha256Base64Url(token);
   if (attempt.payment_token_sha256 && !constantTimeEqual(attempt.payment_token_sha256, tokenHash)) {
     return json({ error: "payment_attempt_uncertain", retrySameTokenOnly: true }, 409);
   }
@@ -161,26 +197,123 @@ async function createPayment(event, headers, store, env, fetchImpl, order) {
       return json({ error: "payment_attempt_uncertain", retrySameTokenOnly: true }, 409);
     }
   }
+  if (attempt.payment_token_sha256 && Date.now() - Number(attempt.created_at) >= YK_IDEMPOTENCY_WINDOW_MS) {
+    const diagnosticId = crypto.randomUUID();
+    logPaymentDiagnostic({
+      event: "payment_reconciliation_required",
+      diagnosticId,
+      requestId: contextRequestId(context),
+      orderId: order.id,
+      attemptId: attempt.id,
+      stage: "idempotency_window_expired",
+    });
+    return json({ error: "payment_reconciliation_required", diagnosticId }, 409);
+  }
 
   const payload = {
-    payment_token: token,
+    ...(smartPayment ? { confirmation: { type: "redirect", return_url: env.SMART_PAYMENT_RETURN_URL } } : { payment_token: token }),
     amount: { value: PRO_PRICE_VALUE, currency: PRO_CURRENCY },
     capture: true,
     save_payment_method: false,
     description: "СаунДо PRO — бессрочное отключение рекламы",
-    metadata: { product_id: PRO_PRODUCT_ID, order_id: order.id },
+    metadata: { product_id: PRO_PRODUCT_ID, order_id: order.id, ...(smartPayment ? { checkout_flow: "smart" } : {}) },
   };
-  const response = await ykFetch(env, fetchImpl, "/v3/payments", {
-    method: "POST",
-    headers: { "Idempotence-Key": attempt.idempotence_key },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    return json({ error: "payment_creation_failed", retrySameOrder: true }, 502);
+  const diagnosticId = crypto.randomUUID();
+  let response;
+  try {
+    logPaymentStage("provider_request_started", context);
+    response = await ykFetch(env, fetchImpl, "/v3/payments", {
+      method: "POST",
+      headers: { "Idempotence-Key": attempt.idempotence_key },
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    await store.markAttemptUncertain(attempt.id);
+    logPaymentDiagnostic({
+      event: "payment_outcome_unknown",
+      diagnosticId,
+      requestId: contextRequestId(context),
+      orderId: order.id,
+      attemptId: attempt.id,
+      stage: "provider_request_transport",
+      failureKind: error?.name === "TimeoutError" ? "timeout" : "network_error",
+    });
+    return json({ error: "payment_outcome_unknown", diagnosticId, retrySameTokenOnly: true }, 503);
   }
-  const payment = await response.json();
+  logPaymentStage("provider_response_received", context, response.status);
+  if (!response.ok) {
+    const providerError = await readProviderError(response);
+    if (isDefinitiveProviderRejection(response.status, providerError.code)) {
+      const released = await store.rejectAttempt(attempt.id, order.id);
+      if (!released) {
+        const latest = await store.getLatestAttempt(order.id);
+        if (latest?.payment_id) return await orderStatus(store, env, fetchImpl, order, latest);
+        await store.markAttemptUncertain(attempt.id);
+      } else {
+        logPaymentDiagnostic({
+          event: "payment_provider_rejected",
+          diagnosticId,
+          requestId: contextRequestId(context),
+          orderId: order.id,
+          attemptId: attempt.id,
+          stage: "provider_response",
+          httpStatus: response.status,
+          providerErrorCode: providerError.code,
+          providerErrorParameter: providerError.parameter,
+          providerErrorId: providerError.id,
+        });
+        return json({
+          error: "payment_rejected",
+          diagnosticId,
+          providerCode: providerError.code,
+          providerParameter: providerError.parameter,
+          newTokenRequired: true,
+        }, 422);
+      }
+    }
+    await store.markAttemptUncertain(attempt.id);
+    logPaymentDiagnostic({
+      event: "payment_outcome_unknown",
+      diagnosticId,
+      requestId: contextRequestId(context),
+      orderId: order.id,
+      attemptId: attempt.id,
+      stage: "provider_response",
+      httpStatus: response.status,
+      providerErrorCode: providerError.code,
+      providerErrorParameter: providerError.parameter,
+      providerErrorId: providerError.id,
+    });
+    return json({ error: "payment_outcome_unknown", diagnosticId, retrySameTokenOnly: true }, 503);
+  }
+  let payment;
+  try {
+    payment = await response.json();
+  } catch {
+    await store.markAttemptUncertain(attempt.id);
+    logPaymentDiagnostic({
+      event: "payment_outcome_unknown",
+      diagnosticId,
+      requestId: contextRequestId(context),
+      orderId: order.id,
+      attemptId: attempt.id,
+      stage: "provider_success_body_invalid",
+      httpStatus: response.status,
+    });
+    return json({ error: "payment_outcome_unknown", diagnosticId, retrySameTokenOnly: true }, 503);
+  }
   if (!payment?.id || payment.metadata?.order_id !== order.id || payment.metadata?.product_id !== PRO_PRODUCT_ID) {
-    return json({ error: "payment_order_mismatch" }, 502);
+    await store.markAttemptUncertain(attempt.id);
+    logPaymentDiagnostic({
+      event: "payment_outcome_unknown",
+      diagnosticId,
+      requestId: contextRequestId(context),
+      orderId: order.id,
+      attemptId: attempt.id,
+      stage: "provider_success_object_mismatch",
+      httpStatus: response.status,
+    });
+    return json({ error: "payment_outcome_unknown", diagnosticId, retrySameTokenOnly: true }, 503);
   }
   const nextStatus = payment.status === "succeeded" && payment.paid ? "succeeded" : payment.status === "canceled" ? "canceled" : "pending";
   await store.saveAttemptPaymentAndOrderStatus({
@@ -205,7 +338,12 @@ async function orderStatus(store, env, fetchImpl, order, attempt, knownPayment) 
 async function orderStatusData(store, env, fetchImpl, order, attempt, knownPayment) {
   const currentAttempt = attempt ?? (await store.getLatestAttempt(order.id));
   if (!currentAttempt?.payment_id) {
-    return { orderId: order.id, status: currentAttempt?.status === "creating" ? "pending" : order.status };
+    if (currentAttempt?.status === "rejected") return { orderId: order.id, status: "rejected" };
+    return {
+      orderId: order.id,
+      status: ["creating", "uncertain"].includes(currentAttempt?.status) ? "pending" : order.status,
+      checkoutFlow: currentAttempt?.payment_token_sha256 === sha256Base64Url(`smart:${order.id}`) ? "smart" : null,
+    };
   }
   const payment = knownPayment ?? (await getYooPayment(env, fetchImpl, currentAttempt.payment_id));
   if (payment.metadata?.order_id !== order.id || payment.metadata?.product_id !== PRO_PRODUCT_ID) {
@@ -244,6 +382,7 @@ async function orderStatusData(store, env, fetchImpl, order, attempt, knownPayme
     status,
     confirmationUrl: payment.confirmation?.confirmation_url ?? null,
     paymentMethodType: payment.payment_method?.type ?? null,
+    checkoutFlow: payment.metadata?.checkout_flow === "smart" ? "smart" : null,
   };
 }
 
@@ -282,7 +421,7 @@ async function yookassaWebhook(event, headers, store, env, fetchImpl) {
   let attempt = await store.getAttemptByPaymentId(paymentId);
   if (!attempt) {
     const latest = await store.getLatestAttempt(order.id);
-    if (!latest || latest.payment_id || !latest.payment_token_sha256 || !["creating", "pending"].includes(latest.status)) {
+    if (!latest || latest.payment_id || !latest.payment_token_sha256 || !["creating", "pending", "uncertain"].includes(latest.status)) {
       return { statusCode: 204, headers: { "Cache-Control": "no-store" }, body: "" };
     }
     const attached = await store.attachPaymentIdToInflightAttempt(latest.id, paymentId);
@@ -329,11 +468,20 @@ async function hasSuccessfulRefund(env, fetchImpl, paymentId) {
   return hasFullSuccessfulRefund(result.items ?? [], paymentId, { value: PRO_PRICE_VALUE, currency: PRO_CURRENCY });
 }
 
+function isHttpsUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 async function ykFetch(env, fetchImpl, path, init) {
   const auth = Buffer.from(`${env.YOOKASSA_SHOP_ID}:${env.YOOKASSA_SECRET_KEY}`).toString("base64");
   return await fetchImpl(`https://api.yookassa.ru${path}`, {
     ...init,
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(YK_REQUEST_TIMEOUT_MS),
     headers: {
       Authorization: `Basic ${auth}`,
       "Content-Type": "application/json",
@@ -341,6 +489,33 @@ async function ykFetch(env, fetchImpl, path, init) {
       ...(init.headers ?? {}),
     },
   });
+}
+
+async function readProviderError(response) {
+  const body = await response.json().catch(() => null);
+  const code = YK_ERROR_CODES.has(body?.code) ? body.code : null;
+  const parameter = YK_ERROR_PARAMETERS.has(body?.parameter) ? body.parameter : null;
+  const id = typeof body?.id === "string" && /^[0-9a-f-]{36}$/i.test(body.id) ? body.id : null;
+  return { code, parameter, id };
+}
+
+function isDefinitiveProviderRejection(status, code) {
+  return status >= 400 && status < 500 && status !== 408 && status !== 409 && YK_ERROR_CODES.has(code);
+}
+
+function contextRequestId(context) {
+  const value = context?.request_id ?? context?.requestId;
+  return typeof value === "string" && /^[A-Za-z0-9-]{1,80}$/.test(value) ? value : null;
+}
+
+function logPaymentStage(stage, context, httpStatus = undefined) {
+  console.info(JSON.stringify({ message: "soundo_payment_stage", stage, requestId: contextRequestId(context), httpStatus }));
+}
+
+function logPaymentDiagnostic(fields) {
+  // This structured record intentionally excludes request bodies, payment tokens,
+  // auth headers, provider descriptions, and confirmation URLs.
+  console.error(JSON.stringify({ message: "soundo_payment_diagnostic", ...fields }));
 }
 
 async function issueLicense(env, order, payment) {

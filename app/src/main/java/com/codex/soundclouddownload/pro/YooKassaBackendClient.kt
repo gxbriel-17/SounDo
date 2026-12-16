@@ -6,6 +6,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.net.URI
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
 internal data class YooKassaOrder(
@@ -18,6 +21,7 @@ internal data class YooKassaResult(
     val license: String? = null,
     val confirmationUrl: String? = null,
     val paymentMethodType: String? = null,
+    val checkoutFlow: String? = null,
 )
 
 /** App-facing API only. YooKassa credentials are never sent from the APK. */
@@ -37,14 +41,18 @@ internal class YooKassaBackendClient {
             } else null
             order to YooKassaResult(
                 status = status,
-                license = body.optString("license").takeIf(String::isNotBlank),
-                confirmationUrl = body.optString("confirmationUrl").takeIf(String::isNotBlank),
-                paymentMethodType = body.optString("paymentMethodType").takeIf(String::isNotBlank),
+                license = body.nullableString("license"),
+                confirmationUrl = body.confirmationUrl(),
+                paymentMethodType = body.nullableString("paymentMethodType"),
+                checkoutFlow = body.nullableString("checkoutFlow"),
             )
         }
 
     suspend fun createPayment(order: YooKassaOrder, token: String): YooKassaResult =
         request("POST", "/v1/orders/${order.id}/payment", JSONObject().put("paymentToken", token), order.accessToken, ::parseResult)
+
+    suspend fun createSmartPayment(order: YooKassaOrder): YooKassaResult =
+        request("POST", "/v1/orders/${order.id}/payment", JSONObject().put("smartPayment", true), order.accessToken, ::parseResult)
 
     suspend fun status(order: YooKassaOrder): YooKassaResult =
         request("GET", "/v1/orders/${order.id}", null, order.accessToken, ::parseResult)
@@ -62,7 +70,7 @@ internal class YooKassaBackendClient {
         val base = BuildConfig.PRO_BACKEND_URL.trimEnd('/')
         require(base.startsWith("https://", ignoreCase = true)) { "backend_not_configured" }
         val body = json?.toString()?.toRequestBody(JSON_MEDIA_TYPE)
-        val builder = Request.Builder().url("$base$path").header("Accept", "application/json")
+        val builder = Request.Builder().url(resolveBackendUrl(base, path)).header("Accept", "application/json")
         if (json != null) builder.header("Content-Type", "application/json")
         if (accessToken != null) builder.header("X-Order-Access", accessToken)
         if (path.endsWith("/payment") && BuildConfig.DEBUG && BuildConfig.PRO_STAGING_CHECKOUT_TOKEN.isNotBlank()) {
@@ -77,10 +85,9 @@ internal class YooKassaBackendClient {
         val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             http.newCall(request).execute().use { result ->
                 val responseText = result.body?.string().orEmpty()
-                if (!result.isSuccessful) throw YooKassaBackendException(
-                    result.code,
-                    runCatching { JSONObject(responseText).optString("error") }.getOrNull().orEmpty(),
-                )
+                if (!result.isSuccessful) {
+                    throw parseYooKassaBackendException(result.code, responseText)
+                }
                 JSONObject(responseText)
             }
         }
@@ -89,9 +96,10 @@ internal class YooKassaBackendClient {
 
     private fun parseResult(body: JSONObject) = YooKassaResult(
         status = body.optString("status", "unknown"),
-        license = body.optString("license").takeIf(String::isNotBlank),
-        confirmationUrl = body.optString("confirmationUrl").takeIf(String::isNotBlank),
-        paymentMethodType = body.optString("paymentMethodType").takeIf(String::isNotBlank),
+        license = body.nullableString("license"),
+        confirmationUrl = body.confirmationUrl(),
+        paymentMethodType = body.nullableString("paymentMethodType"),
+        checkoutFlow = body.nullableString("checkoutFlow"),
     )
 
     private companion object {
@@ -99,4 +107,45 @@ internal class YooKassaBackendClient {
     }
 }
 
-internal class YooKassaBackendException(val statusCode: Int, val code: String) : Exception("yookassa_backend_$statusCode")
+internal fun JSONObject.nullableString(key: String): String? =
+    (opt(key) as? String)?.trim()?.takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
+
+internal fun JSONObject.confirmationUrl(): String? = nullableString("confirmationUrl")?.takeIf { value ->
+    runCatching { URI(value) }.getOrNull()?.let { uri ->
+        uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() && uri.userInfo == null
+    } == true
+}
+
+internal fun resolveBackendUrl(base: String, path: String): String {
+    val normalizedBase = base.trimEnd('/')
+    val host = runCatching { URI(normalizedBase).host }.getOrNull()
+    if (host.equals("functions.yandexcloud.net", ignoreCase = true)) {
+        val separator = if ('?' in normalizedBase) '&' else '?'
+        val encodedRoute = URLEncoder.encode(path, StandardCharsets.UTF_8.name())
+        return "$normalizedBase${separator}route=$encodedRoute"
+    }
+    return "$normalizedBase$path"
+}
+
+internal class YooKassaBackendException(
+    val statusCode: Int,
+    val code: String,
+    val providerCode: String? = null,
+    val providerParameter: String? = null,
+    val diagnosticId: String? = null,
+    val retrySameTokenOnly: Boolean = false,
+    val newTokenRequired: Boolean = false,
+) : Exception("yookassa_backend_$statusCode")
+
+internal fun parseYooKassaBackendException(statusCode: Int, responseText: String): YooKassaBackendException {
+    val body = runCatching { JSONObject(responseText) }.getOrNull()
+    return YooKassaBackendException(
+        statusCode = statusCode,
+        code = body?.nullableString("error").orEmpty(),
+        providerCode = body?.nullableString("providerCode"),
+        providerParameter = body?.nullableString("providerParameter"),
+        diagnosticId = body?.nullableString("diagnosticId"),
+        retrySameTokenOnly = body?.optBoolean("retrySameTokenOnly") == true,
+        newTokenRequired = body?.optBoolean("newTokenRequired") == true,
+    )
+}
