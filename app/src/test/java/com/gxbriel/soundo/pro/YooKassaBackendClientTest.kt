@@ -10,6 +10,18 @@ class YooKassaBackendClientTest {
         assertEquals(null, body.nullableString("confirmationUrl"))
         assertEquals(null, body.nullableString("paymentMethodType"))
         assertEquals(null, body.nullableString("missing"))
+        assertEquals(null, body.confirmationUrl())
+    }
+
+    @Test
+    fun confirmationUrlRequiresAnHttpsAddress() {
+        for (value in listOf("null", "", "http://example.test", "https://user@example.test", "not a url")) {
+            assertEquals(null, org.json.JSONObject().put("confirmationUrl", value).confirmationUrl())
+        }
+        assertEquals(
+            "https://yoomoney.ru/checkout/confirm",
+            org.json.JSONObject().put("confirmationUrl", "https://yoomoney.ru/checkout/confirm").confirmationUrl(),
+        )
     }
 
     @Test

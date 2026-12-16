@@ -153,7 +153,8 @@ object ProEntitlementRepository {
                     applyResult(context, existingResult)
                     return null
                 }
-                if (existingResult.status == "pending" && existingResult.confirmationUrl == null) {
+                if (existingResult.status !in setOf("ready", "rejected", "canceled", "pending") ||
+                    (existingResult.status == "pending" && existingResult.confirmationUrl == null)) {
                     _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
                     return null
                 }
@@ -186,6 +187,10 @@ object ProEntitlementRepository {
             val backendError = error as? YooKassaBackendException
             val notice = when (backendError?.code) {
                 "checkout_not_enabled" -> ProPaymentNotice.PAYMENTS_DISABLED
+                "new_payment_token_required" -> {
+                    store.remove(KEY_PAYMENT_TOKEN)
+                    ProPaymentNotice.PAYMENT_REJECTED
+                }
                 "payment_rejected" -> {
                     store.remove(KEY_PAYMENT_TOKEN)
                     if (backendError.providerCode == "invalid_request" && backendError.providerParameter == "payment_token") {
@@ -273,7 +278,7 @@ object ProEntitlementRepository {
                 } catch (error: Throwable) {
                     if (error is CancellationException) throw error
                     val backendError = error as? YooKassaBackendException
-                    if (backendError?.code == "payment_rejected" || backendError?.code == "payment_reconciliation_required") {
+                    if (backendError?.code in setOf("payment_rejected", "payment_reconciliation_required", "new_payment_token_required")) {
                         store.remove(KEY_PAYMENT_TOKEN)
                     }
                     val notice = when (backendError?.code) {
@@ -281,6 +286,7 @@ object ProEntitlementRepository {
                         "payment_rejected" -> if (backendError.providerCode == "invalid_request" && backendError.providerParameter == "payment_token") {
                             ProPaymentNotice.MOBILE_PAYMENT_TOKEN_REJECTED
                         } else ProPaymentNotice.PAYMENT_REJECTED
+                        "new_payment_token_required" -> ProPaymentNotice.PAYMENT_REJECTED
                         "payment_reconciliation_required" -> ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED
                         else -> ProPaymentNotice.PAYMENT_FAILED
                     }
