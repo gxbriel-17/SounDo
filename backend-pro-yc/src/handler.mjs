@@ -64,7 +64,7 @@ export function createApp({ store, env = process.env, fetchImpl = globalThis.fet
       }
 
       if (method === "GET" && pathname === "/health") {
-        return json({ ok: true, checkoutEnabled: env.PAYMENTS_ENABLED === "true", runtime: "yandex-cloud-functions" });
+        return json({ ok: true, checkoutEnabled: env.PAYMENTS_ENABLED === "true", checkoutFlow: "smart", runtime: "yandex-cloud-functions" });
       }
 
       if (method === "POST" && pathname === "/v1/yookassa/webhook") {
@@ -140,7 +140,7 @@ async function createOrder(event, headers, store, env, fetchImpl) {
     accessTokenSha256: sha256Base64Url(accessToken),
     recoveryCodeSha256: recoveryHash,
   });
-  return json({ orderId: id, accessToken, status: "ready" }, 201);
+  return json({ orderId: id, accessToken, status: "ready", checkoutFlow: "smart" }, 201);
 }
 
 async function createPayment(event, headers, store, env, fetchImpl, order, context) {

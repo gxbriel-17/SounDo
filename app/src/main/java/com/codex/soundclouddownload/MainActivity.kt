@@ -1159,7 +1159,10 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                     session.existingResult.confirmationUrl?.let { confirmationRequest = session.existingResult }
                     return@launch
                 }
-                if (!com.gxbriel.soundo.pro.ProEntitlementRepository.usesSmartPayment) {
+                if (!com.gxbriel.soundo.pro.ProEntitlementRepository.usesSmartPaymentFor(
+                        serverCheckoutFlow = session.existingResult?.checkoutFlow,
+                    )
+                ) {
                     val params = com.gxbriel.soundo.pro.ProEntitlementRepository.buildPaymentParameters(
                         title = context.getString(R.string.pro_title),
                         subtitle = context.getString(R.string.pro_one_time_caption),

@@ -72,8 +72,17 @@ object ProEntitlementRepository {
     val isProActive: Boolean get() = _status.value is ProLicenseStatus.Pro
     val publicClientConfigured: Boolean
         get() = BuildConfig.YOOKASSA_SHOP_ID.isNotBlank() && BuildConfig.YOOKASSA_CLIENT_KEY.isNotBlank()
+    internal fun usesSmartPaymentFor(
+        checkoutMode: String = BuildConfig.PRO_CHECKOUT_MODE,
+        serverCheckoutFlow: String? = null,
+    ): Boolean = when (checkoutMode.trim().lowercase()) {
+        "sdk", "legacy_sdk" -> false
+        "smart" -> true
+        else -> serverCheckoutFlow?.equals("smart", ignoreCase = true) ?: true
+    }
+
     val usesSmartPayment: Boolean
-        get() = runCatching { java.net.URI(BuildConfig.PRO_BACKEND_URL).host.equals("functions.yandexcloud.net", ignoreCase = true) }.getOrDefault(false)
+        get() = usesSmartPaymentFor()
     val backendConfigured: Boolean
         get() = BuildConfig.PRO_BACKEND_URL.startsWith("https://", ignoreCase = true)
 

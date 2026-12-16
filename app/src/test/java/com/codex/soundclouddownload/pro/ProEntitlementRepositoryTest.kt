@@ -102,4 +102,14 @@ class ProEntitlementRepositoryTest {
         assertTrue(params.paymentMethodTypes.contains(PaymentMethodType.SBP))
         assertTrue(params.paymentMethodTypes.contains(PaymentMethodType.SBERBANK))
     }
+
+    @Test
+    fun `smart payment is selected via configuration or server capability instead of YC hostname`() {
+        assertTrue(ProEntitlementRepository.usesSmartPaymentFor("smart", null))
+        assertTrue(ProEntitlementRepository.usesSmartPaymentFor("auto", "smart"))
+        assertTrue(ProEntitlementRepository.usesSmartPaymentFor("auto", null))
+        assertFalse(ProEntitlementRepository.usesSmartPaymentFor("auto", "sdk"))
+        assertFalse(ProEntitlementRepository.usesSmartPaymentFor("sdk", "smart"))
+        assertTrue(ProEntitlementRepository.usesSmartPayment)
+    }
 }
