@@ -91,6 +91,12 @@ class DownloadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        AppLogger.w("DownloadService", "DOWNLOAD_FOREGROUND_TIMEOUT startId=$startId type=$fgsType")
+        shutdownForeground(startId)
+        super.onTimeout(startId, fgsType)
+    }
+
     override fun onDestroy() {
         AppLogger.i("DownloadService", "DOWNLOAD_SERVICE_DESTROYED")
         super.onDestroy()

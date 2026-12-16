@@ -3723,7 +3723,7 @@ private fun LibraryScreen(
                                 key = "library_tracks_empty",
                                 contentType = "library_tracks_empty",
                             ) {
-                                if (!audioAccessGranted && librarySource != LibrarySource.Device) {
+                                if (!audioAccessGranted && librarySource == LibrarySource.All) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = SoundoSpacing.xl),
                                         horizontalAlignment = Alignment.CenterHorizontally,
