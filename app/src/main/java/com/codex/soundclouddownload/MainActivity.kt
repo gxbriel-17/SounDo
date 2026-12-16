@@ -1180,7 +1180,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                             com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
                             null
                         }
-                        if (result?.status in setOf("ready", "rejected", "canceled")) {
+                        if (com.gxbriel.soundo.pro.canStartNewTokenization(result?.status)) {
                             startProCheckout()
                         } else if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
                             confirmationRequest = result

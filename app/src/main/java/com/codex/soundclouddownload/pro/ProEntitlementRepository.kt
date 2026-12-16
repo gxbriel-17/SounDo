@@ -349,7 +349,7 @@ object ProEntitlementRepository {
 
     fun reportCheckoutFailure() {
         checkoutDiagnostic("checkout_failed")
-        if (_status.value !is ProLicenseStatus.Pro) {
+        if (_status.value !is ProLicenseStatus.Pro && _status.value !is ProLicenseStatus.Error) {
             _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_FAILED)
         }
     }
@@ -458,3 +458,5 @@ object ProEntitlementRepository {
 
 internal fun shouldRetryUncertainPayment(explicitRetry: Boolean, paymentToken: String?): Boolean =
     explicitRetry && !paymentToken.isNullOrBlank()
+
+internal fun canStartNewTokenization(status: String?): Boolean = status in setOf("ready", "rejected", "canceled")
