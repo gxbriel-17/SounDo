@@ -91,6 +91,7 @@ fun SoundoProDialog(
     status: ProLicenseStatus,
     recoveryCode: String?,
     onCheckPaymentClick: () -> Unit,
+    onRetryPaymentClick: () -> Unit,
     onBuyClick: () -> Unit,
     onRestoreClick: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -123,8 +124,10 @@ fun SoundoProDialog(
                 border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
             ) {
                 val isPro = status is ProLicenseStatus.Pro
+                val paymentsDisabled = (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.PAYMENTS_DISABLED
                 val mustCheckPayment = status is ProLicenseStatus.Pending ||
                     (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.PAYMENT_FAILED ||
+                    (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED ||
                     (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.LICENSE_REJECTED
                 Column(
                     Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding()
@@ -154,24 +157,10 @@ fun SoundoProDialog(
                             Text(stringResource(R.string.pro_active_license_message),
                                 style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium), color = SoundoColors.textPrimary)
                         }
-                        if (!recoveryCode.isNullOrBlank()) {
-                            Column(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(SoundoRadius.medium))
-                                    .background(SoundoColors.primaryContainer.copy(alpha = 0.3f)).padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(stringResource(R.string.pro_recovery_code_title),
-                                    style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Bold), color = SoundoColors.textPrimary)
-                                Text(recoveryCode, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
-                                TextButton(onClick = { clipboard.setText(AnnotatedString(recoveryCode)) }) {
-                                    Text(stringResource(R.string.pro_recovery_code_copy), color = SoundoColors.primary)
-                                }
-                            }
-                        }
                     } else {
                         Button(
                             onClick = { SoundoHaptics.tap(view); onBuyClick() },
-                            enabled = !mustCheckPayment,
+                            enabled = !mustCheckPayment && !paymentsDisabled,
                             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("pro_buy_button"),
                             shape = RoundedCornerShape(SoundoRadius.pill),
                             colors = ButtonDefaults.buttonColors(
@@ -190,10 +179,14 @@ fun SoundoProDialog(
                         val notice = if (status is ProLicenseStatus.Error) {
                             when (status.reason) {
                                 ProPaymentNotice.GATEWAY_NOT_CONNECTED -> R.string.pro_gateway_unavailable_notice
+                                ProPaymentNotice.PAYMENTS_DISABLED -> R.string.pro_payments_disabled_notice
                                 ProPaymentNotice.RESTORE_NOT_CONNECTED -> R.string.pro_restore_unavailable_notice
                                 ProPaymentNotice.RESTORE_NOT_FOUND -> R.string.pro_restore_not_found_notice
                                 ProPaymentNotice.PAYMENT_CANCELED -> R.string.pro_payment_canceled_notice
                                 ProPaymentNotice.PAYMENT_FAILED -> R.string.pro_payment_failed_notice
+                                ProPaymentNotice.PAYMENT_REJECTED -> R.string.pro_payment_rejected_notice
+                                ProPaymentNotice.MOBILE_PAYMENT_TOKEN_REJECTED -> R.string.pro_mobile_payment_token_rejected_notice
+                                ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED -> R.string.pro_payment_reconciliation_required_notice
                                 ProPaymentNotice.LICENSE_REJECTED -> R.string.pro_license_rejected_notice
                             }
                         } else R.string.pro_yookassa_info
@@ -205,11 +198,32 @@ fun SoundoProDialog(
                                 Text(stringResource(R.string.pro_check_payment_status), color = SoundoColors.primary)
                             }
                         }
+                        if ((status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.PAYMENT_FAILED) {
+                            TextButton(onClick = onRetryPaymentClick, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.pro_retry_payment_request), color = SoundoColors.primary)
+                            }
+                        }
                         TextButton(onClick = { SoundoHaptics.tap(view); showRestoreDialog = true },
                             modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).testTag("pro_restore_button")) {
                             Text(stringResource(R.string.pro_restore_purchase),
                                 style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
                                 color = SoundoColors.primary)
+                        }
+                    }
+                    if (!recoveryCode.isNullOrBlank()) {
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(SoundoRadius.medium))
+                                .background(SoundoColors.primaryContainer.copy(alpha = 0.3f)).padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(stringResource(R.string.pro_recovery_code_title),
+                                style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Bold), color = SoundoColors.textPrimary)
+                            Text(recoveryCode, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
+                            Text(stringResource(R.string.pro_recovery_code_warning),
+                                style = SoundoTypography.meta, color = SoundoColors.textMuted)
+                            TextButton(onClick = { clipboard.setText(AnnotatedString(recoveryCode)) }) {
+                                Text(stringResource(R.string.pro_recovery_code_copy), color = SoundoColors.primary)
+                            }
                         }
                     }
                     Spacer(Modifier.height(2.dp))

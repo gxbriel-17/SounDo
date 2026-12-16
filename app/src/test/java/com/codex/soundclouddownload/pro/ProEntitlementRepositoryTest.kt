@@ -5,8 +5,13 @@ import com.gxbriel.soundo.ads.AdManager
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.PaymentMethodType
+import ru.yoomoney.sdk.kassa.payments.checkoutParameters.SavePaymentMethod
+import java.math.BigDecimal
+import java.util.Currency
 
 class ProEntitlementRepositoryTest {
 
@@ -56,5 +61,55 @@ class ProEntitlementRepositoryTest {
             ProEntitlementRepository.clearNotice()
             assertEquals(error, ProEntitlementRepository.status.value)
         }
+    }
+
+    @Test
+    fun `new tokenization requires a confirmed terminal or ready state`() {
+        for (status in listOf("ready", "rejected", "canceled")) assertTrue(canStartNewTokenization(status))
+        for (status in listOf(null, "pending", "succeeded", "refunded", "unknown")) assertFalse(canStartNewTokenization(status))
+    }
+
+    @Test
+    fun `checkout failure preserves a specific provider notice`() {
+        val notice = ProLicenseStatus.Error(ProPaymentNotice.MOBILE_PAYMENT_TOKEN_REJECTED)
+        ProEntitlementRepository.setStatusForTest(notice)
+        ProEntitlementRepository.reportCheckoutFailure()
+        assertEquals(notice, ProEntitlementRepository.status.value)
+    }
+
+    @Test
+    fun `uncertain payment is retried only after explicit action with saved token`() {
+        assertFalse(shouldRetryUncertainPayment(explicitRetry = false, paymentToken = "saved-token"))
+        assertFalse(shouldRetryUncertainPayment(explicitRetry = true, paymentToken = null))
+        assertFalse(shouldRetryUncertainPayment(explicitRetry = true, paymentToken = " "))
+        assertTrue(shouldRetryUncertainPayment(explicitRetry = true, paymentToken = "saved-token"))
+    }
+
+    @Test
+    fun `buildPaymentParameters excludes YOO_MONEY when authCenterClientId is absent`() {
+        val params = ProEntitlementRepository.buildPaymentParameters(
+            title = "СаунДо PRO",
+            subtitle = "Разовая покупка",
+            clientApplicationKey = "test_client_key",
+            shopId = "1536972",
+        )
+        assertEquals(BigDecimal("99.00"), params.amount.value)
+        assertEquals(Currency.getInstance("RUB"), params.amount.currency)
+        assertEquals(SavePaymentMethod.OFF, params.savePaymentMethod)
+        assertNull(params.authCenterClientId)
+        assertFalse(params.paymentMethodTypes.contains(PaymentMethodType.YOO_MONEY))
+        assertTrue(params.paymentMethodTypes.contains(PaymentMethodType.BANK_CARD))
+        assertTrue(params.paymentMethodTypes.contains(PaymentMethodType.SBP))
+        assertTrue(params.paymentMethodTypes.contains(PaymentMethodType.SBERBANK))
+    }
+
+    @Test
+    fun `smart payment is selected via configuration or server capability instead of YC hostname`() {
+        assertTrue(ProEntitlementRepository.usesSmartPaymentFor("smart", null))
+        assertTrue(ProEntitlementRepository.usesSmartPaymentFor("auto", "smart"))
+        assertTrue(ProEntitlementRepository.usesSmartPaymentFor("auto", null))
+        assertFalse(ProEntitlementRepository.usesSmartPaymentFor("auto", "sdk"))
+        assertFalse(ProEntitlementRepository.usesSmartPaymentFor("sdk", "smart"))
+        assertTrue(ProEntitlementRepository.usesSmartPayment)
     }
 }

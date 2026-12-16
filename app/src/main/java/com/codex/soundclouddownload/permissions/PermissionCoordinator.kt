@@ -68,7 +68,7 @@ object PermissionCoordinator {
         NotificationManagerCompat.from(context).areNotificationsEnabled()
 
     fun isDownloadChannelEnabled(context: Context, sdk: Int = Build.VERSION.SDK_INT): Boolean {
-        if (sdk < Build.VERSION_CODES.O) return true
+        if (sdk < Build.VERSION_CODES.O || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return true
         return manager.getNotificationChannel(DOWNLOAD_CHANNEL_ID)?.importance
             ?.let { it != NotificationManager.IMPORTANCE_NONE }
