@@ -5175,6 +5175,13 @@ private fun UnifiedPlayerHost(
             )
         }
 
+        val settledExpandedShape = remember {
+            RoundedCornerShape(
+                topStart = SoundoRadius.large,
+                topEnd = SoundoRadius.large,
+            )
+        }
+
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -5202,10 +5209,7 @@ private fun UnifiedPlayerHost(
                                     ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                                 }
                                 if (collapsedFrac <= 0.001f && !offsetY.isRunning) {
-                                    shape = RoundedCornerShape(
-                                        topStart = SoundoRadius.large,
-                                        topEnd = SoundoRadius.large,
-                                    )
+                                    shape = settledExpandedShape
                                     clip = true
                                     shadowElevation = 0f
                                 } else {
@@ -5226,7 +5230,7 @@ private fun UnifiedPlayerHost(
                                         )
                                     }
                                     clip = true
-                                    shadowElevation = 8.dp.toPx() * (1f - collapsedFrac * 0.3f)
+                                    shadowElevation = 0f
                                 }
                             }
                     } else {
@@ -5398,7 +5402,7 @@ private fun UnifiedPlayerHost(
                             val radiusDp = lerp(SoundoRadius.small, SoundoRadius.artwork, expandedFrac)
                             shape = RoundedCornerShape(radiusDp)
                             clip = true
-                            shadowElevation = 8.dp.toPx() * expandedFrac
+                            shadowElevation = if (expandedFrac > 0.999f && !offsetY.isRunning) 8.dp.toPx() else 0f
                         }
                         .background(artworkPlaceholderBrush),
                     contentAlignment = Alignment.Center,
