@@ -203,6 +203,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -5183,18 +5184,9 @@ private fun UnifiedPlayerHost(
                         Modifier
                             .fillMaxHeight()
                             .layout { measurable, constraints ->
-                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                                }
-                                val horizontalPadPx = (horizontalPaddingMaxPx * collapsedFrac)
-                                    .roundToInt()
-                                    .coerceAtLeast(0)
-                                val targetWidth = (constraints.maxWidth - horizontalPadPx * 2).coerceAtLeast(0)
-                                val placeable = measurable.measure(
-                                    constraints.copy(minWidth = targetWidth, maxWidth = targetWidth)
-                                )
+                                val placeable = measurable.measure(constraints)
                                 layout(constraints.maxWidth, placeable.height) {
-                                    placeable.placeRelative(horizontalPadPx, offsetY.value.roundToInt())
+                                    placeable.placeRelative(0, offsetY.value.roundToInt())
                                 }
                             }
                             .graphicsLayer {
@@ -5211,13 +5203,14 @@ private fun UnifiedPlayerHost(
                                 } else {
                                     val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
                                     val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
+                                    val horizInset = horizontalPaddingMaxPx * collapsedFrac
                                     val radiusPx = SoundoRadius.large.toPx()
                                     val bottomRadiusPx = radiusPx * collapsedFrac
 
                                     shape = GenericShape { size, _ ->
                                         addRoundRect(
                                             RoundRect(
-                                                rect = Rect(0f, 0f, size.width, visibleH),
+                                                rect = Rect(horizInset, 0f, (size.width - horizInset).coerceAtLeast(horizInset + 1f), visibleH),
                                                 topLeft = CornerRadius(radiusPx),
                                                 topRight = CornerRadius(radiusPx),
                                                 bottomLeft = CornerRadius(bottomRadiusPx),
@@ -5226,7 +5219,7 @@ private fun UnifiedPlayerHost(
                                         )
                                     }
                                     clip = true
-                                    shadowElevation = 8.dp.toPx() * (1f - collapsedFrac * 0.3f)
+                                    shadowElevation = 0f
                                 }
                             }
                     } else {
@@ -5333,6 +5326,7 @@ private fun UnifiedPlayerHost(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
+                            .padding(horizontal = if (isExpandedOrMoving) SoundoSpacing.l else 0.dp)
                             .graphicsLayer {
                                 val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                     ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
@@ -5365,40 +5359,29 @@ private fun UnifiedPlayerHost(
                 }
                 Box(
                     modifier = Modifier
-                        .offset {
-                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                            }
-                            val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-
-                            val curX = smallXPx + (expandedXPx - smallXPx) * expandedFrac
-                            val curY = smallYPx + (expandedYPx - smallYPx) * expandedFrac
-
-                            IntOffset(curX.roundToInt(), curY.roundToInt())
-                        }
-                        .layout { measurable, _ ->
-                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                            }
-                            val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-                            val curSizePx = (smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac)
-                                .roundToInt()
-                                .coerceAtLeast(1)
-                            val placeable = measurable.measure(Constraints.fixed(curSizePx, curSizePx))
-                            layout(curSizePx, curSizePx) {
-                                placeable.placeRelative(0, 0)
-                            }
-                        }
+                        .size(expandedArtworkSize)
                         .graphicsLayer {
                             val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                 ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                             }
                             val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+                            val curScale = ((smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac) /
+                                expandedSizePx.coerceAtLeast(1f)).coerceAtLeast(0.05f)
+                            val horizInset = if (isExpandedOrMoving) horizontalPaddingMaxPx * collapsedFrac else 0f
+                            val startX = horizInset + smallXPx
+                            val curX = startX + (expandedXPx - startX) * expandedFrac
+                            val curY = smallYPx + (expandedYPx - smallYPx) * expandedFrac
+
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = curScale
+                            scaleY = curScale
+                            translationX = curX
+                            translationY = curY
 
                             val radiusDp = lerp(SoundoRadius.small, SoundoRadius.artwork, expandedFrac)
-                            shape = RoundedCornerShape(radiusDp)
+                            shape = RoundedCornerShape(radiusDp / curScale)
                             clip = true
-                            shadowElevation = 8.dp.toPx() * expandedFrac
+                            shadowElevation = if (expandedFrac > 0.999f && !offsetY.isRunning) 8.dp.toPx() else 0f
                         }
                         .background(artworkPlaceholderBrush),
                     contentAlignment = Alignment.Center,
@@ -5432,6 +5415,7 @@ private fun UnifiedPlayerHost(
                             .align(Alignment.TopStart)
                             .offset(y = 70.dp)
                             .fillMaxWidth()
+                            .padding(horizontal = if (isExpandedOrMoving) SoundoSpacing.l else 0.dp)
                             .height(2.dp)
                             .graphicsLayer {
                                 val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
