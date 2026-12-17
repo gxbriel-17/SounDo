@@ -5962,9 +5962,12 @@ private fun SettingsSheet(
     var deleteInProgress by remember { mutableStateOf(false) }
     var deleteResultText by remember { mutableStateOf<String?>(null) }
 
-    val networkTestLabel = networkTestAtMs?.let {
-        val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", context.resources.configuration.locales[0]).format(Date(it))
-        stringResource(R.string.settings_network_checked_at, dateStr)
+    val locale = context.resources.configuration.locales[0]
+    val networkTestDateStr = remember(networkTestAtMs, locale) {
+        networkTestAtMs?.let { SimpleDateFormat("dd.MM.yyyy HH:mm", locale).format(Date(it)) }
+    }
+    val networkTestLabel = networkTestDateStr?.let {
+        stringResource(R.string.settings_network_checked_at, it)
     } ?: stringResource(R.string.settings_network_not_configured)
 
     ModalBottomSheet(
