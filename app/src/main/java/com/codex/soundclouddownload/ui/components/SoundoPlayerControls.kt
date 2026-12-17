@@ -52,7 +52,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -382,38 +384,54 @@ private fun SoundoPlayerTimeline(
     waveformPeaks: WaveformPeaks?,
     onSeek: (positionMs: Long, mediaId: String, mediaUri: String, mediaItemIndex: Int) -> Boolean,
 ) {
-    val progressState by PlayerRepository.playerProgressState.collectAsState()
     val view = LocalView.current
     var dragMode by remember(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) { mutableStateOf<SeekInputMode?>(null) }
     var dragRatio by remember { mutableFloatStateOf(0f) }
     var dragDurationMs by remember { mutableLongStateOf(0L) }
     var dragWidthPx by remember { mutableIntStateOf(0) }
-    val progressMatchesItem = progressState.mediaItemIndex == expectedMediaItemIndex &&
-        progressState.mediaId == expectedMediaId && progressState.mediaUri == expectedMediaUri
-    val duration = (if (progressMatchesItem && progressState.durationMs > 0L) {
-        progressState.durationMs
-    } else {
-        fallbackDurationMs
-    }).coerceAtLeast(0L)
-    val position = if (progressMatchesItem) progressState.positionMs.coerceIn(0L, duration) else 0L
-    val canSeek = progressMatchesItem && progressState.isSeekable && progressState.durationMs > 0L && expectedMediaItemIndex >= 0
-    val ratio = if (duration > 0L) position.toFloat() / duration else 0f
-    val dragging = dragMode != null
-    val displayedRatio = if (dragging) dragRatio else ratio
-    val displayedRatioState = rememberUpdatedState(displayedRatio)
-    val displayedPosition = if (dragging) (dragRatio * dragDurationMs).toLong() else position
-    val seekLabel = stringResource(R.string.player_seek)
 
-    val currentDuration by rememberUpdatedState(duration)
-    val currentCanSeek by rememberUpdatedState(canSeek)
+    val livePositionMs = remember(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) { mutableLongStateOf(0L) }
+    val liveDurationMs = remember(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) {
+        mutableLongStateOf(fallbackDurationMs.coerceAtLeast(0L))
+    }
+    val liveCanSeek = remember(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) { mutableStateOf(false) }
+
+    LaunchedEffect(expectedMediaId, expectedMediaUri, expectedMediaItemIndex, fallbackDurationMs) {
+        PlayerRepository.playerProgressState.collect { state ->
+            val matches = state.mediaItemIndex == expectedMediaItemIndex &&
+                state.mediaId == expectedMediaId && state.mediaUri == expectedMediaUri
+            val dur = (if (matches && state.durationMs > 0L) state.durationMs else fallbackDurationMs).coerceAtLeast(0L)
+            val canSeekNow = matches && state.isSeekable && state.durationMs > 0L && expectedMediaItemIndex >= 0
+            liveDurationMs.longValue = dur
+            livePositionMs.longValue = if (matches) state.positionMs.coerceIn(0L, dur) else 0L
+            liveCanSeek.value = canSeekNow
+            if (!canSeekNow) {
+                dragMode = null
+            }
+        }
+    }
+
+    val displayedRatioState = remember(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) {
+        derivedStateOf {
+            if (dragMode != null) {
+                dragRatio
+            } else {
+                val dur = liveDurationMs.longValue
+                if (dur > 0L) livePositionMs.longValue.toFloat() / dur else 0f
+            }
+        }
+    }
+    val displayedPositionState = remember(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) {
+        derivedStateOf {
+            if (dragMode != null) (dragRatio * dragDurationMs).toLong() else livePositionMs.longValue
+        }
+    }
+    val seekLabel = stringResource(R.string.player_seek)
     val currentOnSeek by rememberUpdatedState(onSeek)
     val currentItemIndex by rememberUpdatedState(expectedMediaItemIndex)
 
     val showWaveform = waveformPeaks != null && !waveformPeaks.isEmpty && dragMode != SeekInputMode.SLIDER
 
-    androidx.compose.runtime.LaunchedEffect(expectedMediaId, expectedMediaUri, expectedMediaItemIndex, canSeek) {
-        if (!canSeek) dragMode = null
-    }
     androidx.compose.runtime.DisposableEffect(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) {
         onDispose { dragMode = null }
     }
@@ -425,15 +443,17 @@ private fun SoundoPlayerTimeline(
                 .height(72.dp)
                 .semantics {
                     contentDescription = seekLabel
-                    if (duration > 0L) {
-                        stateDescription = "${playerTime(displayedPosition)} / ${playerTime(duration)}"
-                        progressBarRangeInfo = ProgressBarRangeInfo(displayedRatio, 0f..1f)
+                    val dur = liveDurationMs.longValue
+                    val ratio = displayedRatioState.value
+                    if (dur > 0L) {
+                        stateDescription = "${playerTime(displayedPositionState.value)} / ${playerTime(dur)}"
+                        progressBarRangeInfo = ProgressBarRangeInfo(ratio, 0f..1f)
                     }
-                    if (canSeek) {
+                    if (liveCanSeek.value) {
                         setProgress { target ->
                             val clamped = target.coerceIn(0f, 1f)
                             currentOnSeek(
-                                (clamped * currentDuration).toLong().coerceIn(0L, currentDuration),
+                                (clamped * liveDurationMs.longValue).toLong().coerceIn(0L, liveDurationMs.longValue),
                                 expectedMediaId,
                                 expectedMediaUri,
                                 currentItemIndex,
@@ -444,21 +464,22 @@ private fun SoundoPlayerTimeline(
                     }
                 }
                 .testTag("player_seek")
-                .pointerInput(expectedMediaId, expectedMediaUri, expectedMediaItemIndex, duration, canSeek) {
+                .pointerInput(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) {
                     detectTapGestures { offset ->
-                        val dur = currentDuration
-                        if (!currentCanSeek || dur <= 0L) return@detectTapGestures
+                        val dur = liveDurationMs.longValue
+                        if (!liveCanSeek.value || dur <= 0L) return@detectTapGestures
                         val tapRatio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         SoundoHaptics.gestureEnd(view)
                         currentOnSeek((tapRatio * dur).toLong().coerceIn(0L, dur), expectedMediaId, expectedMediaUri, currentItemIndex)
                     }
                 }
-                .pointerInput(expectedMediaId, expectedMediaUri, expectedMediaItemIndex, duration, canSeek) {
+                .pointerInput(expectedMediaId, expectedMediaUri, expectedMediaItemIndex) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
-                            if (!currentCanSeek || currentDuration <= 0L) return@detectHorizontalDragGestures
+                            val dur = liveDurationMs.longValue
+                            if (!liveCanSeek.value || dur <= 0L) return@detectHorizontalDragGestures
                             dragMode = SeekInputMode.WAVEFORM
-                            dragDurationMs = currentDuration
+                            dragDurationMs = dur
                             dragWidthPx = size.width
                             val r = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                             dragRatio = r
@@ -476,7 +497,7 @@ private fun SoundoPlayerTimeline(
                         },
                         onDragEnd = {
                             val dur = dragDurationMs
-                            if (dragMode == SeekInputMode.WAVEFORM && currentCanSeek && size.width == dragWidthPx && dur > 0L) {
+                            if (dragMode == SeekInputMode.WAVEFORM && liveCanSeek.value && size.width == dragWidthPx && dur > 0L) {
                                 SoundoHaptics.gestureEnd(view)
                                 currentOnSeek((dragRatio * dur).toLong().coerceIn(0L, dur), expectedMediaId, expectedMediaUri, currentItemIndex)
                             }
@@ -491,48 +512,90 @@ private fun SoundoPlayerTimeline(
             SoundoWaveform(waveformPeaks, displayedRatioState, Modifier.fillMaxSize())
         }
     } else {
-        Slider(
-            value = displayedRatio,
-            enabled = canSeek,
-            onValueChange = {
+        SoundoPlayerSlider(
+            displayedRatioState = displayedRatioState,
+            liveDurationMs = liveDurationMs,
+            liveCanSeek = liveCanSeek,
+            seekLabel = seekLabel,
+            onDragValue = { ratio ->
                 if (dragMode != SeekInputMode.SLIDER) {
                     dragMode = SeekInputMode.SLIDER
-                    dragDurationMs = duration
+                    dragDurationMs = liveDurationMs.longValue
                     SoundoHaptics.tick(view)
                 }
-                dragRatio = it
+                dragRatio = ratio
             },
-            onValueChangeFinished = {
-                if (dragMode == SeekInputMode.SLIDER && canSeek && dragDurationMs > 0L) {
+            onDragFinished = {
+                if (dragMode == SeekInputMode.SLIDER && liveCanSeek.value && dragDurationMs > 0L) {
                     SoundoHaptics.gestureEnd(view)
-                    onSeek(
+                    currentOnSeek(
                         (dragRatio * dragDurationMs).toLong().coerceIn(0L, dragDurationMs),
                         expectedMediaId,
                         expectedMediaUri,
-                        expectedMediaItemIndex,
+                        currentItemIndex,
                     )
                 }
                 dragMode = null
             },
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel }.testTag("player_seek"),
-            colors = SliderDefaults.colors(
-                thumbColor = SoundoColors.primary,
-                activeTrackColor = SoundoColors.primary,
-                inactiveTrackColor = SoundoColors.outlineSubtle,
-            ),
-            thumb = {
-                Box(Modifier.size(14.dp).background(if (duration > 0L) SoundoColors.primary else SoundoColors.textDisabled, CircleShape))
-            },
-            track = {
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(SoundoColors.outlineSubtle)) {
-                    Box(Modifier.fillMaxWidth(displayedRatio).height(4.dp).background(SoundoColors.primary))
-                }
-            },
         )
     }
+    SoundoPlayerTimeLabels(
+        displayedPositionState = displayedPositionState,
+        liveDurationMs = liveDurationMs,
+    )
+}
+
+@Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+private fun SoundoPlayerSlider(
+    displayedRatioState: State<Float>,
+    liveDurationMs: State<Long>,
+    liveCanSeek: State<Boolean>,
+    seekLabel: String,
+    onDragValue: (Float) -> Unit,
+    onDragFinished: () -> Unit,
+) {
+    val ratio = displayedRatioState.value
+    val duration = liveDurationMs.value
+    val canSeek = liveCanSeek.value
+    Slider(
+        value = ratio,
+        enabled = canSeek,
+        onValueChange = onDragValue,
+        onValueChangeFinished = onDragFinished,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel }.testTag("player_seek"),
+        colors = SliderDefaults.colors(
+            thumbColor = SoundoColors.primary,
+            activeTrackColor = SoundoColors.primary,
+            inactiveTrackColor = SoundoColors.outlineSubtle,
+        ),
+        thumb = {
+            Box(Modifier.size(14.dp).background(if (duration > 0L) SoundoColors.primary else SoundoColors.textDisabled, CircleShape))
+        },
+        track = {
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(SoundoColors.outlineSubtle)) {
+                Box(Modifier.fillMaxWidth(ratio).height(4.dp).background(SoundoColors.primary))
+            }
+        },
+    )
+}
+
+@Composable
+private fun SoundoPlayerTimeLabels(
+    displayedPositionState: State<Long>,
+    liveDurationMs: State<Long>,
+) {
+    val displayedSeconds by remember(displayedPositionState) {
+        derivedStateOf { displayedPositionState.value / 1000L }
+    }
+    val durationSeconds by remember(liveDurationMs) {
+        derivedStateOf { liveDurationMs.value / 1000L }
+    }
+    val formattedPosition = remember(displayedSeconds) { playerTime(displayedSeconds * 1000L) }
+    val formattedDuration = remember(durationSeconds) { playerTime(durationSeconds * 1000L) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(playerTime(displayedPosition), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
-        Text(playerTime(duration), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
+        Text(formattedPosition, style = SoundoTypography.caption, color = SoundoColors.textSecondary)
+        Text(formattedDuration, style = SoundoTypography.caption, color = SoundoColors.textSecondary)
     }
 }
 
