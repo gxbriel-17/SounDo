@@ -948,13 +948,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
             ) { padding ->
                 val isDownloadActive = remember { derivedStateOf { selectedTab == AppTab.Download } }
                 val isLibraryActive = remember { derivedStateOf { selectedTab == AppTab.Library } }
-                val tabCompositingStrategy = if (BuildConfig.BUILD_TYPE == "benchmark") {
-                    // Experiment: avoid an offscreen buffer per fading tab and measure the
-                    // transition cost on the isolated benchmark variant only.
-                    CompositingStrategy.ModulateAlpha
-                } else {
-                    CompositingStrategy.Auto
-                }
+                val tabCompositingStrategy = CompositingStrategy.ModulateAlpha
                 val openSettings = remember { { showSettings = true } }
                 val openPro = remember { { showProDialog = true } }
                 val openPlayer = remember { { playerPresentation = PlayerPresentationState.EXPANDED } }
@@ -5207,24 +5201,33 @@ private fun UnifiedPlayerHost(
                                 val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                     ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                                 }
-                                val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-                                val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
-                                val radiusPx = SoundoRadius.large.toPx()
-                                val bottomRadiusPx = radiusPx * collapsedFrac
-
-                                shape = GenericShape { size, _ ->
-                                    addRoundRect(
-                                        RoundRect(
-                                            rect = Rect(0f, 0f, size.width, visibleH),
-                                            topLeft = CornerRadius(radiusPx),
-                                            topRight = CornerRadius(radiusPx),
-                                            bottomLeft = CornerRadius(bottomRadiusPx),
-                                            bottomRight = CornerRadius(bottomRadiusPx),
-                                        )
+                                if (collapsedFrac <= 0.001f && !offsetY.isRunning) {
+                                    shape = RoundedCornerShape(
+                                        topStart = SoundoRadius.large,
+                                        topEnd = SoundoRadius.large,
                                     )
+                                    clip = true
+                                    shadowElevation = 0f
+                                } else {
+                                    val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+                                    val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
+                                    val radiusPx = SoundoRadius.large.toPx()
+                                    val bottomRadiusPx = radiusPx * collapsedFrac
+
+                                    shape = GenericShape { size, _ ->
+                                        addRoundRect(
+                                            RoundRect(
+                                                rect = Rect(0f, 0f, size.width, visibleH),
+                                                topLeft = CornerRadius(radiusPx),
+                                                topRight = CornerRadius(radiusPx),
+                                                bottomLeft = CornerRadius(bottomRadiusPx),
+                                                bottomRight = CornerRadius(bottomRadiusPx),
+                                            )
+                                        )
+                                    }
+                                    clip = true
+                                    shadowElevation = 8.dp.toPx() * (1f - collapsedFrac * 0.3f)
                                 }
-                                clip = true
-                                shadowElevation = 8.dp.toPx() * (1f - collapsedFrac * 0.3f)
                             }
                     } else {
                         Modifier
@@ -5422,20 +5425,22 @@ private fun UnifiedPlayerHost(
                 }
 
                 // Mini Player Progress Bar (isolated leaf composable — never triggers UnifiedPlayerHost recomposition)
-                MiniPlayerProgressBar(
-                    fallbackDurationMs = playerState.durationMs,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(y = 70.dp)
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .graphicsLayer {
-                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                            }
-                            alpha = ((collapsedFrac - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                        },
-                )
+                if (!isExpandedOrMoving || presentationState == PlayerPresentationState.COLLAPSED || offsetY.isRunning) {
+                    MiniPlayerProgressBar(
+                        fallbackDurationMs = playerState.durationMs,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(y = 70.dp)
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .graphicsLayer {
+                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                                }
+                                alpha = ((collapsedFrac - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                            },
+                    )
+                }
             }
         }
     }

@@ -530,9 +530,13 @@ private fun SoundoPlayerTimeline(
             },
         )
     }
+    val displayedSeconds = displayedPosition / 1000L
+    val durationSeconds = duration / 1000L
+    val formattedPosition = remember(displayedSeconds) { playerTime(displayedPosition) }
+    val formattedDuration = remember(durationSeconds) { playerTime(duration) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(playerTime(displayedPosition), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
-        Text(playerTime(duration), style = SoundoTypography.caption, color = SoundoColors.textSecondary)
+        Text(formattedPosition, style = SoundoTypography.caption, color = SoundoColors.textSecondary)
+        Text(formattedDuration, style = SoundoTypography.caption, color = SoundoColors.textSecondary)
     }
 }
 
