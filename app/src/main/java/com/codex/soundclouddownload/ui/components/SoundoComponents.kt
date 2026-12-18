@@ -2069,6 +2069,7 @@ fun SoundoPillChip(
 fun SoundoAnimatedAuroraBackground(
     modifier: Modifier = Modifier,
     glowIntensity: Float = 1f,
+    paused: Boolean = false,
 ) {
     val context = LocalContext.current
     val bg = SoundoColors.appBackground
@@ -2114,7 +2115,7 @@ fun SoundoAnimatedAuroraBackground(
     // at 60 samples/second leaves GPU headroom on high-refresh displays without limiting UI input.
     val displayRefreshRate = LocalView.current.display?.refreshRate ?: 60f
     val auroraFrameIntervalNanos = (1_000_000_000f / displayRefreshRate.coerceIn(1f, 60f)).toLong()
-    val drifts = rememberThrottledAuroraDrifts(auroraFrameIntervalNanos)
+    val drifts = rememberThrottledAuroraDrifts(auroraFrameIntervalNanos, paused = paused)
 
     BoxWithConstraints(modifier = modifier.clipToBounds()) {
         // The aurora is an intentionally soft background, so a half-resolution texture is
@@ -2163,6 +2164,7 @@ private const val AURORA_DRIFT_SLOW_LEG_MS = 15_000
 @Composable
 private fun rememberThrottledAuroraDrifts(
     frameIntervalNanos: Long,
+    paused: Boolean = false,
 ): AuroraDriftStates {
     val currentFrameIntervalNanos = rememberUpdatedState(frameIntervalNanos)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -2173,8 +2175,9 @@ private fun rememberThrottledAuroraDrifts(
             third = mutableFloatStateOf(0f),
         )
     }
-    LaunchedEffect(lifecycle) {
-        var elapsedNanos = 0L
+    var elapsedNanos by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(lifecycle, paused) {
+        if (paused) return@LaunchedEffect
 
         suspend fun runVisibleFrameClock() {
             var lastFrameNanos = 0L

@@ -893,6 +893,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
         Box(modifier = Modifier.fillMaxSize()) {
             SoundoAnimatedAuroraBackground(
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
+                paused = playerPresentation == PlayerPresentationState.EXPANDED,
                 modifier = Modifier.fillMaxSize(),
             )
             Scaffold(
