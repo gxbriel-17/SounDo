@@ -75,6 +75,7 @@ internal fun SoundoPlayerArtwork(
                     .graphicsLayer { alpha = candidateAlpha },
                 onSuccess = {
                     candidateSize = minOf(it.result.image.width, it.result.image.height)
+                    candidateResolved = true
                     StartupTrace.endFirstArtwork()
                 },
                 onError = {

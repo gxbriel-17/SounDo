@@ -3775,9 +3775,7 @@ private fun LibraryScreen(
                                     isSelected = isSelected,
                                     isSelectionMode = selectedTrackIds.isNotEmpty(),
                                     onPlay = onPlayTrackAction,
-                                    onLongPress = {
-                                        if (track.origin != TrackOrigin.DEVICE_AUDIO) onLongPressTrackAction(track)
-                                    },
+                                    onLongPress = if (track.origin != TrackOrigin.DEVICE_AUDIO) onLongPressTrackAction else null,
                                     onMenuClick = onMenuClickTrackAction,
                                 )
                             }
@@ -4286,6 +4284,8 @@ private fun LibraryScreen(
     }
 }
 
+private val TrackRowShape = RoundedCornerShape(SoundoRadius.small)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LightweightTrackRow(
@@ -4341,9 +4341,9 @@ private fun LightweightTrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(SoundoRadius.small))
+            .clip(TrackRowShape)
             .background(if (isSelected) SoundoColors.surfaceElevated else SoundoColors.surface)
-            .then(if (isSelected) Modifier.border(1.5.dp, SoundoColors.primary.copy(alpha = 0.8f), RoundedCornerShape(SoundoRadius.small)) else Modifier)
+            .then(if (isSelected) Modifier.border(1.5.dp, SoundoColors.primary.copy(alpha = 0.8f), TrackRowShape) else Modifier)
             .then(clickModifier)
             .padding(horizontal = SoundoSpacing.m, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -4361,7 +4361,7 @@ private fun LightweightTrackRow(
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(SoundoRadius.small))
+                .clip(TrackRowShape)
                 .background(SoundoColors.surfaceElevated),
             contentAlignment = Alignment.Center,
         ) {
