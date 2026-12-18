@@ -5113,8 +5113,11 @@ private fun UnifiedPlayerHost(
         val horizontalPaddingMaxPx = with(density) { SoundoSpacing.l.toPx() }
         val dragDeltas = remember { kotlinx.coroutines.channels.Channel<Float>(kotlinx.coroutines.channels.Channel.UNLIMITED) }
 
+        var isDragging by remember { mutableStateOf(false) }
+
         LaunchedEffect(expandedTopPx, collapsedTopPx) {
             for (firstDelta in dragDeltas) {
+                isDragging = true
                 var current = offsetY.value
                 var pending = firstDelta
                 while (true) {
@@ -5134,6 +5137,7 @@ private fun UnifiedPlayerHost(
         }
 
         LaunchedEffect(presentationState) {
+            if (isDragging) return@LaunchedEffect
             val target = if (presentationState == PlayerPresentationState.EXPANDED) expandedTopPx else collapsedTopPx
             if (offsetY.targetValue != target) {
                 offsetY.animateTo(
@@ -5144,7 +5148,7 @@ private fun UnifiedPlayerHost(
         }
 
         LaunchedEffect(collapsedTopPx) {
-            if (presentationState == PlayerPresentationState.COLLAPSED && !offsetY.isRunning) {
+            if (presentationState == PlayerPresentationState.COLLAPSED && !isDragging && !offsetY.isRunning) {
                 offsetY.snapTo(collapsedTopPx)
             }
         }
@@ -5183,18 +5187,9 @@ private fun UnifiedPlayerHost(
                         Modifier
                             .fillMaxHeight()
                             .layout { measurable, constraints ->
-                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                                }
-                                val horizontalPadPx = (horizontalPaddingMaxPx * collapsedFrac)
-                                    .roundToInt()
-                                    .coerceAtLeast(0)
-                                val targetWidth = (constraints.maxWidth - horizontalPadPx * 2).coerceAtLeast(0)
-                                val placeable = measurable.measure(
-                                    constraints.copy(minWidth = targetWidth, maxWidth = targetWidth)
-                                )
+                                val placeable = measurable.measure(constraints)
                                 layout(constraints.maxWidth, placeable.height) {
-                                    placeable.placeRelative(horizontalPadPx, offsetY.value.roundToInt())
+                                    placeable.placeRelative(0, offsetY.value.roundToInt())
                                 }
                             }
                             .graphicsLayer {
@@ -5211,13 +5206,14 @@ private fun UnifiedPlayerHost(
                                 } else {
                                     val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
                                     val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
+                                    val horizInset = horizontalPaddingMaxPx * collapsedFrac
                                     val radiusPx = SoundoRadius.large.toPx()
                                     val bottomRadiusPx = radiusPx * collapsedFrac
 
                                     shape = GenericShape { size, _ ->
                                         addRoundRect(
                                             RoundRect(
-                                                rect = Rect(0f, 0f, size.width, visibleH),
+                                                rect = Rect(horizInset, 0f, (size.width - horizInset).coerceAtLeast(horizInset + 1f), visibleH),
                                                 topLeft = CornerRadius(radiusPx),
                                                 topRight = CornerRadius(radiusPx),
                                                 bottomLeft = CornerRadius(bottomRadiusPx),
@@ -5257,10 +5253,15 @@ private fun UnifiedPlayerHost(
                             val targetY = if (shouldExpand) expandedTopPx else collapsedTopPx
                             if (targetState != presentationState) SoundoHaptics.gestureEnd(view)
                             onPresentationChange(targetState)
-                            offsetY.animateTo(
-                                targetValue = targetY,
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
-                            )
+                            try {
+                                offsetY.animateTo(
+                                    targetValue = targetY,
+                                    initialVelocity = velocity,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
+                                )
+                            } finally {
+                                isDragging = false
+                            }
                         }
                     },
                 ),
@@ -5326,13 +5327,14 @@ private fun UnifiedPlayerHost(
                 }
 
                 // Collapsed Player Bar
-                if (!isExpandedOrMoving || presentationState == PlayerPresentationState.COLLAPSED) {
+                if (!isExpandedOrMoving || presentationState == PlayerPresentationState.COLLAPSED || offsetY.isRunning) {
                     CollapsedPlayerBar(
                         playerState = playerState,
                         height = collapsedHeight,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
+                            .padding(horizontal = if (isExpandedOrMoving) SoundoSpacing.l else 0.dp)
                             .graphicsLayer {
                                 val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                     ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
@@ -5370,8 +5372,9 @@ private fun UnifiedPlayerHost(
                                 ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                             }
                             val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-
-                            val curX = smallXPx + (expandedXPx - smallXPx) * expandedFrac
+                            val horizInset = if (isExpandedOrMoving) horizontalPaddingMaxPx * collapsedFrac else 0f
+                            val startX = horizInset + smallXPx
+                            val curX = startX + (expandedXPx - startX) * expandedFrac
                             val curY = smallYPx + (expandedYPx - smallYPx) * expandedFrac
 
                             IntOffset(curX.roundToInt(), curY.roundToInt())
@@ -5432,6 +5435,7 @@ private fun UnifiedPlayerHost(
                             .align(Alignment.TopStart)
                             .offset(y = 70.dp)
                             .fillMaxWidth()
+                            .padding(horizontal = if (isExpandedOrMoving) SoundoSpacing.l else 0.dp)
                             .height(2.dp)
                             .graphicsLayer {
                                 val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {

@@ -174,6 +174,21 @@ class PlayerPlaybackFlowTest {
             compose.waitUntil(15000) { PlayerRepository.state.value.currentTrack?.id == first.id && PlayerRepository.state.value.isPlaying }
             advanceUiAnimations()
             compose.onNodeWithTag("mini_player").assertIsDisplayed()
+            fun assertMiniArtworkGeometry() {
+                val player = compose.onNodeWithTag("mini_player").fetchSemanticsNode().boundsInRoot
+                val artwork = compose.onNodeWithTag("player_artwork", useUnmergedTree = true)
+                    .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val expectedPx = 42f * context.resources.displayMetrics.density
+                // Visible, transformed bounds catch undersized or clipped artwork, not just layout size.
+                assertTrue("Mini artwork width: ${artwork.width}, expected $expectedPx px",
+                    kotlin.math.abs(artwork.width - expectedPx) <= 2f)
+                assertTrue("Mini artwork height: ${artwork.height}, expected $expectedPx px",
+                    kotlin.math.abs(artwork.height - expectedPx) <= 2f)
+                assertTrue("Mini artwork must remain inside player",
+                    artwork.left >= player.left - 2f && artwork.top >= player.top - 2f &&
+                        artwork.right <= player.right + 2f && artwork.bottom <= player.bottom + 2f)
+            }
+            assertMiniArtworkGeometry()
             val miniBounds = compose.onNodeWithTag("mini_player").fetchSemanticsNode().boundsInRoot
             val footerBounds = compose.onNodeWithTag("bottom_chrome").fetchSemanticsNode().boundsInRoot
             assertTrue("Mini player must stay above navigation and ads", miniBounds.bottom <= footerBounds.top)
@@ -218,6 +233,7 @@ class PlayerPlaybackFlowTest {
             compose.onNodeWithTag("player_collapse").performClick()
             advanceUiAnimations()
             compose.onNodeWithTag("mini_player").assertIsDisplayed()
+            assertMiniArtworkGeometry()
             assertEquals(2, PlayerRepository.state.value.queueSize)
         } finally {
             compose.runOnIdle { PlayerRepository.setPlaybackSpeed(1f); PlayerRepository.clearQueue() }
