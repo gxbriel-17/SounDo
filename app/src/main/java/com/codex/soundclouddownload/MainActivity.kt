@@ -540,6 +540,24 @@ private val HiddenTabModifier: Modifier = Modifier
     .clearAndSetSemantics {}
 
 @Composable
+private fun InteractionAwareAurora(
+    glowIntensity: Float,
+    paused: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val keyboardVisible by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+    SoundoAnimatedAuroraBackground(
+        glowIntensity = glowIntensity,
+        paused = paused || keyboardVisible,
+        modifier = modifier,
+    )
+}
+
+@Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
     val context = LocalContext.current
@@ -891,9 +909,10 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            SoundoAnimatedAuroraBackground(
+            InteractionAwareAurora(
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
-                paused = playerPresentation == PlayerPresentationState.EXPANDED,
+                paused = playerPresentation == PlayerPresentationState.EXPANDED ||
+                    showSettings || showSettingsNetworkLab || showProDialog,
                 modifier = Modifier.fillMaxSize(),
             )
             Scaffold(

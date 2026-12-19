@@ -2161,6 +2161,9 @@ private const val AURORA_DRIFT_FAST_LEG_MS = 5_000
 private const val AURORA_DRIFT_MEDIUM_LEG_MS = 7_500
 private const val AURORA_DRIFT_SLOW_LEG_MS = 15_000
 
+// The clock is only used by the animation coroutine. It does not need snapshot observation.
+private class AuroraClock(var elapsedNanos: Long = 0L)
+
 @Composable
 private fun rememberThrottledAuroraDrifts(
     frameIntervalNanos: Long,
@@ -2175,7 +2178,7 @@ private fun rememberThrottledAuroraDrifts(
             third = mutableFloatStateOf(0f),
         )
     }
-    var elapsedNanos by remember { mutableLongStateOf(0L) }
+    val clock = remember { AuroraClock() }
     LaunchedEffect(lifecycle, paused) {
         if (paused) return@LaunchedEffect
 
@@ -2189,20 +2192,20 @@ private fun rememberThrottledAuroraDrifts(
             }
             while (true) {
                 withInfiniteAnimationFrameNanos { frameNanos ->
-                    elapsedNanos += frameNanos - lastFrameNanos
+                    clock.elapsedNanos += frameNanos - lastFrameNanos
                     lastFrameNanos = frameNanos
                     if (frameNanos - lastUpdateNanos >= currentFrameIntervalNanos.value) {
                         lastUpdateNanos = frameNanos
                         val first = auroraDriftAt(
-                            elapsedNanos,
+                            clock.elapsedNanos,
                             AURORA_DRIFT_FAST_LEG_MS,
                         )
                         val second = auroraDriftAt(
-                            elapsedNanos,
+                            clock.elapsedNanos,
                             AURORA_DRIFT_MEDIUM_LEG_MS,
                         )
                         val third = auroraDriftAt(
-                            elapsedNanos,
+                            clock.elapsedNanos,
                             AURORA_DRIFT_SLOW_LEG_MS,
                         )
                         Snapshot.withMutableSnapshot {

@@ -91,3 +91,13 @@ Use the official Android Skills repository at commit `34c494c3338b336e14c8b7af7f
 On this workstation the skills are provided by the Codex `android-skills` plugin, version `1.0.25`; task-specific updates are recorded in the PR. Availability and discovery on the second PC remain unverified until that host is accessible.
 
 Official Android references: [Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview), [Baseline Profiles](https://developer.android.com/topic/performance/baselineprofiles/create-baselineprofile), [Compose performance](https://developer.android.com/develop/ui/compose/performance), and [FrameTimingMetric](https://developer.android.com/reference/androidx/benchmark/macro/FrameTimingMetric).
+
+### Interaction and Aurora, 2026-12-19
+
+Baseline `05f19caf7379486e508a8e3c97b34bffabc222cb` was compared with a local change that holds the current Aurora frame while the IME, settings, or PRO dialog is visible. The animation clock no longer writes to Compose snapshot state. The background resumes from its previous phase.
+
+On the owner-provided physical TrebleDroid Android 14 / API 34 device at 60 Hz, `searchFocusKeepsIdlePosition` passed for both builds with five iterations and `CompilationMode.None`. CPU frame duration P50/P90/P95 was 9.23/15.74/27.33 ms before and 9.21/14.95/18.49 ms after. Frame overrun P50/P95 was 1.24/26.64 ms before and 1.17/27.07 ms after. The single comparison does not establish an improvement in missed deadlines or displayed FPS. Earlier runs failed with `Instrumentation run failed due to Process crashed`; they were excluded.
+
+The changed build also passed `settingsSheetTransitionsWithBaselineProfile`, with CPU P50/P95 8.01/19.72 ms and overrun P50/P95 -0.62/28.07 ms. No comparable settings baseline was collected in this session. The tab benchmark was interrupted by the instrumentation process crash. Raw artifacts remain local.
+
+The project `soundo-performance` and `soundo-agent-workflow` workflows were used alongside the installed Android `jetpack-compose-performance` and `android-profiler` skills. Relevant references were state and stability, graphics, animation, layouts, lazy layouts, effects, custom modifiers, and system trace analysis setup. The measurements above do not establish the release performance gate.
