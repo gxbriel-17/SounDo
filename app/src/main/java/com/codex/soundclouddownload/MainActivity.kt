@@ -1666,9 +1666,12 @@ private fun DownloadScreen(
         val dockedTop = SoundoSpacing.headerTopGap + 60.dp
         // Keep the hero anchor locked while the IME is open, while still
         // adapting to non-IME height changes.
-        val imeBottomPx = WindowInsets.ime.getBottom(density)
+        val imeInsets = WindowInsets.ime
+        val isImeClosed by remember(density) {
+            derivedStateOf { imeInsets.getBottom(density) == 0 }
+        }
         var stableViewportHeight by remember(maxWidth) { mutableStateOf(maxHeight) }
-        if (imeBottomPx == 0 && maxHeight != stableViewportHeight && maxHeight >= stableViewportHeight * 0.85f) {
+        if (isImeClosed && maxHeight != stableViewportHeight && maxHeight >= stableViewportHeight * 0.85f) {
             stableViewportHeight = maxHeight
         }
         val viewportHeight = stableViewportHeight
