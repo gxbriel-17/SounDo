@@ -6,15 +6,14 @@ import java.io.InterruptedIOException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 
-internal class UnsupportedHlsPlaylistException(reason: String) :
-    IOException("Unsupported or incomplete HLS media playlist: $reason")
-
 internal class HlsHttpException(val status: Int) : IOException("HLS segment HTTP $status")
+internal class HlsUnsupportedManifestException(val reason: String) :
+    IOException("Unsupported or incomplete HLS media playlist: $reason")
 
 /** Retry one transient segment failure without restarting the entire track. */
 internal object HlsSegmentRetry {
     fun canUseAlternate(failure: IOException): Boolean =
-        failure is UnsupportedHlsPlaylistException || isTransient(failure)
+        failure is HlsUnsupportedManifestException || isTransient(failure)
 
     fun shouldUseHttp1(failure: IOException): Boolean =
         failure is SocketTimeoutException || failure is EOFException || failure is SocketException ||

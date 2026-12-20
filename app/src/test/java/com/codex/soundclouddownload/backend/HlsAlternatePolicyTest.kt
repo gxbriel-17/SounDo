@@ -8,7 +8,7 @@ import org.junit.Test
 
 class HlsAlternatePolicyTest {
     @Test fun permitsUnsupportedManifestAndTransientFailuresOnly() {
-        assertTrue(HlsSegmentRetry.canUseAlternate(UnsupportedHlsPlaylistException("ENCRYPTED")))
+        assertTrue(HlsSegmentRetry.canUseAlternate(HlsUnsupportedManifestException("ENCRYPTED")))
         assertTrue(HlsSegmentRetry.canUseAlternate(SocketTimeoutException()))
         assertFalse(HlsSegmentRetry.canUseAlternate(HlsHttpException(403)))
         assertFalse(HlsSegmentRetry.canUseAlternate(HlsHttpException(429)))

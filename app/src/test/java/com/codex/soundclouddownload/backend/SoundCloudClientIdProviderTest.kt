@@ -8,6 +8,25 @@ import kotlinx.coroutines.runBlocking
 
 class SoundCloudClientIdProviderTest {
     @Test
+    fun `extracts only the public api client from hydration`() {
+        val id = "a".repeat(32)
+        val other = "b".repeat(32)
+        val page = """<script>window.__sc_hydration = [
+            {"hydratable":"user","data":{"id":"$other","description":"a ] bracket"}},
+            {"hydratable":"apiClient","data":{"id":"$id","isExpiring":false}}
+        ];</script>"""
+        assertEquals(setOf(id), SoundCloudClientIdCandidates.fromHydration(page))
+    }
+
+    @Test
+    fun `ignores malformed or invalid hydration`() {
+        assertTrue(SoundCloudClientIdCandidates.fromHydration("window.__sc_hydration = [broken").isEmpty())
+        assertTrue(SoundCloudClientIdCandidates.fromHydration(
+            """window.__sc_hydration = [{"hydratable":"apiClient","data":{"id":"short"}}];"""
+        ).isEmpty())
+    }
+
+    @Test
     fun `build config wins`() = runBlocking {
         val cache = FakeCache()
         val discovery = FakeDiscovery("discovered")
