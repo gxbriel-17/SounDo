@@ -440,4 +440,7 @@
     <string name="pro_active_license_message">Your lifetime SounDo PRO license is active. No additional purchase is required.</string>
     <string name="pro_settings_subtitle_free">Remove ads forever · 99 ₽</string>
     <string name="pro_settings_subtitle_active">Lifetime license active</string>
+    <string name="playlist_notification_progress">Processed %1$d of %2$d</string>
+    <string name="playlist_notification_errors">%1$s · errors: %2$d</string>
+    <string name="playlist_notification_paused">%1$s · paused</string>
 </resources>
