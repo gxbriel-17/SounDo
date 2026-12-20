@@ -183,7 +183,8 @@ object AudioCodecInspector {
                 if (nowMs >= startMs + 120_000L) break
 
                 if (!inputEnded) {
-                    val inputIndex = decoder.dequeueInputBuffer(10_000L)
+                    // Feed available input without waiting for output buffers to be released.
+                    val inputIndex = decoder.dequeueInputBuffer(0L)
                     if (inputIndex >= 0) {
                         val inputBuffer = decoder.getInputBuffer(inputIndex) ?: return null
                         inputBuffer.clear()
@@ -202,7 +203,8 @@ object AudioCodecInspector {
                     }
                 }
 
-                when (val outputIndex = decoder.dequeueOutputBuffer(info, 10_000L)) {
+                // Wait briefly for codec progress without adding 10 ms per compressed packet.
+                when (val outputIndex = decoder.dequeueOutputBuffer(info, 1_000L)) {
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val outputFormat = decoder.outputFormat
                         sampleRate = outputFormat.integerOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: sampleRate

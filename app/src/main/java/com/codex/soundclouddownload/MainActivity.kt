@@ -2480,16 +2480,7 @@ private fun PlaylistPreviewCard(
     val overallFraction = ((doneCount.toFloat() + (if (isDownloading) (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f) else 0f)) / totalTracks.toFloat()).coerceIn(0f, 1f)
     val overallPercent = (overallFraction * 100).toInt().coerceIn(0, 100)
 
-    val animatedOverallProgress = animateFloatAsState(
-        targetValue = overallFraction,
-        animationSpec = tween(durationMillis = 350, easing = LinearEasing),
-        label = "overallPlaylistProgress",
-    )
-    val animatedTrackProgress = animateFloatAsState(
-        targetValue = (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 200, easing = LinearEasing),
-        label = "currentTrackProgress",
-    )
+    val trackFraction = (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -2601,7 +2592,7 @@ private fun PlaylistPreviewCard(
                     }
 
                     LinearProgressIndicator(
-                        progress = { animatedOverallProgress.value },
+                        progress = { overallFraction },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
@@ -2682,7 +2673,7 @@ private fun PlaylistPreviewCard(
                         }
 
                         LinearProgressIndicator(
-                            progress = { animatedTrackProgress.value },
+                            progress = { trackFraction },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(4.dp)
