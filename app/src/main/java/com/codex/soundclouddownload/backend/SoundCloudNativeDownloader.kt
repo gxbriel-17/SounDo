@@ -38,9 +38,9 @@ object SoundCloudNativeDownloader {
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.PREPARING, percent = 0, statusText = "Подготовка аудиопотока..."))
 
         // 1. Obtain native track object (from registry or resolve)
-        val track: SoundCloudSearchTrack = SoundCloudTrackRegistry.get(metadata.id)
-            ?: SoundCloudTrackRegistry.get(metadata.originalUrl)
-            ?: SoundCloudTrackRegistry.get(metadata.normalizedUrl)
+        val track: SoundCloudSearchTrack = SoundCloudTrackRegistry.get(metadata.id)?.takeIf(SoundCloudTrackRegistry::hasStreamDetails)
+            ?: SoundCloudTrackRegistry.get(metadata.originalUrl)?.takeIf(SoundCloudTrackRegistry::hasStreamDetails)
+            ?: SoundCloudTrackRegistry.get(metadata.normalizedUrl)?.takeIf(SoundCloudTrackRegistry::hasStreamDetails)
             ?: SoundCloudNativeResolver.resolveTrack(context, metadata.originalUrl, proxyUrl)
 
         // A preview/blocked entitlement is not a full download candidate.

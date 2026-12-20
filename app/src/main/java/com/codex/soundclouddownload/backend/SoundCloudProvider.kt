@@ -195,7 +195,7 @@ object SoundCloudProvider {
         }
 
         // 1. Instant in-memory reuse from Search V2
-        SoundCloudTrackRegistry.get(cleanUrl)?.let { cachedTrack ->
+        SoundCloudTrackRegistry.get(cleanUrl)?.takeIf(SoundCloudTrackRegistry::hasStreamDetails)?.let { cachedTrack ->
             val meta = SoundCloudTrackRegistry.toSoundCloudMetadata(cachedTrack)
             metadataCache[cleanUrl] = CachedMetadata(meta, System.currentTimeMillis())
             AppLogger.i(TAG, "SC_NATIVE_TRACK_REUSE formats=${meta.formats.size}")
@@ -205,7 +205,7 @@ object SoundCloudProvider {
         // 2. Metadata Cache Hit
         metadataCache[cleanUrl]?.let { cached ->
             val ageMs = System.currentTimeMillis() - cached.storedAtMs
-            if (ageMs <= METADATA_CACHE_TTL_MS) {
+            if (ageMs <= METADATA_CACHE_TTL_MS && cached.value.formats.isNotEmpty()) {
                 AppLogger.i(TAG, "SC_METADATA_CACHE_HIT query=\"$cleanUrl\" ageMs=$ageMs")
                 return@withContext cached.value
             }
