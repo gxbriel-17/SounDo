@@ -1027,6 +1027,10 @@ object SoundCloudProvider {
             AppLogger.e(TAG, "SC_DOWNLOAD_FAILED failure=${DownloadDiagnostics.failureSummary(t)}")
             AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED failure=${DownloadDiagnostics.failureSummary(t)}")
             if (t is kotlinx.coroutines.CancellationException) throw t
+            // The fallback can wrap a transport failure in an opaque yt-dlp exception.
+            // Preserve the native transport cause so the bounded retry can run.
+            val failure = downloadFallbackFailure(nativeException, t)
+            if (failure !== t) throw failure
             throw if (t is SoundCloudException) t else SoundCloudException(SoundCloudError.Download(t.message ?: "Download failed"))
         }
         } finally {
