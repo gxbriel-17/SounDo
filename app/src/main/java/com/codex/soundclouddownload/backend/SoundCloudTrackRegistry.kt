@@ -92,7 +92,8 @@ object SoundCloudTrackRegistry {
     fun toSoundCloudMetadata(track: SoundCloudSearchTrack): SoundCloudMetadata {
         val formats = if (track.access.equals("preview", true) || track.access.equals("blocked", true)) emptyList()
         else buildFormatOptions(track.media?.transcodings.orEmpty().filter {
-            SoundCloudTranscodingSelector.isFullCandidate(it, track.durationMs ?: 0L)
+            SoundCloudTranscodingSelector.isSupportedTransport(it) &&
+                SoundCloudTranscodingSelector.isFullCandidate(it, track.durationMs ?: 0L)
         })
 
         val displayArtist = track.uploader?.username

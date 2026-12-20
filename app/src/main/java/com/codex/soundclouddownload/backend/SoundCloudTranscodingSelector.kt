@@ -37,7 +37,7 @@ object SoundCloudTranscodingSelector {
             )
 
     /** The native concatenation downloader cannot handle encrypted HLS. */
-    private fun isSupportedTransport(tc: SoundCloudTranscoding): Boolean =
+    internal fun isSupportedTransport(tc: SoundCloudTranscoding): Boolean =
         tc.format.protocol.lowercase().split('-').none { it == "encrypted" }
 
     fun selectMatching(media: SoundCloudMedia?, targetUrlOrPreset: String?, expectedDurationMs: Long = 0L): SoundCloudTranscoding? {

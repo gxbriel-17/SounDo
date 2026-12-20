@@ -1,6 +1,7 @@
 package com.gxbriel.soundo.backend
 
 import com.gxbriel.soundo.search.SoundCloudMedia
+import com.gxbriel.soundo.search.SoundCloudSearchTrack
 import com.gxbriel.soundo.search.SoundCloudTranscoding
 import com.gxbriel.soundo.search.SoundCloudTranscodingFormat
 import org.junit.Assert.assertEquals
@@ -18,5 +19,10 @@ class SoundCloudTranscodingSelectorTest {
         assertEquals(clear, SoundCloudTranscodingSelector.selectBest(SoundCloudMedia(listOf(encrypted, clear))))
         assertNull(SoundCloudTranscodingSelector.selectBest(SoundCloudMedia(listOf(encrypted))))
         assertNull(SoundCloudTranscodingSelector.selectMatching(SoundCloudMedia(listOf(encrypted, clear)), "encrypted"))
+        val track = SoundCloudSearchTrack(
+            id = "test", title = "test", canonicalUrl = "https://soundcloud.com/test/track",
+            media = SoundCloudMedia(listOf(encrypted, clear))
+        )
+        assertEquals(1, SoundCloudTrackRegistry.toSoundCloudMetadata(track).formats.size)
     }
 }
