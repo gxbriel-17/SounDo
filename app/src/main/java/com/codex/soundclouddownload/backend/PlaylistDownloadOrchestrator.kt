@@ -277,10 +277,14 @@ object PlaylistDownloadOrchestrator {
         dao.updatePlaylistSessionStatus(sessionId, "DOWNLOADING", now)
         isCancelled = false
 
-        val mutableItems = queue.items.toMutableList()
+        // The screen may still hold the initial queue after a previous run.
+        // Recover durable states before deciding which tracks need another attempt.
+        val persistedByPosition = dao.getTasksForSession(sessionId).associateBy { it.position }
+        val mutableItems = queue.items.map { item ->
+            PlaylistSessionRecovery.withPersistedState(item, persistedByPosition[item.position])
+        }.toMutableList()
         // Revalidate only terminal task URIs on resume, not the entire library.
         // Never delete a previous recording when its task needs another attempt.
-        val persistedByPosition = dao.getTasksForSession(sessionId).associateBy { it.position }
         for (index in mutableItems.indices) {
             val item = mutableItems[index]
             val terminal = item.downloadState == TrackQueueState.COMPLETED ||

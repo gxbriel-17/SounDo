@@ -48,6 +48,12 @@ internal object PlaylistSessionRecovery {
         route = null,
     )
 
+    fun withPersistedState(item: TrackQueueItem, task: PlaylistDownloadTaskEntity?): TrackQueueItem {
+        if (task == null || task.position != item.position || task.trackUrl != item.url) return item
+        val restored = toQueueItem(task)
+        return item.copy(downloadState = restored.downloadState, error = restored.error)
+    }
+
     fun toQueueItem(task: PlaylistDownloadTaskEntity): TrackQueueItem = TrackQueueItem(
         position = task.position,
         url = task.trackUrl,

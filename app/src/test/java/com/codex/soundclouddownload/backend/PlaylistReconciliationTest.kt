@@ -5,6 +5,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PlaylistReconciliationTest {
+    @Test fun retryUsesLatestPersistedStateForMatchingTracks() {
+        val task = PlaylistDownloadTaskEntity("session", 1, "a", null, "A", null, null, 100, "COMPLETED", null, "content://audio/a", 42, 1)
+        val stale = TrackQueueItem(1, "a", "A", null, null, 100, downloadState = TrackQueueState.FAILED)
+        assertEquals(TrackQueueState.COMPLETED, PlaylistSessionRecovery.withPersistedState(stale, task).downloadState)
+        assertEquals(TrackQueueState.FAILED, PlaylistSessionRecovery.withPersistedState(stale, task.copy(trackUrl = "other")).downloadState)
+        assertEquals(TrackQueueState.FAILED, PlaylistSessionRecovery.withPersistedState(stale, null).downloadState)
+    }
+
     @Test fun restoresMissingTracksWithoutLosingCompletedFiles() {
         val old = PlaylistDownloadTaskEntity("session", 1, "a", null, "A", null, null, 100, "COMPLETED", null, "content://audio/a", 42, 1)
         val fresh = listOf("missing", "a", "b").mapIndexed { index, url ->
