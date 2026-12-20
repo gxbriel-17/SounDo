@@ -23,16 +23,22 @@ internal object PlaylistSessionRecovery {
         existingTrackUris: List<String>,
         sessionCompleted: Boolean,
     ): List<String> {
-        if (!sessionCompleted) return emptyList()
-        return tasks
+        val available = tasks
             .asSequence()
             .filter { it.status == "COMPLETED" || it.status == "SKIPPED_EXISTS" }
             .sortedBy { it.position }
             .mapNotNull { task ->
                 task.fileUri?.takeIf { it.isNotBlank() }
-                    ?: existingTrackUris.getOrNull(task.position - 1)?.takeIf { it.isNotBlank() }
+                    ?: if (sessionCompleted) existingTrackUris.getOrNull(task.position - 1)?.takeIf { it.isNotBlank() } else null
             }
+            .distinct()
             .toList()
+        if (sessionCompleted) return available
+
+        // A partial retry may add links but must preserve earlier saves and their order.
+        // Empty means that the writer should leave the relations untouched.
+        val merged = (existingTrackUris + available).distinct()
+        return if (merged == existingTrackUris) emptyList() else merged
     }
 
     fun toQueue(

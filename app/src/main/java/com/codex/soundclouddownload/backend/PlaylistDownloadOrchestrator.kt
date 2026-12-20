@@ -609,8 +609,6 @@ object PlaylistDownloadOrchestrator {
         }
 
         val finalStatus = PlaylistSessionRecovery.statusAfterRun(mutableItems)
-        persistProgress(dao, sessionId, mutableItems, finalStatus)
-        dao.updatePlaylistSessionStatus(sessionId, finalStatus, System.currentTimeMillis())
 
         val skippedCount = mutableItems.count {
             it.downloadState == TrackQueueState.SKIPPED || it.downloadState == TrackQueueState.SKIPPED_EXISTS
@@ -632,14 +630,7 @@ object PlaylistDownloadOrchestrator {
             previewTracks = queue.items.take(4).map { it.title ?: it.url },
             updatedAtMs = System.currentTimeMillis(),
         )
-        val persistedTasks = dao.getTasksForSession(sessionId)
-        val existingPlaylistTrackUris = dao.playlistTrackIds(savedPlaylist.id)
-        val orderedTrackUris = PlaylistSessionRecovery.libraryTrackUris(
-            persistedTasks,
-            existingPlaylistTrackUris,
-            sessionCompleted = finalStatus == "COMPLETED",
-        )
-        LibraryRepository.rememberPlaylistAsync(context, savedPlaylist, saved, orderedTrackUris)
+        LibraryRepository.finishPlaylistDownload(context, savedPlaylist, finalStatus, skippedCount)
 
         playlistResult
     }

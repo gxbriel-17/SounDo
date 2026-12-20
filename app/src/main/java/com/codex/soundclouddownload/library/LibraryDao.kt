@@ -176,6 +176,12 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylist(playlist: PlaylistEntity)
 
+    @Query("SELECT localCoverUri FROM playlists WHERE id = :id AND coverUrl IS :url")
+    suspend fun matchingPlaylistCover(id: String, url: String?): String?
+
+    @Query("UPDATE playlists SET localCoverUri = :uri WHERE id = :id AND coverUrl = :url AND updatedAtMs = :stamp")
+    suspend fun updateDownloadedPlaylistCover(id: String, url: String, stamp: Long, uri: String)
+
     @Query("DELETE FROM playlists WHERE id = :playlistId")
     suspend fun deletePlaylist(playlistId: String)
 
