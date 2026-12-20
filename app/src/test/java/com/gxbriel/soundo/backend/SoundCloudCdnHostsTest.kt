@@ -34,11 +34,4 @@ class SoundCloudCdnHostsTest {
         assertTrue(routes.shouldTryDirect(manifest, true))
     }
 
-    @Test fun retriesNetworkAndForbiddenErrorsOnly() {
-        val routes = SoundCloudCdnRoutePolicy()
-        assertTrue(routes.shouldFallback(null))
-        assertTrue(routes.shouldFallback(403))
-        assertFalse(routes.shouldFallback(404))
-        assertFalse(routes.shouldFallback(429))
-    }
 }

@@ -19,6 +19,10 @@ internal class SoundCloudCdnRoutePolicy(
 ) {
     private val blockedUntil = ConcurrentHashMap<String, Long>()
 
+    fun clear() = blockedUntil.clear()
+
+    fun isBlocked(host: String): Boolean = (blockedUntil[host] ?: Long.MIN_VALUE) > nowMs()
+
     fun shouldTryDirect(url: String, proxyConfigured: Boolean): Boolean {
         if (!proxyConfigured || !SoundCloudCdnHosts.allowsDirectFastPath(url)) return false
         val host = DownloadDiagnostics.safeHost(url)
@@ -28,8 +32,6 @@ internal class SoundCloudCdnRoutePolicy(
     fun recordFailure(url: String) {
         blockedUntil[DownloadDiagnostics.safeHost(url)] = nowMs() + COOLDOWN_MS
     }
-
-    fun shouldFallback(httpStatus: Int?): Boolean = httpStatus == null || httpStatus == 403
 
     private companion object {
         const val COOLDOWN_MS = 10 * 60_000L
