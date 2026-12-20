@@ -865,6 +865,9 @@ object SoundCloudProvider {
         }
 
         val nativeException = nativeResult.exceptionOrNull()
+        if (nativeException != null && com.gxbriel.soundo.network.NetworkErrorClassifier.classify(nativeException) ==
+            com.gxbriel.soundo.network.NetworkErrorClassifier.ErrorKind.RATE_LIMIT
+        ) throw nativeException
         if (nativeException is kotlinx.coroutines.CancellationException ||
             (nativeException is SoundCloudException && (nativeException.error is SoundCloudError.DownloadCancelled || nativeException.error is SoundCloudError.TrackNotStreamable))
         ) {

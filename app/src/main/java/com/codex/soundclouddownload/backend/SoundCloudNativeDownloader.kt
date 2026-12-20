@@ -297,57 +297,84 @@ object SoundCloudNativeDownloader {
         val parsedDurationMs = (totalExtinfSeconds * 1000.0).toLong()
         AppLogger.i(TAG, "SC_HLS_SEGMENTS_FOUND count=${segmentUrls.size} hasInit=${initSegmentUrl != null} durationMs=$parsedDurationMs")
 
-        // 3. Download and concatenate segments
-        val connectStart = System.currentTimeMillis()
-        var firstByteLogged = false
+        // Keep at most three requests in flight and write in manifest order.
+        // A failed segment aborts the track; the existing bounded retry policy handles it.
+        val urls = listOfNotNull(initSegmentUrl) + segmentUrls
+        val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
+        val requestTimeMs = java.util.concurrent.atomic.AtomicLong()
+        val startMs = System.currentTimeMillis()
         var totalBytesWritten = 0L
-
-        FileOutputStream(outputFile).use { outputStream ->
-            val buffer = ByteArray(32 * 1024)
-            val urls = listOfNotNull(initSegmentUrl) + segmentUrls
-            urls.forEachIndexed { index, segUrl ->
-                val segRequest = Request.Builder()
-                    .url(segUrl)
-                    .header("User-Agent", USER_AGENT)
-                    .header("Referer", "https://soundcloud.com/")
-                    .build()
-
-                client.newCall(segRequest).execute().use { segResp ->
-                    if (segResp.code != 200) throw IOException("Segment $index download failed: HTTP ${segResp.code}")
-                    val segBody = segResp.body ?: throw IOException("Empty segment body")
-                    val expectedBytes = segBody.contentLength()
-                    val segStream = segBody.byteStream()
-                    var segmentRead = 0L
-
-                    var segBytes: Int
-                    while (segStream.read(buffer).also { segBytes = it } != -1) {
-                        if (!firstByteLogged) {
-                            firstByteLogged = true
-                            val firstByteLatency = System.currentTimeMillis() - connectStart
-                            AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstByteLatency isHls=true")
+        try {
+            FileOutputStream(outputFile).use { outputStream ->
+                OrderedSegmentDownloader.download(
+                    count = urls.size,
+                    fetch = { index ->
+                        if (SoundCloudDownloadEngine.isCancelled()) {
+                            throw SoundCloudException(SoundCloudError.DownloadCancelled())
                         }
-                        outputStream.write(buffer, 0, segBytes)
-                        totalBytesWritten += segBytes
-                        segmentRead += segBytes
-                    }
-                    if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
-                        throw IOException("Incomplete HLS segment $index")
-                    }
-                }
-
-                val mediaIndex = index - if (initSegmentUrl != null) 1 else 0
-                val percent = if (mediaIndex < 0) 0 else (((mediaIndex + 1) * 100) / segmentUrls.size).coerceIn(0, 99)
-                onProgress(
-                    DownloadProgress(
-                        trackId = trackId,
-                        phase = DownloadPhase.DOWNLOADING,
-                        percent = percent,
-                        downloadedBytes = totalBytesWritten,
-                        totalBytes = null,
-                        statusText = "Загрузка потока: $percent%"
-                    )
+                        val request = Request.Builder()
+                            .url(urls[index])
+                            .header("User-Agent", USER_AGENT)
+                            .header("Referer", "https://soundcloud.com/")
+                            .build()
+                        val call = client.newCall(request)
+                        val requestStart = System.nanoTime()
+                        calls.add(call)
+                        try {
+                            if (Thread.currentThread().isInterrupted) {
+                                call.cancel()
+                                throw InterruptedException("HLS download cancelled")
+                            }
+                            call.execute().use { response ->
+                                if (response.code != 200) throw IOException("Segment $index download failed: HTTP ${response.code}")
+                                val body = response.body ?: throw IOException("Empty segment body")
+                                val expected = body.contentLength()
+                                val maxBytes = 16 * 1024 * 1024
+                                if (expected > maxBytes) throw IOException("HLS segment exceeds size limit")
+                                val output = java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(32 * 1024)
+                                body.byteStream().use { input ->
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read < 0) break
+                                        if (output.size() + read > maxBytes) throw IOException("HLS segment exceeds size limit")
+                                        output.write(buffer, 0, read)
+                                    }
+                                }
+                                if (output.size() == 0 || (expected >= 0 && output.size().toLong() != expected)) {
+                                    throw IOException("Incomplete HLS segment $index")
+                                }
+                                output.toByteArray()
+                            }
+                        } finally {
+                            requestTimeMs.addAndGet((System.nanoTime() - requestStart) / 1_000_000)
+                            calls.remove(call)
+                        }
+                    },
+                    consume = { index, bytes ->
+                        if (SoundCloudDownloadEngine.isCancelled()) {
+                            throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                        }
+                        outputStream.write(bytes)
+                        totalBytesWritten += bytes.size
+                        val mediaIndex = index - if (initSegmentUrl != null) 1 else 0
+                        val percent = if (mediaIndex < 0) 0 else (((mediaIndex + 1) * 100) / segmentUrls.size).coerceIn(0, 99)
+                        onProgress(
+                            DownloadProgress(
+                                trackId = trackId,
+                                phase = DownloadPhase.DOWNLOADING,
+                                percent = percent,
+                                downloadedBytes = totalBytesWritten,
+                                totalBytes = null,
+                                statusText = "Загрузка потока: $percent%",
+                            )
+                        )
+                    },
                 )
             }
+            AppLogger.i(TAG, "SC_HLS_TRANSFER_COMPLETE segments=${segmentUrls.size} bytes=$totalBytesWritten elapsedMs=${System.currentTimeMillis() - startMs} requestMs=${requestTimeMs.get()} parallelism=3")
+        } finally {
+            calls.forEach { it.cancel() }
         }
         return parsedDurationMs
     }
