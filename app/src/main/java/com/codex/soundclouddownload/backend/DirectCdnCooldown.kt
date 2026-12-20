@@ -6,6 +6,9 @@ internal class DirectCdnCooldown(private val nowMs: () -> Long = { System.nanoTi
     private val failures = LinkedHashMap<String, Failure>(16, 0.75f, true)
     private var network: String? = null
 
+    @Synchronized fun clear() { failures.clear() }
+    @Synchronized fun clearHost(host: String) { failures.remove(host) }
+
     @Synchronized fun networkChanged(identity: String?) {
         if (network != identity) {
             failures.clear()

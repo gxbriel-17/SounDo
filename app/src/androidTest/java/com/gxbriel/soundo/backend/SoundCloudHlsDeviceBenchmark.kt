@@ -61,7 +61,11 @@ class SoundCloudHlsDeviceBenchmark {
                     }.apply { start() }
                     val start = System.nanoTime()
                     try {
-                        val duration = SoundCloudNativeDownloader.benchmarkHls(stream, temp, if (direct) null else route.proxyUrl, limit, direct)
+                        val duration = SoundCloudNativeDownloader.downloadHlsStream(
+                            proxyUrl = if (direct) null else route.proxyUrl,
+                            playlistUrl = stream, outputFile = temp, trackId = "benchmark", onProgress = {},
+                            parallelismOverride = limit, preferConfigured = !direct,
+                        )
                         val elapsed = (System.nanoTime() - start) / 1_000_000
                         val inspection = AudioCodecInspector.inspectAudioFile(context, temp)
                         AudioCodecInspector.requireCompleteAudio(inspection, track.durationMs ?: duration, temp.length())
