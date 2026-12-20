@@ -1,5 +1,7 @@
 package com.gxbriel.soundo.backend
 
+import com.gxbriel.soundo.R
+
 import android.content.Context
 import com.gxbriel.soundo.ads.AdManager
 import com.gxbriel.soundo.SettingsRepository
@@ -420,6 +422,21 @@ object DownloadRepository {
         if (state.value.isDownloading) return
         scope.launch {
             DownloadService.beginWork(context, queue.title)
+            val notificationProgress = java.util.concurrent.atomic.AtomicReference(
+                PlaylistNotificationProgress.from(queue.items)
+            )
+            fun updatePlaylistNotification(trackPercent: Int? = null) {
+                val snapshot = notificationProgress.get()
+                val summary = context.getString(R.string.playlist_notification_progress, snapshot.processed, snapshot.total)
+                val counts = if (snapshot.failed > 0) {
+                    context.getString(R.string.playlist_notification_errors, summary, snapshot.failed)
+                } else summary
+                val text = if (state.value.isPaused) {
+                    context.getString(R.string.playlist_notification_paused, counts)
+                } else counts
+                DownloadService.updateWork(context, queue.title, text, snapshot.percent(trackPercent))
+            }
+            updatePlaylistNotification()
             setDownloading(true)
             setError(null)
             _state.update { it.copy(progress = DownloadProgress(), isPaused = false) }
@@ -433,9 +450,13 @@ object DownloadRepository {
                 PlaylistDownloadOrchestrator.downloadPlaylist(
                     context = context,
                     queue = queue,
-                    onQueueUpdate = { items -> syncPlaylistItems(queue, items) },
+                    onQueueUpdate = { items ->
+                        syncPlaylistItems(queue, items)
+                        val next = PlaylistNotificationProgress.from(items)
+                        if (notificationProgress.getAndSet(next) != next) updatePlaylistNotification()
+                    },
                     onProgress = { progress ->
-                        DownloadService.updateWork(context, progress.trackId ?: queue.title, progress.statusText.ifBlank { "Загрузка" }, progress.percent)
+                        updatePlaylistNotification(progress.percent)
                         _state.update { current ->
                             val activeTrackId = progress.trackId
                             current.copy(
