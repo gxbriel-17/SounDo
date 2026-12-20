@@ -24,7 +24,8 @@ class SoundCloudHlsDeviceBenchmark {
         val route = NetworkRouteManager.activateRouteForDownload(context)
         val playlist = SoundCloudResolver.resolvePlaylist(context,
             "https://soundcloud.com/danil-lichkatij/sets/luchshij-plejlist", route.proxyUrl)
-        val round = args.getString("scBenchRound")?.toIntOrNull()?.coerceIn(0, 4) ?: 0
+        val rounds = if (args.getString("scBenchRound") == "all") (0..4).toList()
+            else listOf(args.getString("scBenchRound")?.toIntOrNull()?.coerceIn(0, 4) ?: 0)
         val short = playlist.entries.firstOrNull { it.durationSeconds in 45..100 }
         val long = playlist.entries.firstOrNull { it.durationSeconds in 180..360 }
         assertTrue("Need short and long full tracks", short != null && long != null)
@@ -32,7 +33,8 @@ class SoundCloudHlsDeviceBenchmark {
         val playlistMode = args.getString("scBenchMode") == "playlist"
         var failures = 0
         try {
-            for ((trackIndex, entry) in selected.withIndex()) {
+            for (round in rounds) for ((trackIndex, entry) in selected.withIndex()) {
+              try {
                 val track = SoundCloudNativeResolver.resolveTrack(context, entry.url, route.proxyUrl)
                 val hls = track.media?.transcodings.orEmpty().filter {
                     it.format.protocol.equals("hls", true) && SoundCloudTranscodingSelector.isFullCandidate(it, track.durationMs ?: 0)
@@ -77,6 +79,10 @@ class SoundCloudHlsDeviceBenchmark {
                         running.set(false); sampler.interrupt(); sampler.join(); temp.delete()
                     }
                 }
+              } catch (e: Exception) {
+                failures++
+                Log.w("SCHlsBench", "round=$round track=$trackIndex stage=prepare failed=${e.javaClass.simpleName}")
+              }
             }
             assertTrue("$failures benchmark transfers failed; inspect sanitized SCHlsBench results", failures == 0)
         } finally { ByeDpiEngine.getInstance().stop() }
