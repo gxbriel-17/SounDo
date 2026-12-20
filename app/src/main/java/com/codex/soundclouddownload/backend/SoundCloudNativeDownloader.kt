@@ -334,16 +334,12 @@ object SoundCloudNativeDownloader {
             "SC_MEDIA_ROUTE host=${DownloadDiagnostics.safeHost(playlistUrl)} route=${if (isDirectManifest) "DIRECT" else "PROXY"} isHls=true manifestTtfbMs=$manifestTtfbMs manifestTotalMs=$manifestTotalMs"
         )
 
-        // Only concatenate simple, complete VOD media playlists. Unsupported manifests fail closed.
-        if (!playlistContent.trimStart().startsWith("#EXTM3U") ||
-            playlistContent.lineSequence().none { it.trim() == "#EXT-X-ENDLIST" } ||
-            playlistContent.lineSequence().any { line ->
-                val tag = line.trim()
-                tag.startsWith("#EXT-X-STREAM-INF") || tag.startsWith("#EXT-X-BYTERANGE") ||
-                    tag.startsWith("#EXT-X-KEY:") || tag.startsWith("#EXT-X-DISCONTINUITY") ||
-                    (tag.startsWith("#EXT-X-MAP:") && tag.contains("BYTERANGE", true))
-            } || playlistContent.lineSequence().count { it.trim().startsWith("#EXT-X-MAP:") } > 1
-        ) throw IOException("Unsupported or incomplete HLS media playlist")
+        // Only concatenate simple, complete VOD media playlists. Never log manifest URLs.
+        val manifestProblem = HlsManifestPolicy.unsupportedReason(playlistContent)
+        if (manifestProblem != null) {
+            AppLogger.w(TAG, "SC_HLS_MANIFEST_REJECTED reason=$manifestProblem")
+            throw IOException("Unsupported or incomplete HLS media playlist: $manifestProblem")
+        }
 
         // 2. Extract the fMP4 initialization segment, media segment URLs, and total segment duration.
         // EXT-X-MAP is required for fMP4; without it the concatenated file has
