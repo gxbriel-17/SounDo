@@ -1,10 +1,11 @@
-﻿package com.gxbriel.soundo.library
+package com.gxbriel.soundo.library
 
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
+import androidx.room.withTransaction
 import androidx.tracing.trace
 import com.gxbriel.soundo.StartupTrace
 import com.gxbriel.soundo.backend.AppLogger
@@ -12,6 +13,7 @@ import com.gxbriel.soundo.backend.AudioCodecInspector
 import com.gxbriel.soundo.backend.DownloadIntegrity
 import com.gxbriel.soundo.backend.ByeDpiEngine
 import com.gxbriel.soundo.backend.DownloadResult
+import com.gxbriel.soundo.backend.PlaylistSessionRecovery
 import com.gxbriel.soundo.backend.SavedAudioFile
 import com.gxbriel.soundo.backend.SavedPlaylist
 import com.gxbriel.soundo.backend.SoundCloudMetadata
@@ -637,42 +639,39 @@ object LibraryRepository {
         }
     }
 
-    fun rememberPlaylistAsync(
+    internal suspend fun finishPlaylistDownload(
         context: Context,
         playlist: SavedPlaylist,
-        savedFiles: List<DownloadResult> = emptyList(),
-        orderedTrackUris: List<String>? = null,
+        finalStatus: String,
+        skippedCount: Int,
     ) {
         val appContext = context.applicationContext
-        scope.launch {
-            val libraryDao = dao(appContext)
-            val existingRelationCount = libraryDao.playlistTrackCount(playlist.id)
-            val trackUris = orderedTrackUris ?: savedFiles.map { it.uri.toString() }
-            val effectivePlaylist = playlist.copy(
-                succeeded = maxOf(playlist.succeeded, trackUris.size, existingRelationCount),
+        val db = SoundoDatabase.get(appContext)
+        val libraryDao = db.libraryDao()
+        val id = playlist.id
+        db.withTransaction {
+            libraryDao.updatePlaylistSessionProgress(
+                id, playlist.succeeded, playlist.failed, skippedCount, finalStatus, playlist.updatedAtMs,
             )
-            libraryDao.upsertPlaylist(effectivePlaylist.toEntity(cacheArtwork(appContext, playlist.coverUrl)))
-            if (trackUris.isNotEmpty()) {
-                AppLogger.i(TAG, "PLAYLIST_DB_SAVE_START playlistId=${playlist.id} tracksCount=${trackUris.size}")
-                libraryDao.clearPlaylistTracks(playlist.id)
-                libraryDao.upsertPlaylistTracks(
-                    trackUris.mapIndexed { index, trackUri ->
-                        AppLogger.i(TAG, "PLAYLIST_TRACK_SAVED playlistId=${playlist.id} trackId=$trackUri position=$index")
-                        PlaylistTrackEntity(
-                            playlistId = playlist.id,
-                            trackId = trackUri,
-                            position = index,
-                        )
-                    },
-                )
+            val existing = libraryDao.playlistTrackIds(id)
+            val links = PlaylistSessionRecovery.libraryTrackUris(
+                libraryDao.getTasksForSession(id), existing, sessionCompleted = finalStatus == "COMPLETED",
+            )
+            val count = if (links.isEmpty()) existing.size else links.size
+            val cover = libraryDao.matchingPlaylistCover(id, playlist.coverUrl)
+            libraryDao.upsertPlaylist(playlist.copy(succeeded = maxOf(playlist.succeeded, count)).toEntity(cover))
+            if (links.isNotEmpty() && links != existing) {
+                libraryDao.clearPlaylistTracks(id)
+                libraryDao.upsertPlaylistTracks(links.mapIndexed { index, uri ->
+                    PlaylistTrackEntity(playlistId = id, trackId = uri, position = index)
+                })
             }
-            val relationCount = libraryDao.playlistTrackCount(playlist.id)
-            val orderOk = trackUris.takeIf { it.isNotEmpty() }?.let { expected ->
-                libraryDao.playlistTrackIds(playlist.id) == expected
-            } ?: true
-            AppLogger.i(TAG, "PLAYLIST_DB_SAVE_COMPLETE playlistId=${playlist.id} tracksCount=$relationCount")
-            AppLogger.i(TAG, "PLAYLIST_ORDER_VALIDATION playlistId=${playlist.id} expected=${trackUris.size} actual=$relationCount orderOk=$orderOk")
-            AppLogger.i(TAG, "LIBRARY_PLAYLIST_UPSERT source=download title=\"${playlist.title}\" tracks=${effectivePlaylist.succeeded}")
+        }
+        // Never wait for network artwork before committing the playable tracks.
+        val url = playlist.coverUrl ?: return
+        scope.launch {
+            val uri = cacheArtwork(appContext, url) ?: return@launch
+            libraryDao.updateDownloadedPlaylistCover(id, url, playlist.updatedAtMs, uri)
         }
     }
 

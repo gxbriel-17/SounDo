@@ -23,4 +23,28 @@ class PlaylistReconciliationTest {
         assertEquals("content://audio/a", result[1].fileUri)
         assertEquals(2, result[1].position)
     }
+
+    @Test fun partialDownloadLinksOnlyAvailableFilesAndKeepsPreviousOrder() {
+        val first = PlaylistDownloadTaskEntity("session", 1, "a", null, "A", null, null, 100, "COMPLETED", null, "content://a", 42, 1)
+        val tasks = listOf(
+            first.copy(position = 5, status = "SKIPPED_EXISTS", fileUri = "content://e"),
+            first.copy(position = 2, status = "FAILED", fileUri = "content://failed"),
+            first.copy(position = 3, status = "QUEUED", fileUri = "content://pending"),
+            first.copy(position = 4, status = "SKIPPED", fileUri = "content://skipped"),
+            first,
+            first.copy(position = 6),
+        )
+        assertEquals(
+            listOf("content://a", "content://e"),
+            PlaylistSessionRecovery.libraryTrackUris(tasks, emptyList(), sessionCompleted = false),
+        )
+        assertEquals(
+            listOf("content://old", "content://a", "content://e"),
+            PlaylistSessionRecovery.libraryTrackUris(tasks, listOf("content://old", "content://a"), sessionCompleted = false),
+        )
+        assertEquals(
+            listOf("content://a", "content://e"),
+            PlaylistSessionRecovery.libraryTrackUris(tasks, listOf("content://old"), sessionCompleted = true),
+        )
+    }
 }
