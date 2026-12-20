@@ -2468,7 +2468,8 @@ private fun PlaylistPreviewCard(
     } }
     val doneCount = completedCount + skippedCount
     val remainingCount = (totalTracks - doneCount - failedCount).coerceAtLeast(0)
-    val isComplete = !isDownloading && doneCount > 0 && doneCount + failedCount >= totalTracks
+    val isFinished = !isDownloading && doneCount + failedCount >= totalTracks
+    val isComplete = isFinished && failedCount == 0
 
     val activeItem = remember(items, progress.trackId) {
         items.firstOrNull { it.downloadState == TrackQueueState.DOWNLOADING }
@@ -2578,6 +2579,7 @@ private fun PlaylistPreviewCard(
                         Text(
                             text = when {
                                 isComplete -> stringResource(R.string.playlist_downloaded)
+                                isFinished -> stringResource(R.string.playlist_stat_errors, failedCount)
                                 isDownloading && isPaused -> stringResource(R.string.playlist_download_pause)
                                 isDownloading -> stringResource(R.string.playlist_downloading)
                                 else -> stringResource(R.string.playlist_ready)
@@ -2603,7 +2605,7 @@ private fun PlaylistPreviewCard(
                     )
 
                     // Stats summary details
-                    val statsSummary = if (isComplete) {
+                    val statsSummary = if (isFinished) {
                         buildList {
                             if (completedCount > 0) add(stringResource(R.string.playlist_stat_downloaded, completedCount))
                             if (skippedCount > 0) add(stringResource(R.string.playlist_stat_existing, skippedCount))
@@ -2722,7 +2724,7 @@ private fun PlaylistPreviewCard(
 
             // в”Ђв”Ђ Controls: Download / Pause / Resume / Skip / Cancel / Retry в”Ђв”Ђ
             if (!isDownloading) {
-                if (isComplete) {
+                if (isFinished) {
                     if (failedCount > 0) {
                         SoundoPrimaryButton(
                             text = stringResource(R.string.playlist_retry_failed, failedCount),
