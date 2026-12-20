@@ -1351,7 +1351,7 @@ private fun DownloadScreen(
     var searchResults by DownloadScreenState::searchResults
     var selectedFormat by DownloadScreenState::selectedFormat
     val progressFlow = remember { DownloadScreenState.progress }
-    val progress by progressFlow.collectAsTabActiveState(DownloadProgress())
+    val progressState = progressFlow.collectAsTabActiveState(DownloadProgress())
     var isResolving by DownloadScreenState::isResolving
     var isDownloading by DownloadScreenState::isDownloading
     var isPaused by DownloadScreenState::isPaused
@@ -2064,7 +2064,7 @@ private fun DownloadScreen(
                     onToggleExpanded = { playlistExpanded = !playlistExpanded },
                     isDownloading = isDownloading,
                     isPaused = isPaused,
-                    progress = progress,
+                    progressProvider = { progressState.value },
                     onDownload = {
                         scope.launch {
                             val playlistUrl = queue.sourceUrl ?: return@launch
@@ -2155,7 +2155,7 @@ private fun DownloadScreen(
                     PlaylistTrackRow(
                         item = item,
                         isActive = active,
-                        currentPercent = if (active) progress.percent else null,
+                        currentPercent = if (active) progressState.value.percent else null,
                         modifier = Modifier.padding(horizontal = SoundoSpacing.xl),
                     )
                 }
@@ -2177,7 +2177,7 @@ private fun DownloadScreen(
                     selectedFormatIndex = selectedFormat.coerceIn(0, meta.formats.lastIndex.coerceAtLeast(0)),
                     onFormatSelect = { selectedFormat = it },
                     isDownloading = isThisMetadataDownloading,
-                    downloadProgress = progress,
+                    downloadProgress = progressState.value,
                     downloadedResult = downloadedResult,
                     onDismiss = { metadata = null },
                     onDownload = {
@@ -2447,13 +2447,14 @@ private fun PlaylistPreviewCard(
     onToggleExpanded: () -> Unit,
     isDownloading: Boolean,
     isPaused: Boolean,
-    progress: DownloadProgress,
+    progressProvider: () -> DownloadProgress,
     onDownload: () -> Unit,
     onPauseResume: () -> Unit,
     onSkip: () -> Unit,
     onCancel: () -> Unit,
     onRetryFailed: () -> Unit,
 ) {
+    val progress = progressProvider()
     val totalTracks = queue.trackCount.coerceAtLeast(items.size).coerceAtLeast(1)
     val completedCount = remember(items) { items.count { it.downloadState == TrackQueueState.COMPLETED } }
     val skippedCount = remember(items) { items.count {

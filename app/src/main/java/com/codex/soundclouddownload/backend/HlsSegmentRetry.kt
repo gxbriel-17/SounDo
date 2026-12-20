@@ -2,6 +2,7 @@ package com.gxbriel.soundo.backend
 
 import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 
@@ -16,6 +17,7 @@ internal object HlsSegmentRetry {
             val retryable = when (failure) {
                 is HlsHttpException -> failure.status in setOf(500, 502, 503, 504)
                 is SocketTimeoutException, is SocketException, is EOFException -> true
+                is InterruptedIOException -> failure.message?.contains("timeout", ignoreCase = true) == true
                 else -> failure.message?.startsWith("Incomplete HLS segment") == true
             }
             if (!retryable || Thread.currentThread().isInterrupted || SoundCloudDownloadEngine.isCancelled()) throw failure

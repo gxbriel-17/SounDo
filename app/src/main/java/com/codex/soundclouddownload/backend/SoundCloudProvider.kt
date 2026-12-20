@@ -865,6 +865,9 @@ object SoundCloudProvider {
         }
 
         val nativeException = nativeResult.exceptionOrNull()
+        if (nativeException is HlsHttpException && nativeException.status in setOf(401, 403, 404, 429)) {
+            throw nativeException
+        }
         if (nativeException != null && com.gxbriel.soundo.network.NetworkErrorClassifier.classify(nativeException) ==
             com.gxbriel.soundo.network.NetworkErrorClassifier.ErrorKind.RATE_LIMIT
         ) throw nativeException

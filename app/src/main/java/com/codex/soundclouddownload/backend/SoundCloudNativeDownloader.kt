@@ -243,9 +243,15 @@ object SoundCloudNativeDownloader {
             .header("Referer", "https://soundcloud.com/")
             .build()
 
-        val playlistContent = client.newCall(playlistRequest).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HLS playlist fetch failed: HTTP ${response.code}")
-            response.body?.string().orEmpty()
+        val manifestClient = client.newBuilder()
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
+        val playlistContent = HlsSegmentRetry.execute {
+            manifestClient.newCall(playlistRequest).execute().use { response ->
+                if (!response.isSuccessful) throw HlsHttpException(response.code)
+                response.body?.string().orEmpty()
+            }
         }
 
         // Only concatenate simple, complete VOD media playlists. Unsupported manifests fail closed.
