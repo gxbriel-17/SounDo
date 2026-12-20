@@ -46,7 +46,7 @@ object SoundCloudNativeDownloader {
     private val sharedConnectionPool = ConnectionPool(20, 2, TimeUnit.MINUTES)
     private val mediaClientCache = ConcurrentHashMap<String, OkHttpClient>()
     private val directCdnRoutes = SoundCloudCdnRoutePolicy()
-    private val segmentBudget = Semaphore(8)
+    private val segmentBudget = Semaphore(12)
     private val directFastClient: OkHttpClient by lazy {
         buildMediaHttpClient(null).newBuilder()
             .connectTimeout(3, TimeUnit.SECONDS)
@@ -603,6 +603,13 @@ object SoundCloudNativeDownloader {
                         if (!complete && segmentRead > 0L) onBytes(-segmentRead)
                     }
                     val route = if (useProxy) "PROXY" else "DIRECT"
+                    val elapsed = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1)
+                    if (!useProxy && proxyClient != null && !isInitSegment && elapsed >= 4_000 &&
+                        segmentRead * 1000 / elapsed < 64 * 1024
+                    ) {
+                        directCdnRoutes.recordFailure(segUrl)
+                        AppLogger.i(TAG, "SC_MEDIA_SLOW_DIRECT host=$segHost bytes=$segmentRead elapsedMs=$elapsed")
+                    }
                     if (segmentRoutes.add("$segHost:$route")) {
                         AppLogger.i(TAG, "SC_MEDIA_SEGMENT_ROUTE host=$segHost route=$route")
                     }

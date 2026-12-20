@@ -35,7 +35,7 @@ private data class ResolvedPlaylistEntries(
 
 object PlaylistDownloadOrchestrator {
     private const val TAG = "SCPlaylistOrchestrator"
-    private const val TRACK_DOWNLOAD_CONCURRENCY = 4
+    private const val TRACK_DOWNLOAD_CONCURRENCY = 6
     private const val PREFETCH_WINDOW = 4
     private const val INITIAL_PREFETCH_WINDOW = 4
     private const val PREFETCH_TIMEOUT_MS = 30_000L
