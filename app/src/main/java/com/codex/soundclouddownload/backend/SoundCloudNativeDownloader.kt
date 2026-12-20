@@ -38,9 +38,11 @@ import java.util.concurrent.atomic.AtomicLong
 object SoundCloudNativeDownloader {
     private const val TAG = "SCNativeDownloader"
     private const val HLS_SEGMENT_CONCURRENCY = 4
+    private const val DIRECT_CDN_COOLDOWN_MS = 10 * 60_000L
     private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     private val sharedConnectionPool = ConnectionPool(16, 2, TimeUnit.MINUTES)
     private val mediaClientCache = ConcurrentHashMap<String, OkHttpClient>()
+    private val directCdnBlockedUntil = ConcurrentHashMap<String, Long>()
 
     suspend fun downloadTrack(
         context: Context,
@@ -94,7 +96,6 @@ object SoundCloudNativeDownloader {
         val tempFile = File.createTempFile("native_track_", ".tmp", cacheDir)
         try {
 
-        val client = buildMediaHttpClient(proxyUrl)
         val isHls = transcoding.format.protocol.equals("hls", ignoreCase = true) || finalStreamUrl.contains(".m3u8")
 
         AppLogger.i(TAG, "SC_MEDIA_DOWNLOAD_START isHls=$isHls host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)}")
@@ -102,7 +103,7 @@ object SoundCloudNativeDownloader {
 
         val hlsDurationMs = if (isHls) {
             downloadHlsStream(
-                client = client,
+                proxyUrl = proxyUrl,
                 playlistUrl = finalStreamUrl,
                 outputFile = tempFile,
                 trackId = metadata.id,
@@ -110,7 +111,7 @@ object SoundCloudNativeDownloader {
             )
         } else {
             downloadProgressiveStream(
-                client = client,
+                proxyUrl = proxyUrl,
                 mediaUrl = finalStreamUrl,
                 outputFile = tempFile,
                 trackId = metadata.id,
@@ -176,8 +177,8 @@ object SoundCloudNativeDownloader {
         }
     }
 
-    private fun downloadProgressiveStream(
-        client: OkHttpClient,
+    private suspend fun downloadProgressiveStream(
+        proxyUrl: String?,
         mediaUrl: String,
         outputFile: File,
         trackId: String,
@@ -190,11 +191,16 @@ object SoundCloudNativeDownloader {
             .build()
 
         val connectStart = System.currentTimeMillis()
-        val response = client.newCall(request).execute()
-        if (!response.isSuccessful) {
-            response.close()
-            throw IOException("Media download failed: HTTP ${response.code}")
+        val (response, isDirect) = executeWithDirectFastPath(mediaUrl, proxyUrl) { client, direct ->
+            val resp = client.newCall(request).execute()
+            if (!resp.isSuccessful) {
+                val code = resp.code
+                resp.close()
+                throw HttpStatusIOException(code, "Media download failed: HTTP $code")
+            }
+            resp to direct
         }
+        AppLogger.i(TAG, "SC_MEDIA_ROUTE host=${DownloadDiagnostics.safeHost(mediaUrl)} route=${if (isDirect) "DIRECT" else "PROXY"} isHls=false")
 
         response.use {
         if (response.code != 200) throw IOException("Incomplete media response: HTTP ${response.code}")
@@ -247,23 +253,27 @@ object SoundCloudNativeDownloader {
     }
 
     private suspend fun downloadHlsStream(
-        client: OkHttpClient,
+        proxyUrl: String?,
         playlistUrl: String,
         outputFile: File,
         trackId: String,
         onProgress: (DownloadProgress) -> Unit
     ): Long {
-        // 1. Fetch .m3u8 playlist
+        // 1. Fetch .m3u8 playlist (prefer direct CDN when reachable; fall back to ByeDPI proxy on network failure)
         val playlistRequest = Request.Builder()
             .url(playlistUrl)
             .header("User-Agent", USER_AGENT)
             .header("Referer", "https://soundcloud.com/")
             .build()
 
-        val playlistContent = client.newCall(playlistRequest).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HLS playlist fetch failed: HTTP ${response.code}")
-            response.body?.string().orEmpty()
+        val (playlistContent, activeClient, isDirect) = executeWithDirectFastPath(playlistUrl, proxyUrl) { client, direct ->
+            client.newCall(playlistRequest).execute().use { response ->
+                if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS playlist fetch failed: HTTP ${response.code}")
+                Triple(response.body?.string().orEmpty(), client, direct)
+            }
         }
+        val fallbackProxyClient = if (isDirect && !proxyUrl.isNullOrBlank()) buildMediaHttpClient(proxyUrl) else null
+        AppLogger.i(TAG, "SC_MEDIA_ROUTE host=${DownloadDiagnostics.safeHost(playlistUrl)} route=${if (isDirect) "DIRECT" else "PROXY"} isHls=true")
 
         // Only concatenate simple, complete VOD media playlists. Unsupported manifests fail closed.
         if (!playlistContent.trimStart().startsWith("#EXTM3U") ||
@@ -333,7 +343,8 @@ object SoundCloudNativeDownloader {
                         semaphore.withPermit {
                             currentCoroutineContext().ensureActive()
                             val bytes = fetchHlsSegmentWithRetry(
-                                client = client,
+                                client = activeClient,
+                                fallbackClient = fallbackProxyClient,
                                 segUrl = segUrl,
                                 index = index,
                                 connectStart = connectStart,
@@ -380,8 +391,32 @@ object SoundCloudNativeDownloader {
         return parsedDurationMs
     }
 
+    private class HttpStatusIOException(val code: Int, message: String) : IOException(message)
+
+    private inline fun <T> executeWithDirectFastPath(
+        url: String,
+        proxyUrl: String?,
+        block: (client: OkHttpClient, isDirect: Boolean) -> T,
+    ): T {
+        val host = DownloadDiagnostics.safeHost(url)
+        val now = System.currentTimeMillis()
+        val directBlocked = (directCdnBlockedUntil[host] ?: 0L) > now
+        if (!proxyUrl.isNullOrBlank() && !directBlocked) {
+            try {
+                return block(buildMediaHttpClient(null), true)
+            } catch (e: HttpStatusIOException) {
+                throw e
+            } catch (e: IOException) {
+                directCdnBlockedUntil[host] = System.currentTimeMillis() + DIRECT_CDN_COOLDOWN_MS
+                AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$host reason=${e.javaClass.simpleName}")
+            }
+        }
+        return block(buildMediaHttpClient(proxyUrl), proxyUrl.isNullOrBlank())
+    }
+
     private suspend fun fetchHlsSegmentWithRetry(
         client: OkHttpClient,
+        fallbackClient: OkHttpClient?,
         segUrl: String,
         index: Int,
         connectStart: Long,
@@ -390,14 +425,15 @@ object SoundCloudNativeDownloader {
         var lastError: IOException? = null
         repeat(2) { attempt ->
             currentCoroutineContext().ensureActive()
+            val targetClient = if (attempt == 1 && fallbackClient != null) fallbackClient else client
             val segRequest = Request.Builder()
                 .url(segUrl)
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", "https://soundcloud.com/")
                 .build()
             try {
-                client.newCall(segRequest).execute().use { segResp ->
-                    if (segResp.code != 200) throw IOException("Segment $index download failed: HTTP ${segResp.code}")
+                targetClient.newCall(segRequest).execute().use { segResp ->
+                    if (segResp.code != 200) throw HttpStatusIOException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
                     val segBody = segResp.body ?: throw IOException("Empty segment body")
                     val expectedBytes = segBody.contentLength()
                     val segStream = segBody.byteStream()
@@ -419,6 +455,8 @@ object SoundCloudNativeDownloader {
                     }
                     return out.toByteArray()
                 }
+            } catch (e: HttpStatusIOException) {
+                throw e
             } catch (e: IOException) {
                 lastError = e
                 if (attempt == 0) {
