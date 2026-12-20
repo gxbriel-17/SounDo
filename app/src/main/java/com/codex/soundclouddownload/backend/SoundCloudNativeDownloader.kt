@@ -291,7 +291,7 @@ object SoundCloudNativeDownloader {
         directClientOverride: OkHttpClient? = null,
         proxyClientOverride: OkHttpClient? = null,
     ): Long {
-        val directClient = directClientOverride ?: directFastClient
+        val directClient = directClientOverride ?: if (proxyUrl.isNullOrBlank()) buildMediaHttpClient(null) else directFastClient
         val proxyClient = proxyClientOverride ?: if (!proxyUrl.isNullOrBlank()) buildMediaHttpClient(proxyUrl) else null
         val segmentRoutes = ConcurrentHashMap.newKeySet<String>()
 
@@ -488,7 +488,7 @@ object SoundCloudNativeDownloader {
     ): T {
         return executeWithDirectFastPath(
             url = url,
-            directClient = directFastClient,
+            directClient = if (proxyUrl.isNullOrBlank()) buildMediaHttpClient(null) else directFastClient,
             proxyClient = if (!proxyUrl.isNullOrBlank()) buildMediaHttpClient(proxyUrl) else null,
             block = block,
         )
