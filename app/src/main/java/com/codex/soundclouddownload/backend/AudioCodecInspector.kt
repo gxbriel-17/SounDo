@@ -153,17 +153,16 @@ object AudioCodecInspector {
             var maxSeenSampleTimeUs = 0L
             val info = MediaCodec.BufferInfo()
             val startMs = SystemClock.elapsedRealtime()
-            val decodeDeadlineMs = startMs + 20_000L
-            val isLongStream = declaredDurationUs > 15L * 60L * 1_000_000L
+            val decodeDeadlineMs = startMs + 5_000L
 
             while (!outputEnded) {
                 if (shouldCancel()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
 
-                // For long mixes/streams (>15 min) or slow devices, once real PCM frames have been
-                // verified, fast-scan remaining compressed packets to EOS so valid 1-2h files do not
-                // time out and get deleted.
+                // Once at least 1s of real PCM frames has been decoded (proving the codec and stream
+                // are valid), fast-scan remaining compressed packets to EOS so we verify actual
+                // packet duration without spending ~15-20s decoding the entire file on CPU.
                 val nowMs = SystemClock.elapsedRealtime()
-                if ((isLongStream && decodedDurationUs >= 5_000_000L) ||
+                if (decodedDurationUs >= 1_000_000L ||
                     (nowMs >= decodeDeadlineMs && decodedDurationUs > 0L)
                 ) {
                     while (!inputEnded) {
