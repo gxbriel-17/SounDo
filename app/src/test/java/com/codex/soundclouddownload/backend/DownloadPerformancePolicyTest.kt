@@ -11,6 +11,13 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class DownloadPerformancePolicyTest {
+    @Test fun retriesHttp2ResetButNeverAccessDenial() {
+        class StreamResetException : java.io.IOException("stream was reset: REFUSED_STREAM")
+        assertTrue(HlsSegmentRetry.isTransient(StreamResetException()))
+        assertFalse(HlsSegmentRetry.isTransient(HlsHttpException(403)))
+        assertFalse(HlsSegmentRetry.isTransient(HlsHttpException(429)))
+    }
+
     @Test fun retriesTransientSegmentOnceAndNeverRateLimits() {
         var attempts = 0
         val result = HlsSegmentRetry.execute(wait = {}) {

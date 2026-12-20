@@ -113,8 +113,7 @@ object SoundCloudNativeDownloader {
         transfer = Triple(transcoding, isHls, hlsDurationMs)
         break
         } catch (e: IOException) {
-            val transient = e is java.net.SocketTimeoutException || e is java.net.ConnectException ||
-                e is java.net.UnknownHostException || e is java.io.EOFException
+            val transient = HlsSegmentRetry.isTransient(e) || e is java.net.UnknownHostException
             if (!transient || index == candidates.lastIndex) throw e
             AppLogger.w(TAG, "SC_NATIVE_ALTERNATE_STREAM failure=${DownloadDiagnostics.failureSummary(e)}")
         }

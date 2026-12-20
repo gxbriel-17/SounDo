@@ -4,7 +4,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
-/** Fetch a small window concurrently and consume in playlist order. */
+/** Fetch a bounded read-ahead window concurrently and consume in playlist order. */
 internal object OrderedSegmentDownloader {
     fun download(
         count: Int,
@@ -22,7 +22,9 @@ internal object OrderedSegmentDownloader {
                 val index = next++
                 pending[index] = pool.submit<ByteArray> { fetch(index) }
             }
-            repeat(minOf(count, parallelism)) { enqueue() }
+            // Keep workers busy behind a slow early segment without allowing unbounded buffering.
+            val window = minOf(count, parallelism * 2)
+            repeat(window) { enqueue() }
             for (index in 0 until count) {
                 val bytes = try {
                     pending.remove(index)!!.get()

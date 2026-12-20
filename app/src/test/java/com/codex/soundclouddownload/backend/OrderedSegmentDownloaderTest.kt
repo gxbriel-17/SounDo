@@ -9,6 +9,17 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class OrderedSegmentDownloaderTest {
+    @Test fun readsAheadWhileAnEarlierSegmentIsSlow() {
+        val laterStarted = CountDownLatch(1)
+        val written = mutableListOf<Int>()
+        OrderedSegmentDownloader.download(4, 2, fetch = { index ->
+            if (index == 0) check(laterStarted.await(5, TimeUnit.SECONDS))
+            if (index == 3) laterStarted.countDown()
+            byteArrayOf(index.toByte())
+        }, consume = { index, _ -> written.add(index) })
+        assertEquals(listOf(0, 1, 2, 3), written)
+    }
+
     @Test fun fetchesConcurrentlyAndWritesInManifestOrder() {
         val secondStarted = CountDownLatch(1)
         val written = mutableListOf<Int>()

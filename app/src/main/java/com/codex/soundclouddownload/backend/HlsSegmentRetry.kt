@@ -10,16 +10,20 @@ internal class HlsHttpException(val status: Int) : IOException("HLS segment HTTP
 
 /** Retry one transient segment failure without restarting the entire track. */
 internal object HlsSegmentRetry {
+    fun isTransient(failure: IOException): Boolean = when (failure) {
+        is HlsHttpException -> failure.status in setOf(500, 502, 503, 504)
+        is SocketTimeoutException, is SocketException, is EOFException -> true
+        is InterruptedIOException -> failure.message?.contains("timeout", ignoreCase = true) == true
+        else -> failure.message?.startsWith("Incomplete HLS segment") == true ||
+            (failure.javaClass.simpleName == "StreamResetException" &&
+                listOf("REFUSED_STREAM", "CANCEL", "INTERNAL_ERROR").any { failure.message?.contains(it) == true })
+    }
+
     fun <T> execute(wait: () -> Unit = { Thread.sleep(250) }, fetch: () -> T): T {
         return try {
             fetch()
         } catch (failure: IOException) {
-            val retryable = when (failure) {
-                is HlsHttpException -> failure.status in setOf(500, 502, 503, 504)
-                is SocketTimeoutException, is SocketException, is EOFException -> true
-                is InterruptedIOException -> failure.message?.contains("timeout", ignoreCase = true) == true
-                else -> failure.message?.startsWith("Incomplete HLS segment") == true
-            }
+            val retryable = isTransient(failure)
             if (!retryable || Thread.currentThread().isInterrupted || SoundCloudDownloadEngine.isCancelled()) throw failure
             wait()
             if (Thread.currentThread().isInterrupted || SoundCloudDownloadEngine.isCancelled()) {
