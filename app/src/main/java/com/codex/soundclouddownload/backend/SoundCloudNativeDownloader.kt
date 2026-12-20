@@ -378,18 +378,29 @@ object SoundCloudNativeDownloader {
         val keyBytes = mutableMapOf<String, ByteArray>()
         for (spec in listOfNotNull(encryption.init) + encryption.media.filterNotNull()) {
             if (keyBytes.containsKey(spec.uri)) continue
-            val keyUrl = resolveReference(spec.uri)
-            if (!keyUrl.isHttps) throw IOException("HLS keys require HTTPS")
+            val keyUrl = try {
+                resolveReference(spec.uri)
+            } catch (_: IOException) {
+                throw HlsUnsupportedManifestException("KEY_URI")
+            }
+            if (!SoundCloudCdnHosts.allowsDirectFastPath(keyUrl.toString()) ||
+                keyUrl.username.isNotEmpty() || keyUrl.password.isNotEmpty() || keyUrl.port != 443)
+                throw HlsUnsupportedManifestException("KEY_HOST")
             val request = Request.Builder().url(keyUrl).header("User-Agent", USER_AGENT)
                 .header("Referer", "https://soundcloud.com/").build()
             keyBytes[spec.uri] = executeWithDirectFastPath(
                 url = keyUrl.toString(), directClient = directClient, proxyClient = proxyClient, forceProxy = preferConfigured
             ) { client, _ ->
-                client.newBuilder().followSslRedirects(false).build().newCall(request).execute().use { response ->
+                client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+                    .newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS key fetch failed")
-                    val source = response.body?.source() ?: throw IOException("Missing HLS key")
-                    val key = source.readByteArray(16)
-                    if (!source.exhausted()) throw IOException("Invalid HLS key length")
+                    val source = response.body?.source() ?: throw HlsUnsupportedManifestException("KEY_BODY")
+                    val key = try {
+                        source.readByteArray(16)
+                    } catch (_: java.io.EOFException) {
+                        throw HlsUnsupportedManifestException("KEY_LENGTH")
+                    }
+                    if (!source.exhausted()) throw HlsUnsupportedManifestException("KEY_LENGTH")
                     key
                 }
             }

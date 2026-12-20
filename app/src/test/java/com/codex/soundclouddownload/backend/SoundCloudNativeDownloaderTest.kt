@@ -28,15 +28,22 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class SoundCloudNativeDownloaderTest {
 
-    @Test fun `rejects insecure HLS key references`() = runBlocking {
-        val manifest = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"http://keys.test/key\"\n" +
-            "#EXTINF:1,\nsegment.m4s\n#EXT-X-ENDLIST"
-        val client = clientWithHandler { url -> textResponse(url, 200, manifest) }
-        val failure = runCatching {
-            SoundCloudNativeDownloader.downloadHlsStream(null, "https://encrypted.test/playlist.m3u8",
-                File(tempDir, "out.m4a"), "test", {}, directClientOverride = client)
-        }.exceptionOrNull()
-        assertTrue(failure is IOException && failure.message == "HLS keys require HTTPS")
+    @Test fun `untrusted key hosts are never requested`() = runBlocking {
+        val calls = AtomicInteger()
+        val client = clientWithHandler { url ->
+            calls.incrementAndGet()
+            textResponse(url, 200, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"http://127.0.0.1/key\"\n" +
+                "#EXTINF:1,\na.m4s\n#EXT-X-ENDLIST")
+        }
+        var rejected = false
+        try {
+            SoundCloudNativeDownloader.downloadHlsStream(null, "https://test.sndcdn.com/playlist.m3u8",
+                File(tempDir, "rejected.m4a"), "rejected", {}, directClientOverride = client)
+        } catch (e: HlsUnsupportedManifestException) {
+            rejected = e.reason == "KEY_HOST"
+        }
+        assertTrue(rejected)
+        assertEquals(1, calls.get())
     }
 
     @Test fun `identity encrypted segments are decrypted in order`() = runBlocking {
@@ -47,9 +54,9 @@ class SoundCloudNativeDownloaderTest {
         val client = clientWithHandler { url ->
             when {
                 url.endsWith("playlist.m3u8") -> textResponse(url, 200, manifest)
-                url == "https://encrypted.test/keys/key" -> bytesResponse(url, 200, key)
+                url == "https://encrypted.sndcdn.com/keys/key" -> bytesResponse(url, 200, key)
                 else -> {
-                    assertTrue(url == "https://encrypted.test/a.m4s" || url == "https://encrypted.test/nested/b.m4s")
+                    assertTrue(url == "https://encrypted.sndcdn.com/a.m4s" || url == "https://encrypted.sndcdn.com/nested/b.m4s")
                     val sequence = if (url.endsWith("a.m4s")) 42L else 43L
                     val spec = HlsIdentityEncryption.SegmentKey("key", null, sequence)
                     val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
@@ -60,7 +67,7 @@ class SoundCloudNativeDownloaderTest {
             }
         }
         val output = File(tempDir, "encrypted.m4a")
-        val duration = SoundCloudNativeDownloader.downloadHlsStream(null, "https://encrypted.test/nested/playlist.m3u8",
+        val duration = SoundCloudNativeDownloader.downloadHlsStream(null, "https://encrypted.sndcdn.com/nested/playlist.m3u8",
             output, "encrypted", {}, directClientOverride = client)
         assertEquals(2000L, duration)
         assertEquals("SEG-42;SEG-43;", output.readText())
