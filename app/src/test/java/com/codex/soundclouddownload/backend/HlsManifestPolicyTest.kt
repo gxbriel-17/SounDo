@@ -9,7 +9,7 @@ class HlsManifestPolicyTest {
         val vod = "#EXTM3U\n#EXTINF:10,\na.m4s\n#EXT-X-ENDLIST"
         assertNull(HlsManifestPolicy.unsupportedReason(vod))
         assertNull(HlsManifestPolicy.unsupportedReason(vod.replace("#EXTINF", "#EXT-X-KEY:METHOD=NONE\n#EXTINF")))
-        assertEquals("ENCRYPTED", HlsManifestPolicy.unsupportedReason(vod.replace("#EXTINF", "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF")))
+        assertEquals("AES128_IDENTITY", HlsManifestPolicy.unsupportedReason(vod.replace("#EXTINF", "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF")))
         assertEquals("INCOMPLETE", HlsManifestPolicy.unsupportedReason(vod.replace("#EXT-X-ENDLIST", "")))
     }
 }
