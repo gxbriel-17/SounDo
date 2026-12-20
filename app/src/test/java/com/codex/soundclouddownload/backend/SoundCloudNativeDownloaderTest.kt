@@ -28,6 +28,24 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class SoundCloudNativeDownloaderTest {
 
+    @Test fun `untrusted key hosts are never requested`() = runBlocking {
+        val calls = AtomicInteger()
+        val client = clientWithHandler { url ->
+            calls.incrementAndGet()
+            textResponse(url, 200, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"http://127.0.0.1/key\"\n" +
+                "#EXTINF:1,\na.m4s\n#EXT-X-ENDLIST")
+        }
+        var rejected = false
+        try {
+            SoundCloudNativeDownloader.downloadHlsStream(null, "https://test.sndcdn.com/playlist.m3u8",
+                File(tempDir, "rejected.m4a"), "rejected", {}, directClientOverride = client)
+        } catch (e: HlsUnsupportedManifestException) {
+            rejected = e.reason == "KEY_HOST"
+        }
+        assertTrue(rejected)
+        assertEquals(1, calls.get())
+    }
+
     @Test fun `identity encrypted segments are decrypted in order`() = runBlocking {
         val key = ByteArray(16) { it.toByte() }
         val manifest = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:42\n" +
@@ -48,7 +66,7 @@ class SoundCloudNativeDownloaderTest {
             }
         }
         val output = File(tempDir, "encrypted.m4a")
-        val duration = SoundCloudNativeDownloader.downloadHlsStream(null, "https://encrypted.test/playlist.m3u8",
+        val duration = SoundCloudNativeDownloader.downloadHlsStream(null, "https://encrypted.sndcdn.com/playlist.m3u8",
             output, "encrypted", {}, directClientOverride = client)
         assertEquals(2000L, duration)
         assertEquals("SEG-42;SEG-43;", output.readText())

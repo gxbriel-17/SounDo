@@ -73,14 +73,14 @@ internal object HlsIdentityEncryption {
     }
 
     fun decrypt(bytes: ByteArray, key: ByteArray, spec: SegmentKey): ByteArray {
-        if (key.size != 16 || bytes.isEmpty() || bytes.size % 16 != 0) throw IOException("Invalid AES-128 HLS data")
+        if (key.size != 16 || bytes.isEmpty() || bytes.size % 16 != 0) throw HlsUnsupportedManifestException("AES_DATA")
         return try {
             Cipher.getInstance("AES/CBC/PKCS5Padding").run {
                 init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(spec.iv()))
                 doFinal(bytes)
             }
         } catch (e: GeneralSecurityException) {
-            throw IOException("Invalid AES-128 HLS segment", e)
+            throw HlsUnsupportedManifestException("AES_DECRYPT")
         }
     }
 }

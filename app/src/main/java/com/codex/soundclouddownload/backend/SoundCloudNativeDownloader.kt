@@ -381,21 +381,36 @@ object SoundCloudNativeDownloader {
         val keyBytes = mutableMapOf<String, ByteArray>()
         for (spec in listOfNotNull(encryption.init) + encryption.media.filterNotNull()) {
             if (keyBytes.containsKey(spec.uri)) continue
-            val keyUrl = try {
-                java.net.URI(playlistUrl).resolve(spec.uri).toString()
-            } catch (e: IllegalArgumentException) {
-                throw IOException("Invalid HLS key URI", e)
+            val keyUri = try {
+                java.net.URI(playlistUrl).resolve(spec.uri)
+            } catch (_: java.net.URISyntaxException) {
+                throw HlsUnsupportedManifestException("KEY_URI")
+            } catch (_: IllegalArgumentException) {
+                throw HlsUnsupportedManifestException("KEY_URI")
             }
-            val request = Request.Builder().url(keyUrl).header("User-Agent", USER_AGENT)
-                .header("Referer", "https://soundcloud.com/").build()
+            // Key requests must stay on the provider CDN, including redirects.
+            val keyUrl = keyUri.toString()
+            if (!SoundCloudCdnHosts.allowsDirectFastPath(keyUrl) || keyUri.userInfo != null ||
+                keyUri.port !in setOf(-1, 443)) throw HlsUnsupportedManifestException("KEY_HOST")
+            val request = try {
+                Request.Builder().url(keyUrl).header("User-Agent", USER_AGENT)
+                    .header("Referer", "https://soundcloud.com/").build()
+            } catch (_: IllegalArgumentException) {
+                throw HlsUnsupportedManifestException("KEY_URI")
+            }
             keyBytes[spec.uri] = executeWithDirectFastPath(
                 url = keyUrl, directClient = directClient, proxyClient = proxyClient, forceProxy = preferConfigured
             ) { client, _ ->
-                client.newCall(request).execute().use { response ->
+                client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+                    .newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS key fetch failed")
-                    val source = response.body?.source() ?: throw IOException("Missing HLS key")
-                    val key = source.readByteArray(16)
-                    if (!source.exhausted()) throw IOException("Invalid HLS key length")
+                    val source = response.body?.source() ?: throw HlsUnsupportedManifestException("KEY_BODY")
+                    val key = try {
+                        source.readByteArray(16)
+                    } catch (_: java.io.EOFException) {
+                        throw HlsUnsupportedManifestException("KEY_LENGTH")
+                    }
+                    if (!source.exhausted()) throw HlsUnsupportedManifestException("KEY_LENGTH")
                     key
                 }
             }
