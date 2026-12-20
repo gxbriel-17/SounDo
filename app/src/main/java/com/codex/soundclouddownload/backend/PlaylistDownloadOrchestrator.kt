@@ -940,7 +940,16 @@ object PlaylistDownloadOrchestrator {
     private fun mapDownloadError(t: Throwable): DownloadError {
         val raw = t.message?.takeIf { it.isNotBlank() } ?: "Unknown error"
         val lower = raw.lowercase()
+        val typed = (t as? SoundCloudException)?.error
         val code = when {
+            typed is SoundCloudError.FormatUnavailable -> "NO_FORMAT"
+            typed is SoundCloudError.TrackRegionRestricted -> "GEO_BLOCKED"
+            typed is SoundCloudError.TrackNotStreamable || typed is SoundCloudError.DrmOrProtected -> "UNAVAILABLE"
+            typed is SoundCloudError.Http401 || typed is SoundCloudError.Http403 -> "ACCESS_DENIED"
+            typed is SoundCloudError.Http404 || typed is SoundCloudError.TrackNotFound -> "NOT_FOUND"
+            typed is SoundCloudError.Http429 -> "RATE_LIMIT"
+            typed is SoundCloudError.Timeout || typed is SoundCloudError.DnsError ||
+                typed is SoundCloudError.SoundCloudUnreachable -> "NETWORK_ERROR"
             lower.contains("format") -> "NO_FORMAT"
             lower.contains("geo") || lower.contains("region") -> "GEO_BLOCKED"
             lower.contains("private") || lower.contains("403") || lower.contains("forbidden") -> "PRIVATE_TRACK"
@@ -954,6 +963,9 @@ object PlaylistDownloadOrchestrator {
             "PRIVATE_TRACK" -> "Приватный трек"
             "RATE_LIMIT" -> "Слишком много запросов"
             "NETWORK_ERROR" -> "Сетевая ошибка"
+            "UNAVAILABLE" -> "Полная версия трека недоступна"
+            "ACCESS_DENIED" -> "Доступ к треку запрещён"
+            "NOT_FOUND" -> "Трек не найден"
             else -> raw
         }
         return DownloadError(code, message)

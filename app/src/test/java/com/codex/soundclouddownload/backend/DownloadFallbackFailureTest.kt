@@ -6,6 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DownloadFallbackFailureTest {
+    @Test fun preservesMissingFullFormatWhenFallbackIsGeneric() {
+        val native = SoundCloudException(SoundCloudError.FormatUnavailable())
+        val fallback = SoundCloudException(SoundCloudError.Download("failed"))
+        assertSame(native, downloadFallbackFailure(native, fallback))
+    }
     @Test fun preservesTransportFailureForBoundedRetry() {
         val native = SocketException("connection reset")
         val fallback = RuntimeException("opaque extractor failure")

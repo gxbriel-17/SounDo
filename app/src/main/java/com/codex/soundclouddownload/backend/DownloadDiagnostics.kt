@@ -38,6 +38,7 @@ internal object DownloadDiagnostics {
         val statuses = httpStatuses(error)
         return buildString {
             append(error.javaClass.simpleName.ifBlank { "UnknownError" })
+            if (error is SoundCloudException) append(" category=${error.error.javaClass.simpleName}")
             if (statuses.isNotEmpty()) append(" httpStatuses=${statuses.joinToString(",")}")
         }
     }
