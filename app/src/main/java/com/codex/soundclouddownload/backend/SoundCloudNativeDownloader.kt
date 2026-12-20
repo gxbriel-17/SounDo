@@ -24,6 +24,10 @@ import java.util.concurrent.TimeUnit
 object SoundCloudNativeDownloader {
     private const val TAG = "SCNativeDownloader"
     private val mediaClients = LinkedHashMap<String, OkHttpClient>(4, 0.75f, true)
+    private val hlsControllers = java.util.WeakHashMap<OkHttpClient, HlsConcurrencyController>()
+
+    @Synchronized private fun hlsController(client: OkHttpClient): HlsConcurrencyController =
+        hlsControllers.getOrPut(client) { HlsConcurrencyController() }
     private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     suspend fun downloadTrack(
@@ -338,12 +342,16 @@ object SoundCloudNativeDownloader {
             .callTimeout(18, TimeUnit.SECONDS).build()
         val http1Client = segmentClient.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
         val useHttp1 = java.util.concurrent.atomic.AtomicBoolean(false)
+        val hadTransportFailure = java.util.concurrent.atomic.AtomicBoolean(false)
+        val controller = hlsController(client)
+        val parallelism = controller.current()
         var totalBytesWritten = 0L
+        var transferCompleted = false
         try {
             FileOutputStream(outputFile).use { outputStream ->
                 OrderedSegmentDownloader.download(
                     count = urls.size,
-                    parallelism = 4,
+                    parallelism = parallelism,
                     fetch = { index -> HlsSegmentRetry.execute {
                         if (SoundCloudDownloadEngine.isCancelled()) {
                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
@@ -383,6 +391,7 @@ object SoundCloudNativeDownloader {
                                 output.toByteArray()
                             }
                         } catch (e: IOException) {
+                            if (HlsSegmentRetry.isTransient(e)) hadTransportFailure.set(true)
                             val connectionReset = e is java.io.EOFException || e is java.net.SocketException ||
                                 e.javaClass.simpleName == "StreamResetException"
                             if (connectionReset && useHttp1.compareAndSet(false, true)) {
@@ -422,8 +431,13 @@ object SoundCloudNativeDownloader {
                     },
                 )
             }
-            AppLogger.i(TAG, "SC_HLS_TRANSFER_COMPLETE segments=${segmentUrls.size} bytes=$totalBytesWritten elapsedMs=${System.currentTimeMillis() - startMs} requestMs=${requestTimeMs.get()} parallelism=4")
+            transferCompleted = true
+            AppLogger.i(TAG, "SC_HLS_TRANSFER_COMPLETE segments=${segmentUrls.size} bytes=$totalBytesWritten elapsedMs=${System.currentTimeMillis() - startMs} requestMs=${requestTimeMs.get()} parallelism=$parallelism")
+        } catch (e: IOException) {
+            if (HlsSegmentRetry.isTransient(e)) hadTransportFailure.set(true)
+            throw e
         } finally {
+            if (transferCompleted || hadTransportFailure.get()) controller.recordTransfer(hadTransportFailure.get())
             calls.forEach { it.cancel() }
         }
         return parsedDurationMs
