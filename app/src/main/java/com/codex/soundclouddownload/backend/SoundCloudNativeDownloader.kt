@@ -298,7 +298,7 @@ object SoundCloudNativeDownloader {
         val host = DownloadDiagnostics.safeHost(playlistUrl)
         fun readManifest(route: OkHttpClient, retry: Boolean = true): String {
             val fetch = {
-            route.newBuilder().readTimeout(8, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS)
+            route.newBuilder().readTimeout(if (retry) 8 else 5, TimeUnit.SECONDS).callTimeout(if (retry) 12 else 8, TimeUnit.SECONDS)
                 .build().newCall(playlistRequest).execute().use { response ->
                 if (!response.isSuccessful) throw HlsHttpException(response.code)
                 response.body?.string().orEmpty()
@@ -374,11 +374,15 @@ object SoundCloudNativeDownloader {
         // A failed segment aborts the track; the existing bounded retry policy handles it.
         val urls = listOfNotNull(initSegmentUrl) + segmentUrls
         val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
+        val directCalls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
         val requestTimeMs = java.util.concurrent.atomic.AtomicLong()
         val startMs = System.currentTimeMillis()
         val startNanos = System.nanoTime()
         val segmentClient = activeClient.newBuilder().readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(18, TimeUnit.SECONDS).build()
+        val directSegmentClient = segmentClient.newBuilder().connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
+        val directHttp1Client = directSegmentClient.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
         val http1Client = segmentClient.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
         val proxySegmentClient = client.newBuilder().readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(18, TimeUnit.SECONDS).protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
@@ -402,11 +406,14 @@ object SoundCloudNativeDownloader {
                             .header("User-Agent", USER_AGENT)
                             .header("Referer", "https://soundcloud.com/")
                             .build()
-                        val routeClient = if (direct && useProxy.get()) proxySegmentClient
+                        val isDirectCall = direct && !useProxy.get()
+                        val routeClient = if (direct && !isDirectCall) proxySegmentClient
+                            else if (isDirectCall) { if (useHttp1.get()) directHttp1Client else directSegmentClient }
                             else if (useHttp1.get()) http1Client else segmentClient
                         val call = routeClient.newCall(request)
                         val requestStart = System.nanoTime()
                         calls.add(call)
+                        if (isDirectCall) directCalls.add(call)
                         try {
                             if (Thread.currentThread().isInterrupted) {
                                 call.cancel()
@@ -434,10 +441,18 @@ object SoundCloudNativeDownloader {
                                 output.toByteArray()
                             }
                         } catch (e: IOException) {
-                            if (HlsSegmentRetry.isTransient(e)) hadTransportFailure.set(true)
-                            if (direct && isMediaTransportFailure(e) && useProxy.compareAndSet(false, true)) {
-                                recordDirectFailure(host, e)
+                            if (e is HlsHttpException || Thread.currentThread().isInterrupted || SoundCloudDownloadEngine.isCancelled()) throw e
+                            if (isDirectCall && (useProxy.get() || isMediaTransportFailure(e))) {
+                                hadTransportFailure.set(true)
+                                if (useProxy.compareAndSet(false, true)) {
+                                    recordDirectFailure(host, e)
+                                    directCalls.forEach { it.cancel() }
+                                }
+                                // Other direct calls may have been cancelled by the route switch.
+                                // Retry them on the configured route without treating cancellation as user intent.
+                                throw java.net.SocketException("Direct route switched").apply { initCause(e) }
                             }
+                            if (HlsSegmentRetry.isTransient(e)) hadTransportFailure.set(true)
                             val connectionReset = e is java.io.EOFException || e is java.net.SocketException ||
                                 e.javaClass.simpleName == "StreamResetException"
                             if (connectionReset && useHttp1.compareAndSet(false, true)) {
@@ -447,6 +462,7 @@ object SoundCloudNativeDownloader {
                         } finally {
                             requestTimeMs.addAndGet((System.nanoTime() - requestStart) / 1_000_000)
                             calls.remove(call)
+                            directCalls.remove(call)
                         }
                     } },
                     consume = { index, bytes ->
