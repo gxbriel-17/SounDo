@@ -46,7 +46,7 @@ object SoundCloudNativeDownloader {
     private val sharedConnectionPool = ConnectionPool(20, 2, TimeUnit.MINUTES)
     private val mediaClientCache = ConcurrentHashMap<String, OkHttpClient>()
     private val directCdnRoutes = SoundCloudCdnRoutePolicy()
-    private val segmentBudget = Semaphore(12)
+    private val segmentBudget = Semaphore(8)
     private val directFastClient: OkHttpClient by lazy {
         buildMediaHttpClient(null).newBuilder()
             .connectTimeout(3, TimeUnit.SECONDS)

@@ -35,7 +35,7 @@ private data class ResolvedPlaylistEntries(
 
 object PlaylistDownloadOrchestrator {
     private const val TAG = "SCPlaylistOrchestrator"
-    private const val TRACK_DOWNLOAD_CONCURRENCY = 6
+    private const val TRACK_DOWNLOAD_CONCURRENCY = 4
     private const val PREFETCH_WINDOW = 4
     private const val INITIAL_PREFETCH_WINDOW = 4
     private const val PREFETCH_TIMEOUT_MS = 30_000L
@@ -221,7 +221,37 @@ object PlaylistDownloadOrchestrator {
         onProgress: (DownloadProgress) -> Unit,
         onPrefetchMetadata: (Long, String, SoundCloudMetadata) -> Unit = { _, _, _ -> },
     ): PlaylistDownloadResult = sessionExecutionGate.runExclusive {
-        downloadPlaylistSerialized(context, queue, onQueueUpdate, onProgress, onPrefetchMetadata)
+        val appContext = context.applicationContext
+        val notificationProgress = java.util.concurrent.atomic.AtomicReference(
+            PlaylistNotificationProgress.from(queue.items)
+        )
+        val notificationGate = ProgressEmissionGate()
+        fun updateNotification(percent: Int? = null) {
+            val snapshot = notificationProgress.get()
+            val summary = appContext.getString(com.gxbriel.soundo.R.string.playlist_notification_progress, snapshot.processed, snapshot.total)
+            val text = if (snapshot.failed > 0) {
+                appContext.getString(com.gxbriel.soundo.R.string.playlist_notification_errors, summary, snapshot.failed)
+            } else summary
+            DownloadService.updateWork(appContext, queue.title, text, snapshot.percent(percent))
+        }
+        DownloadService.beginWork(appContext, queue.title)
+        try {
+            downloadPlaylistSerialized(
+                context, queue,
+                onQueueUpdate = { items ->
+                    val next = PlaylistNotificationProgress.from(items)
+                    if (notificationProgress.getAndSet(next) != next) updateNotification()
+                    onQueueUpdate(items)
+                },
+                onProgress = { progress ->
+                    if (notificationGate.shouldEmit(progress)) updateNotification(progress.percent)
+                    onProgress(progress)
+                },
+                onPrefetchMetadata = onPrefetchMetadata,
+            )
+        } finally {
+            DownloadService.endWork(appContext)
+        }
     }
 
     private suspend fun downloadPlaylistSerialized(
