@@ -69,6 +69,9 @@ class SoundCloudApiV2RequestGovernor(
             }
             return host.equals(GOVERNED_HOST, ignoreCase = true)
         }
+
+        internal fun diagnosticHost(value: String?): String =
+            if (isGovernedHost(value)) GOVERNED_HOST else "unknown"
     }
 
     private val mutex = Mutex()
@@ -176,7 +179,7 @@ class SoundCloudApiV2RequestGovernor(
                         val waitElapsed = clock() - acquireStart
                         AppLogger.i(
                             TAG,
-                            "SC_API_GOVERNOR_ACQUIRE type=$priority host=$hostTag waitMs=$waitElapsed tokensBefore=${String.format(Locale.US, "%.2f", tokensBefore)} tokensAfter=${String.format(Locale.US, "%.2f", tokensAfter)}"
+                            "SC_API_GOVERNOR_ACQUIRE type=$priority host=${diagnosticHost(hostTag)} waitMs=$waitElapsed tokensBefore=${String.format(Locale.US, "%.2f", tokensBefore)} tokensAfter=${String.format(Locale.US, "%.2f", tokensAfter)}"
                         )
                         return
                     } else {
@@ -222,7 +225,7 @@ class SoundCloudApiV2RequestGovernor(
 
             AppLogger.w(
                 TAG,
-                "SC_API_GOVERNOR_429 host=$hostTag retryAfterHeader=\"$retryAfterHeader\" consecutive429=$consecutive429Count cooldownMs=$backoffMs refillMode=CONSERVATIVE"
+                "SC_API_GOVERNOR_429 host=${diagnosticHost(hostTag)} consecutive429=$consecutive429Count cooldownMs=$backoffMs refillMode=CONSERVATIVE"
             )
         }
     }

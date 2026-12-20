@@ -52,9 +52,22 @@ object SoundCloudNativeDownloader {
         )
         val requested = metadata.formats.firstOrNull { it.id == options.audioFormatId }?.formatExpression
             ?: options.audioFormatId
-        val transcoding = SoundCloudTranscodingSelector.selectMatching(track.media, requested, expectedDurationMs)
+        val preferred = SoundCloudTranscodingSelector.selectMatching(track.media, requested, expectedDurationMs)
             ?: throw SoundCloudException(SoundCloudError.FormatUnavailable("Полный аудиоформат недоступен"))
 
+        // Respect an explicitly selected format. Automatic downloads may try one other full stream
+        // when the CDN times out before a complete file is available.
+        val candidates = listOf(preferred) + if (options.audioFormatId == null) {
+            SoundCloudTranscodingSelector.alternatives(track.media, preferred, expectedDurationMs).take(1)
+        } else emptyList()
+
+        val cacheDir = File(context.cacheDir, "downloads").apply { mkdirs() }
+        val tempFile = File.createTempFile("native_track_", ".tmp", cacheDir)
+        try {
+        val client = buildMediaHttpClient(proxyUrl)
+        var transfer: Triple<com.gxbriel.soundo.search.SoundCloudTranscoding, Boolean, Long>? = null
+        for ((index, transcoding) in candidates.withIndex()) {
+        try {
         AppLogger.i(
             TAG,
             "SC_NATIVE_TRANSCODING_SELECT preset=${DownloadDiagnostics.safeLabel(transcoding.preset)} protocol=${DownloadDiagnostics.safeLabel(transcoding.format.protocol)} mime=${DownloadDiagnostics.safeLabel(transcoding.format.mimeType)} quality=${transcoding.quality}"
@@ -73,11 +86,6 @@ object SoundCloudNativeDownloader {
         AppLogger.i(TAG, "SC_NATIVE_TRANSCODING_RESOLVE latencyMs=$resolveElapsed host=${DownloadDiagnostics.safeHost(finalStreamUrl)}")
 
         // 4. Download media stream to cache directory
-        val cacheDir = File(context.cacheDir, "downloads").apply { mkdirs() }
-        val tempFile = File.createTempFile("native_track_", ".tmp", cacheDir)
-        try {
-
-        val client = buildMediaHttpClient(proxyUrl)
         val isHls = transcoding.format.protocol.equals("hls", ignoreCase = true) || finalStreamUrl.contains(".m3u8")
 
         AppLogger.i(TAG, "SC_MEDIA_DOWNLOAD_START isHls=$isHls host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)}")
@@ -101,6 +109,16 @@ object SoundCloudNativeDownloader {
             )
             0L
         }
+        transfer = Triple(transcoding, isHls, hlsDurationMs)
+        break
+        } catch (e: IOException) {
+            val transient = e is java.net.SocketTimeoutException || e is java.net.ConnectException ||
+                e is java.net.UnknownHostException || e is java.io.EOFException
+            if (!transient || index == candidates.lastIndex) throw e
+            AppLogger.w(TAG, "SC_NATIVE_ALTERNATE_STREAM failure=${DownloadDiagnostics.failureSummary(e)}")
+        }
+        }
+        val (transcoding, isHls, hlsDurationMs) = checkNotNull(transfer)
 
         val totalDownloadMs = System.currentTimeMillis() - downloadStartMs
         AppLogger.i(TAG, "SC_DOWNLOAD_COMPLETE bytes=${tempFile.length()} totalMs=$totalDownloadMs")
@@ -178,7 +196,7 @@ object SoundCloudNativeDownloader {
         val response = client.newCall(request).execute()
         if (!response.isSuccessful) {
             response.close()
-            throw IOException("Media download failed: HTTP ${response.code}")
+            throw HlsHttpException(response.code)
         }
 
         response.use {

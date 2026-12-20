@@ -46,4 +46,12 @@ class DownloadPerformancePolicyTest {
         val hq = hls.copy(quality = "hq")
         assertEquals(hq, SoundCloudTranscodingSelector.selectBest(SoundCloudMedia(listOf(hq, progressive))))
     }
+
+    @Test fun alternateStreamsExcludeSelectedPreviewsAndDuplicates() {
+        val selected = SoundCloudTranscoding("https://example.test/one")
+        val alternate = SoundCloudTranscoding("https://example.test/two")
+        val preview = SoundCloudTranscoding("https://example.test/preview/three")
+        val media = SoundCloudMedia(listOf(selected, alternate, alternate, preview))
+        assertEquals(listOf(alternate), SoundCloudTranscodingSelector.alternatives(media, selected, 180_000))
+    }
 }

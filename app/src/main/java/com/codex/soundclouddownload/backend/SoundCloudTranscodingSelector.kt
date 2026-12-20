@@ -46,6 +46,13 @@ object SoundCloudTranscodingSelector {
         return selectBest(media, expectedDurationMs)
     }
 
+    /** Other complete streams, ordered by preference, for transport failures only. */
+    fun alternatives(media: SoundCloudMedia?, selected: SoundCloudTranscoding, expectedDurationMs: Long): List<SoundCloudTranscoding> =
+        media?.transcodings.orEmpty()
+            .filter { it.url != selected.url && isFullCandidate(it, expectedDurationMs) }
+            .distinctBy { it.url }
+            .sortedByDescending { scoreTranscoding(it) }
+
     fun scoreTranscoding(tc: SoundCloudTranscoding): Int {
         var score = 0
 
