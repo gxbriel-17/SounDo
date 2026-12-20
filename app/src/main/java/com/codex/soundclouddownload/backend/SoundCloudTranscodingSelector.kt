@@ -23,7 +23,7 @@ object SoundCloudTranscodingSelector {
         val all = media?.transcodings.orEmpty()
         if (all.isEmpty()) return null
 
-        val candidates = all.filter { isFullCandidate(it, expectedDurationMs) }
+        val candidates = all.filter { isSupportedTransport(it) && isFullCandidate(it, expectedDurationMs) }
 
         // 2. Score and sort candidates
         return candidates.maxByOrNull { scoreTranscoding(it) }
@@ -36,12 +36,16 @@ object SoundCloudTranscodingSelector {
                 !DownloadIntegrity.isTooShort(tc.durationMs, expectedDurationMs)
             )
 
+    /** The native concatenation downloader cannot handle encrypted HLS. */
+    private fun isSupportedTransport(tc: SoundCloudTranscoding): Boolean =
+        tc.format.protocol.lowercase().split('-').none { it == "encrypted" }
+
     fun selectMatching(media: SoundCloudMedia?, targetUrlOrPreset: String?, expectedDurationMs: Long = 0L): SoundCloudTranscoding? {
         if (targetUrlOrPreset.isNullOrBlank()) return selectBest(media, expectedDurationMs)
         val all = media?.transcodings.orEmpty()
         val matches = all.filter { it.url == targetUrlOrPreset || it.preset == targetUrlOrPreset }
         if (matches.isNotEmpty()) {
-            return matches.filter { isFullCandidate(it, expectedDurationMs) }.maxByOrNull { scoreTranscoding(it) }
+            return matches.filter { isSupportedTransport(it) && isFullCandidate(it, expectedDurationMs) }.maxByOrNull { scoreTranscoding(it) }
         }
         return selectBest(media, expectedDurationMs)
     }
@@ -49,7 +53,7 @@ object SoundCloudTranscodingSelector {
     /** Other complete streams, ordered by preference, for transport failures only. */
     fun alternatives(media: SoundCloudMedia?, selected: SoundCloudTranscoding, expectedDurationMs: Long): List<SoundCloudTranscoding> =
         media?.transcodings.orEmpty()
-            .filter { it.url != selected.url && it.quality.equals(selected.quality, true) && isFullCandidate(it, expectedDurationMs) }
+            .filter { it.url != selected.url && it.quality.equals(selected.quality, true) && isSupportedTransport(it) && isFullCandidate(it, expectedDurationMs) }
             .distinctBy { it.url }
             .sortedByDescending { scoreTranscoding(it) }
 

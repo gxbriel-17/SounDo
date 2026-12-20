@@ -104,7 +104,7 @@ object SoundCloudNativeDownloader {
         try {
 
         val candidates = listOf(transcoding) + if (options.audioFormatId == null) {
-            SoundCloudTranscodingSelector.alternatives(track.media, transcoding, expectedDurationMs).take(1)
+            SoundCloudTranscodingSelector.alternatives(track.media, transcoding, expectedDurationMs).take(2)
         } else emptyList()
         var resolveElapsed = 0L
         var isHls = false
@@ -148,7 +148,7 @@ object SoundCloudNativeDownloader {
                 transcoding = candidate
                 break
             } catch (e: IOException) {
-                if (index == candidates.lastIndex || !HlsSegmentRetry.isTransient(e)) throw e
+                if (index == candidates.lastIndex || !HlsSegmentRetry.canUseAlternate(e)) throw e
                 AppLogger.w(TAG, "SC_NATIVE_ALTERNATE_STREAM failure=${e.javaClass.simpleName}")
             }
         }
@@ -338,7 +338,7 @@ object SoundCloudNativeDownloader {
         val manifestProblem = HlsManifestPolicy.unsupportedReason(playlistContent)
         if (manifestProblem != null) {
             AppLogger.w(TAG, "SC_HLS_MANIFEST_REJECTED reason=$manifestProblem")
-            throw IOException("Unsupported or incomplete HLS media playlist: $manifestProblem")
+            throw HlsUnsupportedManifestException(manifestProblem)
         }
 
         // 2. Extract the fMP4 initialization segment, media segment URLs, and total segment duration.

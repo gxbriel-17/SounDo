@@ -28,6 +28,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class SoundCloudNativeDownloaderTest {
 
+    @Test fun `unsupported manifest permits an alternate but forbidden requests do not`() {
+        val unsupported = HlsUnsupportedManifestException("ENCRYPTED")
+        assertFalse(HlsSegmentRetry.isTransient(unsupported))
+        assertTrue(HlsSegmentRetry.canUseAlternate(unsupported))
+        assertFalse(HlsSegmentRetry.canUseAlternate(HlsHttpException(403)))
+        assertFalse(HlsSegmentRetry.canUseAlternate(HlsHttpException(429)))
+    }
+
     @Test fun `a transient proxy failure retries only its segment`() = runBlocking {
         val calls = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
         val manifest = buildManifest(4, withInit = false)
