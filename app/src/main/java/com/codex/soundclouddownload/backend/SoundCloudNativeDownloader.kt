@@ -43,7 +43,7 @@ object SoundCloudNativeDownloader {
     private const val HLS_REORDER_WINDOW = HLS_SEGMENT_CONCURRENCY * 2
     private const val PROGRESS_THROTTLE_MS = 200L
     private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    private val sharedConnectionPool = ConnectionPool(20, 2, TimeUnit.MINUTES)
+    private val sharedConnectionPool = ConnectionPool(28, 2, TimeUnit.MINUTES)
     private val mediaClientCache = ConcurrentHashMap<String, OkHttpClient>()
     private val directCdnRoutes = SoundCloudCdnRoutePolicy()
     private val segmentBudget = Semaphore(8)
@@ -649,8 +649,8 @@ object SoundCloudNativeDownloader {
         val key = proxyUrl.orEmpty()
         return mediaClientCache.getOrPut(key) {
             val dispatcher = Dispatcher().apply {
-                maxRequests = 32
-                maxRequestsPerHost = 12
+                maxRequests = 48
+                maxRequestsPerHost = 16
             }
             val builder = OkHttpClient.Builder()
                 .dispatcher(dispatcher)
