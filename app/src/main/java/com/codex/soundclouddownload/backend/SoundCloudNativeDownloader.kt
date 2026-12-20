@@ -332,6 +332,8 @@ object SoundCloudNativeDownloader {
         val startNanos = System.nanoTime()
         val segmentClient = client.newBuilder().readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(18, TimeUnit.SECONDS).build()
+        val http1Client = segmentClient.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
+        val useHttp1 = java.util.concurrent.atomic.AtomicBoolean(false)
         var totalBytesWritten = 0L
         try {
             FileOutputStream(outputFile).use { outputStream ->
@@ -347,7 +349,7 @@ object SoundCloudNativeDownloader {
                             .header("User-Agent", USER_AGENT)
                             .header("Referer", "https://soundcloud.com/")
                             .build()
-                        val call = segmentClient.newCall(request)
+                        val call = (if (useHttp1.get()) http1Client else segmentClient).newCall(request)
                         val requestStart = System.nanoTime()
                         calls.add(call)
                         try {
@@ -376,6 +378,13 @@ object SoundCloudNativeDownloader {
                                 }
                                 output.toByteArray()
                             }
+                        } catch (e: IOException) {
+                            val connectionReset = e is java.io.EOFException || e is java.net.SocketException ||
+                                e.javaClass.simpleName == "StreamResetException"
+                            if (connectionReset && useHttp1.compareAndSet(false, true)) {
+                                AppLogger.w(TAG, "SC_HLS_TRANSPORT_FALLBACK protocol=http1 failure=${e.javaClass.simpleName}")
+                            }
+                            throw e
                         } finally {
                             requestTimeMs.addAndGet((System.nanoTime() - requestStart) / 1_000_000)
                             calls.remove(call)
