@@ -940,11 +940,10 @@ object PlaylistDownloadOrchestrator {
         metadataPrefetch.cached(key)?.let { return MetadataRoute(it.metadata, it.route) }
         val prefetchWait = metadataPrefetch.awaitOrCancel(key, CURRENT_PREFETCH_WAIT_MS, PREFETCH_CANCEL_TIMEOUT_MS)
         if (prefetchWait == PrefetchAwaitResult.STILL_RUNNING) {
-            throw SoundCloudException(SoundCloudError.Extraction("metadata prefetch did not stop before current track deadline"))
+            throw SoundCloudException(SoundCloudError.Extraction("metadata prefetch cancellation timeout"))
         }
-        if (prefetchWait != PrefetchAwaitResult.NOT_RUNNING) {
-            metadataPrefetch.cached(key)?.let { return MetadataRoute(it.metadata, it.route) }
-        }
+        // The worker can finish between the first cache lookup and the job lookup.
+        metadataPrefetch.cached(key)?.let { return MetadataRoute(it.metadata, it.route) }
 
         val metadata = try {
             withTimeoutOrNull(METADATA_TIMEOUT_MS) {

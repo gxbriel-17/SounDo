@@ -158,4 +158,30 @@ class PlaylistMetadataPrefetchRegistryTest {
         assertEquals(0, activeWorkers.get())
         scope.cancel()
     }
+
+    @Test
+    fun `cancelling worker retains slot until stopped and cannot publish late result`() = runBlocking {
+        val registry = PlaylistMetadataPrefetchRegistry<String, String>(1)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var published = false
+        val worker = registry.startOrJoin(this, "track", work = {
+            started.complete(Unit)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+            "late"
+        }, onSuccess = { published = true }, onFailure = { published = true })
+        started.await()
+        try {
+            val result = registry.awaitOrCancel("track", waitMs = 10, cancelWaitMs = 20)
+            assertEquals(PrefetchAwaitResult.STILL_RUNNING, result)
+            assertSame(worker, registry.inFlight("track"))
+            assertSame(worker, registry.startOrJoin(this, "track", { "duplicate" }, {}, {}))
+        } finally {
+            release.complete(Unit)
+            worker.join()
+        }
+        assertFalse(published)
+        assertEquals(null, registry.cached("track"))
+        assertEquals(null, registry.inFlight("track"))
+    }
 }
