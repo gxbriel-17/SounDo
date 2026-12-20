@@ -565,7 +565,8 @@ object SoundCloudNativeDownloader {
                 .header("Referer", "https://soundcloud.com/")
                 .build()
             val attemptStart = System.currentTimeMillis()
-            try {
+            val segmentContext = currentCoroutineContext()
+            suspend fun readSegment(): ByteArray {
                 targetClient.newCall(segRequest).execute().use { segResp ->
                     if (segResp.code != 200) throw HttpStatusIOException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
                     val segBody = segResp.body ?: throw IOException("Empty segment body")
@@ -605,15 +606,24 @@ object SoundCloudNativeDownloader {
                     }
                     return out.toByteArray()
                 }
+            }
+            try {
+                return if (!useProxy && proxyClient != null) {
+                    directCdnRoutes.directAttempt(segUrl, networkFailure = {
+                        segmentContext[kotlinx.coroutines.Job]?.isActive != false &&
+                            it !is HttpStatusIOException && it !is javax.net.ssl.SSLPeerUnverifiedException &&
+                            it !is javax.net.ssl.SSLHandshakeException
+                    }) { readSegment() }
+                } else readSegment()
             } catch (e: HttpStatusIOException) {
                 throw e
             } catch (e: IOException) {
                 lastError = e
                 if (e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException) throw e
                 if (proxyClient == null && !HlsSegmentRetry.isTransient(e)) throw e
+                if (e is DirectRouteDeferred) return@repeat
                 if (!useProxy && proxyClient != null) {
                     val directFailMs = System.currentTimeMillis() - attemptStart
-                    directCdnRoutes.recordFailure(segUrl)
                     AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$segHost segment=$index reason=${e.javaClass.simpleName} latencyMs=$directFailMs")
                 }
                 if (attempt == 0) {

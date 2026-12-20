@@ -3,8 +3,35 @@ package com.gxbriel.soundo.backend
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 class SoundCloudCdnHostsTest {
+    @Test fun concurrentFailuresShareOneDirectProbe() = runBlocking {
+        val routes = SoundCloudCdnRoutePolicy()
+        val calls = AtomicInteger()
+        val url = "https://cf-hls-media.sndcdn.com/segment"
+        (0 until 8).map {
+            async {
+                runCatching {
+                    routes.directAttempt<String>(url, { true }) {
+                        calls.incrementAndGet()
+                        delay(30)
+                        throw IOException("network")
+                    }
+                }
+            }
+        }.awaitAll()
+        assertTrue(calls.get() == 1)
+        assertFalse(routes.shouldTryDirect(url, true))
+        routes.networkChanged("new-network")
+        assertTrue(routes.shouldTryDirect(url, true))
+    }
+
     @Test fun acceptsHttpsMediaHosts() {
         assertTrue(SoundCloudCdnHosts.allowsDirectFastPath("https://playback.media-streaming.soundcloud.cloud/track/playlist.m3u8"))
         assertTrue(SoundCloudCdnHosts.allowsDirectFastPath("https://cf-hls-media.sndcdn.com/segment?token=example"))
