@@ -9,6 +9,11 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.buffer
+import okio.source
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -120,6 +125,49 @@ class SoundCloudNativeDownloaderTest {
         assertTrue("Proxy should handle remaining segments", proxySegmentCalls.get() >= 1)
         assertTrue("Direct should not keep retrying every segment after sticky fallback", directSegmentCalls.get() <= 4)
         assertTrue(outFile.length() > 0L)
+    }
+
+    @Test
+    fun `reports byte progress before a slow segment completes`() = runBlocking {
+        val receivedProgress = AtomicBoolean(false)
+        val checkedProgress = AtomicBoolean(false)
+        val stream = object : InputStream() {
+            private var reads = 0
+            override fun read(): Int = error("Unexpected single-byte read")
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (reads++ == 0) {
+                    Thread.sleep(250)
+                    val count = minOf(1024, length)
+                    buffer.fill(1, offset, offset + count)
+                    return count
+                }
+                checkedProgress.set(receivedProgress.get())
+                return -1
+            }
+        }
+        val client = clientWithHandler { url ->
+            if (url.endsWith("playlist.m3u8")) {
+                textResponse(url, 200, buildManifest(1, withInit = false))
+            } else {
+                val body = object : ResponseBody() {
+                    private val buffered = stream.source().buffer()
+                    override fun contentType() = "audio/mp4".toMediaType()
+                    override fun contentLength() = 1024L
+                    override fun source() = buffered
+                }
+                Response.Builder().request(okhttp3.Request.Builder().url(url).build())
+                    .protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
+            }
+        }
+        SoundCloudNativeDownloader.downloadHlsStream(
+            proxyUrl = null,
+            playlistUrl = "https://cdn.sndcdn.com/playlist.m3u8",
+            outputFile = File(tempDir, "progress.m4a"),
+            trackId = "track_progress",
+            onProgress = { if ((it.downloadedBytes ?: 0L) > 0L) receivedProgress.set(true) },
+            directClientOverride = client,
+        )
+        assertTrue("Progress must be emitted before the segment finishes", checkedProgress.get())
     }
 
     @Test
