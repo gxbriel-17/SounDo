@@ -108,7 +108,7 @@ class SoundCloudNativeDownloaderTest {
         val outFile = File(tempDir, "fallback.m4a")
         SoundCloudNativeDownloader.downloadHlsStream(
             proxyUrl = "socks5h://127.0.0.1:10800",
-            playlistUrl = "https://cdn-fallback.test.invalid/playlist.m3u8",
+            playlistUrl = "https://cdn-fallback.sndcdn.com/playlist.m3u8",
             outputFile = outFile,
             trackId = "track_fallback",
             onProgress = {},
@@ -116,10 +116,42 @@ class SoundCloudNativeDownloaderTest {
             proxyClientOverride = proxyClient,
         )
 
-        assertTrue("Host should be marked blocked after direct network failure", SoundCloudNativeDownloader.isDirectHostBlocked("cdn-fallback.test.invalid"))
+        assertTrue("Host should be marked blocked after direct network failure", SoundCloudNativeDownloader.isDirectHostBlocked("cdn-fallback.sndcdn.com"))
         assertTrue("Proxy should handle remaining segments", proxySegmentCalls.get() >= 1)
         assertTrue("Direct should not keep retrying every segment after sticky fallback", directSegmentCalls.get() <= 4)
         assertTrue(outFile.length() > 0L)
+    }
+
+    @Test
+    fun `manifest failure does not force a different segment host onto proxy`() = runBlocking {
+        val directSegments = AtomicInteger(0)
+        val proxySegments = AtomicInteger(0)
+        val directClient = clientWithHandler { url ->
+            if (url.contains("manifest.sndcdn.com")) throw IOException("manifest blocked")
+            directSegments.incrementAndGet()
+            bytesResponse(url, 200, "DIRECT".toByteArray())
+        }
+        val proxyClient = clientWithHandler { url ->
+            if (url.contains("manifest.sndcdn.com")) {
+                textResponse(url, 200, "#EXTM3U\n#EXTINF:10.0,\nhttps://segments.sndcdn.com/seg.m4s\n#EXT-X-ENDLIST")
+            } else {
+                proxySegments.incrementAndGet()
+                bytesResponse(url, 200, "PROXY".toByteArray())
+            }
+        }
+        val outFile = File(tempDir, "split.m4a")
+        SoundCloudNativeDownloader.downloadHlsStream(
+            proxyUrl = "socks5h://127.0.0.1:10800",
+            playlistUrl = "https://manifest.sndcdn.com/playlist.m3u8",
+            outputFile = outFile,
+            trackId = "track_split",
+            onProgress = {},
+            directClientOverride = directClient,
+            proxyClientOverride = proxyClient,
+        )
+        assertEquals(1, directSegments.get())
+        assertEquals(0, proxySegments.get())
+        assertEquals("DIRECT", outFile.readText())
     }
 
     @Test
@@ -128,7 +160,7 @@ class SoundCloudNativeDownloaderTest {
             SoundCloudNativeDownloader.clearDirectRouteCooldowns()
             val directCalls = AtomicInteger(0)
             val proxyCalls = AtomicInteger(0)
-            val host = "cdn-$statusCode.test.invalid"
+            val host = "cdn-$statusCode.sndcdn.com"
 
             val directClient = clientWithHandler { url ->
                 directCalls.incrementAndGet()
