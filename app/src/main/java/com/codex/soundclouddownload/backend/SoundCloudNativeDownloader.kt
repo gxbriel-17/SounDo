@@ -375,7 +375,8 @@ object SoundCloudNativeDownloader {
         val firstInitByteLogged = AtomicBoolean(false)
         val firstMediaByteLogged = AtomicBoolean(false)
         val totalBytesDownloaded = AtomicLong(0L)
-        val completedSegments = AtomicInteger(0)
+        val completedMediaSegments = AtomicInteger(0)
+        val completedBytes = AtomicLong(0L)
         val retryCount = AtomicInteger(0)
         val lastProgressEmitMs = AtomicLong(0L)
         val urls = listOfNotNull(initSegmentUrl) + segmentUrls
@@ -386,16 +387,39 @@ object SoundCloudNativeDownloader {
         val nextWriteIndex = AtomicInteger(0)
         val semaphore = Semaphore(HLS_SEGMENT_CONCURRENCY)
 
-        onProgress(
-            DownloadProgress(
+        fun emitProgress(force: Boolean = false) {
+            val nowMs = System.currentTimeMillis()
+            val previous = lastProgressEmitMs.get()
+            if (!force && (nowMs - previous < PROGRESS_THROTTLE_MS ||
+                    !lastProgressEmitMs.compareAndSet(previous, nowMs))) return
+            if (force) lastProgressEmitMs.set(nowMs)
+            val downloaded = totalBytesDownloaded.get().coerceAtLeast(0L)
+            val mediaDone = completedMediaSegments.get()
+            val percent = ((mediaDone * 100) / segmentUrls.size).coerceIn(0, 99)
+            val elapsedMs = (nowMs - connectStart).coerceAtLeast(1L)
+            val speed = downloaded * 1000L / elapsedMs
+            val estimatedTotal = if (mediaDone > 0) completedBytes.get() * segmentUrls.size / mediaDone else null
+            val eta = if (speed > 0L && estimatedTotal != null && estimatedTotal > downloaded) {
+                (estimatedTotal - downloaded) / speed
+            } else null
+            val status = when {
+                percent > 0 -> "Загрузка потока: $percent%"
+                downloaded > 0 -> "Загрузка потока: ${(downloaded / 1024).coerceAtLeast(1)} КБ"
+                else -> "Загрузка аудиопотока..."
+            }
+            onProgress(DownloadProgress(
                 trackId = trackId,
                 phase = DownloadPhase.DOWNLOADING,
-                percent = 0,
-                downloadedBytes = 0L,
-                totalBytes = null,
-                statusText = "Загрузка аудиопотока..."
-            )
-        )
+                percent = percent,
+                downloadedBytes = downloaded,
+                totalBytes = estimatedTotal,
+                speedBytesPerSec = speed,
+                etaSeconds = eta,
+                statusText = status,
+            ))
+        }
+
+        emitProgress(force = true)
 
         FileOutputStream(outputFile).use { outputStream ->
             coroutineScope {
@@ -419,10 +443,15 @@ object SoundCloudNativeDownloader {
                                 firstInitByteLogged = firstInitByteLogged,
                                 firstMediaByteLogged = firstMediaByteLogged,
                                 retryCount = retryCount,
+                                onBytes = { delta ->
+                                    totalBytesDownloaded.addAndGet(delta)
+                                    if (delta > 0) emitProgress()
+                                },
                             )
                             segmentDurationsMs.add(System.currentTimeMillis() - segStartMs)
-                            val downloadedNow = totalBytesDownloaded.addAndGet(bytes.size.toLong())
-                            val doneCount = completedSegments.incrementAndGet()
+                            if (!hasInit || index != 0) completedBytes.addAndGet(bytes.size.toLong())
+                            val mediaDone = if (hasInit && index == 0) completedMediaSegments.get()
+                                else completedMediaSegments.incrementAndGet()
                             writeLock.withLock {
                                 segmentBuffers[index] = bytes
                                 while (true) {
@@ -435,31 +464,7 @@ object SoundCloudNativeDownloader {
                                 }
                             }
 
-                            val mediaDone = (doneCount - if (hasInit) 1 else 0).coerceAtLeast(0)
-                            val percent = ((mediaDone * 100) / segmentUrls.size).coerceIn(0, 99)
-                            val nowMs = System.currentTimeMillis()
-                            val prevEmit = lastProgressEmitMs.get()
-                            if (mediaDone == segmentUrls.size || (nowMs - prevEmit >= PROGRESS_THROTTLE_MS && lastProgressEmitMs.compareAndSet(prevEmit, nowMs))) {
-                                val elapsedMs = (nowMs - connectStart).coerceAtLeast(1L)
-                                val speedBytesPerSec = (downloadedNow * 1000L) / elapsedMs
-                                val estimatedTotal = if (mediaDone > 0) (downloadedNow * segmentUrls.size) / mediaDone else null
-                                val etaSeconds = if (speedBytesPerSec > 0L && estimatedTotal != null && estimatedTotal > downloadedNow) {
-                                    (estimatedTotal - downloadedNow) / speedBytesPerSec
-                                } else null
-
-                                onProgress(
-                                    DownloadProgress(
-                                        trackId = trackId,
-                                        phase = DownloadPhase.DOWNLOADING,
-                                        percent = percent,
-                                        downloadedBytes = downloadedNow,
-                                        totalBytes = estimatedTotal,
-                                        speedBytesPerSec = speedBytesPerSec,
-                                        etaSeconds = etaSeconds,
-                                        statusText = if (percent > 0) "Загрузка потока: $percent%" else "Загрузка аудиопотока..."
-                                    )
-                                )
-                            }
+                            emitProgress(force = mediaDone == segmentUrls.size)
                         }
                     }
                 }.awaitAll()
@@ -526,6 +531,7 @@ object SoundCloudNativeDownloader {
         firstInitByteLogged: AtomicBoolean,
         firstMediaByteLogged: AtomicBoolean,
         retryCount: AtomicInteger,
+        onBytes: (Long) -> Unit,
     ): ByteArray {
         val segHost = DownloadDiagnostics.safeHost(segUrl)
         var lastError: IOException? = null
@@ -548,23 +554,30 @@ object SoundCloudNativeDownloader {
                     val out = ByteArrayOutputStream(if (expectedBytes > 0L && expectedBytes < 4 * 1024 * 1024) expectedBytes.toInt() else 128 * 1024)
                     val buffer = ByteArray(32 * 1024)
                     var segmentRead = 0L
-                    var segBytes: Int
-                    while (segStream.read(buffer).also { segBytes = it } != -1) {
-                        currentCoroutineContext().ensureActive()
-                        if (isInitSegment) {
-                            if (firstInitByteLogged.compareAndSet(false, true)) {
-                                val firstInitMs = System.currentTimeMillis() - connectStart
-                                AppLogger.i(TAG, "SC_MEDIA_FIRST_INIT_BYTE latencyMs=$firstInitMs")
+                    var complete = false
+                    try {
+                        var segBytes: Int
+                        while (segStream.read(buffer).also { segBytes = it } != -1) {
+                            currentCoroutineContext().ensureActive()
+                            if (isInitSegment) {
+                                if (firstInitByteLogged.compareAndSet(false, true)) {
+                                    val firstInitMs = System.currentTimeMillis() - connectStart
+                                    AppLogger.i(TAG, "SC_MEDIA_FIRST_INIT_BYTE latencyMs=$firstInitMs")
+                                }
+                            } else if (firstMediaByteLogged.compareAndSet(false, true)) {
+                                val firstMediaMs = System.currentTimeMillis() - connectStart
+                                AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstMediaMs isHls=true")
                             }
-                        } else if (firstMediaByteLogged.compareAndSet(false, true)) {
-                            val firstMediaMs = System.currentTimeMillis() - connectStart
-                            AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstMediaMs isHls=true")
+                            out.write(buffer, 0, segBytes)
+                            segmentRead += segBytes
+                            onBytes(segBytes.toLong())
                         }
-                        out.write(buffer, 0, segBytes)
-                        segmentRead += segBytes
-                    }
-                    if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
-                        throw IOException("Incomplete HLS segment $index")
+                        if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
+                            throw IOException("Incomplete HLS segment $index")
+                        }
+                        complete = true
+                    } finally {
+                        if (!complete && segmentRead > 0L) onBytes(-segmentRead)
                     }
                     val route = if (useProxy) "PROXY" else "DIRECT"
                     if (segmentRoutes.add("$segHost:$route")) {
