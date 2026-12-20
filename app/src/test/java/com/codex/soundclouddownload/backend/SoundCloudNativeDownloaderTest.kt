@@ -28,6 +28,30 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class SoundCloudNativeDownloaderTest {
 
+    @Test fun `a transient proxy failure retries only its segment`() = runBlocking {
+        val calls = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
+        val manifest = buildManifest(4, withInit = false)
+        val direct = clientWithHandler { url ->
+            if (url.endsWith("playlist.m3u8")) textResponse(url, 200, manifest)
+            else throw java.net.SocketTimeoutException()
+        }
+        val proxy = clientWithHandler { url ->
+            val count = calls.computeIfAbsent(url) { AtomicInteger() }.incrementAndGet()
+            if (count == 1) throw java.net.SocketTimeoutException()
+            val index = url.substringAfter("seg-").substringBefore(".m4s")
+            bytesResponse(url, 200, "SEG-$index;".toByteArray())
+        }
+        val output = File(tempDir, "retry.m4a")
+        SoundCloudNativeDownloader.downloadHlsStream(
+            proxyUrl = "socks5h://127.0.0.1:1080", playlistUrl = "https://retry.sndcdn.com/playlist.m3u8",
+            outputFile = output, trackId = "retry", onProgress = {},
+            directClientOverride = direct, proxyClientOverride = proxy,
+        )
+        assertEquals("SEG-0;SEG-1;SEG-2;SEG-3;", output.readText())
+        assertEquals(4, calls.size)
+        assertTrue(calls.values.all { it.get() == 2 })
+    }
+
     private lateinit var tempDir: File
 
     @Before

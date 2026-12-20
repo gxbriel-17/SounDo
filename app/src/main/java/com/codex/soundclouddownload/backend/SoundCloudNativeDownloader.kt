@@ -552,11 +552,13 @@ object SoundCloudNativeDownloader {
     ): ByteArray {
         val segHost = DownloadDiagnostics.safeHost(segUrl)
         var lastError: IOException? = null
-        repeat(2) { attempt ->
+        // A late transient failure should retry only this segment. Replaying the
+        // whole track discards already transferred media on slow connections.
+        repeat(3) { attempt ->
             currentCoroutineContext().ensureActive()
-            val useProxy = proxyClient != null && (preferConfigured || !directCdnRoutes.shouldTryDirect(segUrl, true) || attempt == 1)
+            val useProxy = proxyClient != null && (preferConfigured || !directCdnRoutes.shouldTryDirect(segUrl, true) || attempt > 0)
             val baseClient = if (useProxy) proxyClient!! else directClient
-            val targetClient = if (attempt == 1 && lastError?.let(HlsSegmentRetry::shouldUseHttp1) == true) {
+            val targetClient = if (attempt > 0 && lastError?.let(HlsSegmentRetry::shouldUseHttp1) == true) {
                 baseClient.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
             } else baseClient
             val segRequest = Request.Builder()
@@ -620,15 +622,16 @@ object SoundCloudNativeDownloader {
             } catch (e: IOException) {
                 lastError = e
                 if (e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException) throw e
-                if (proxyClient == null && !HlsSegmentRetry.isTransient(e)) throw e
+                if ((useProxy || proxyClient == null) && !HlsSegmentRetry.isTransient(e)) throw e
                 if (e is DirectRouteDeferred) return@repeat
                 if (!useProxy && proxyClient != null) {
                     val directFailMs = System.currentTimeMillis() - attemptStart
                     AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$segHost segment=$index reason=${e.javaClass.simpleName} latencyMs=$directFailMs")
                 }
-                if (attempt == 0) {
+                if (attempt < 2) {
                     retryCount.incrementAndGet()
                     AppLogger.w(TAG, "Retrying HLS segment $index after ${e.javaClass.simpleName}")
+                    if (useProxy || proxyClient == null) delay(250)
                 }
             }
         }
