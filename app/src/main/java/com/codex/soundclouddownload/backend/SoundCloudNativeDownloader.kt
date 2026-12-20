@@ -54,7 +54,11 @@ object SoundCloudNativeDownloader {
         val requested = metadata.formats.firstOrNull { it.id == options.audioFormatId }?.formatExpression
             ?: options.audioFormatId
         val preferred = SoundCloudTranscodingSelector.selectMatching(track.media, requested, expectedDurationMs)
-            ?: throw SoundCloudException(SoundCloudError.FormatUnavailable("Полный аудиоформат недоступен"))
+            ?: run {
+                val streams = track.media?.transcodings.orEmpty()
+                AppLogger.w(TAG, "SC_NATIVE_NO_FULL_STREAM count=${streams.size} previews=${streams.count { SoundCloudTranscodingSelector.isSnippet(it) }} expectedMs=$expectedDurationMs")
+                throw SoundCloudException(SoundCloudError.FormatUnavailable("Полный аудиоформат недоступен"))
+            }
 
         // Respect an explicitly selected format. Automatic downloads may try one other full stream
         // when the CDN times out before a complete file is available.

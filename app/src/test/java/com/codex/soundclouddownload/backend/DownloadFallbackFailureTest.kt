@@ -10,6 +10,7 @@ class DownloadFallbackFailureTest {
         val native = SoundCloudException(SoundCloudError.FormatUnavailable())
         val fallback = SoundCloudException(SoundCloudError.Download("failed"))
         assertSame(native, downloadFallbackFailure(native, fallback))
+        assertSame(native, downloadFallbackFailure(native, RuntimeException("failed")))
     }
     @Test fun preservesTransportFailureForBoundedRetry() {
         val native = SocketException("connection reset")
