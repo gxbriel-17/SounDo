@@ -4,6 +4,20 @@ import com.gxbriel.soundo.library.PlaylistDownloadSessionEntity
 import com.gxbriel.soundo.library.PlaylistDownloadTaskEntity
 
 internal object PlaylistSessionRecovery {
+    fun reconcileTasks(
+        fresh: List<PlaylistDownloadTaskEntity>,
+        previous: List<PlaylistDownloadTaskEntity>,
+    ): List<PlaylistDownloadTaskEntity> {
+        val byUrl = previous.groupBy { it.trackUrl }.mapValues { (_, tasks) -> ArrayDeque(tasks) }
+        return fresh.map { task ->
+            val old = byUrl[task.trackUrl]?.removeFirstOrNull()
+            if (old != null && old.status in setOf("COMPLETED", "SKIPPED_EXISTS")) task.copy(
+                status = old.status, fileUri = old.fileUri, bytes = old.bytes,
+                trackId = old.trackId, updatedAtMs = old.updatedAtMs,
+            ) else task
+        }
+    }
+
     fun libraryTrackUris(
         tasks: List<PlaylistDownloadTaskEntity>,
         existingTrackUris: List<String>,

@@ -568,12 +568,12 @@ object PlaylistDownloadOrchestrator {
         val dao = SoundoDatabase.get(context).libraryDao()
         val now = System.currentTimeMillis()
         val existingSession = dao.getPlaylistSession(sessionId)
-        if (existingSession != null && existingSession.status in setOf("QUEUED", "DOWNLOADING", "PAUSED", "FAILED")) {
-            val existingTasks = dao.getTasksForSession(sessionId)
-            if (existingTasks.isNotEmpty()) {
-                AppLogger.i(TAG, "SC_PLAYLIST_EXISTING_SESSION_REUSED sessionId=$sessionId tasks=${existingTasks.size} status=${existingSession.status}")
-                return existingTasks.map(PlaylistSessionRecovery::toQueueItem)
-            }
+        val existingTasks = if (existingSession != null && existingSession.status in setOf("QUEUED", "DOWNLOADING", "PAUSED", "FAILED")) {
+            dao.getTasksForSession(sessionId)
+        } else emptyList()
+        if (existingTasks.isNotEmpty() && (existingSession?.status == "DOWNLOADING" ||
+                existingTasks.map { it.trackUrl } == items.map { it.url })) {
+            return existingTasks.map(PlaylistSessionRecovery::toQueueItem)
         }
         val sessionEntity = PlaylistDownloadSessionEntity(
             id = sessionId,
@@ -606,9 +606,16 @@ object PlaylistDownloadOrchestrator {
                 updatedAtMs = now,
             )
         }
-        dao.replacePlaylistSession(sessionEntity, taskEntities)
+        // A previous resolution may have omitted a failed metadata batch. Reconcile
+        // against the fresh ordering while preserving completed files by URL.
+        val reconciled = PlaylistSessionRecovery.reconcileTasks(taskEntities, existingTasks)
+        val reconciledSession = sessionEntity.copy(
+            completedTracks = reconciled.count { it.status == "COMPLETED" },
+            skippedTracks = reconciled.count { it.status == "SKIPPED_EXISTS" },
+        )
+        dao.replacePlaylistSession(reconciledSession, reconciled)
         AppLogger.i(TAG, "SC_PLAYLIST_PERSISTED sessionId=$sessionId tasks=${taskEntities.size}")
-        return items
+        return reconciled.map(PlaylistSessionRecovery::toQueueItem)
     }
 
     suspend fun restoreActiveSessions(context: Context): List<PlaylistQueue> = sessionExecutionGate.runExclusive {
