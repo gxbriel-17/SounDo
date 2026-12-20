@@ -4,7 +4,6 @@ import android.os.Debug
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.gxbriel.soundo.network.NetworkRouteManager
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -21,9 +20,11 @@ class SoundCloudHlsDeviceBenchmark {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("runScHlsBench") == "true")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val route = NetworkRouteManager.activateRouteForDownload(context)
+        // Other SounDo installations may already own the default proxy port.
+        val port = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
+        val proxyUrl = ByeDpiEngine.getInstance().start(port = port).getOrThrow().toSocks5Url()
         val playlist = SoundCloudResolver.resolvePlaylist(context,
-            "https://soundcloud.com/danil-lichkatij/sets/luchshij-plejlist", route.proxyUrl)
+            "https://soundcloud.com/danil-lichkatij/sets/luchshij-plejlist", proxyUrl)
         val rounds = if (args.getString("scBenchRound") == "all") (0..4).toList()
             else listOf(args.getString("scBenchRound")?.toIntOrNull()?.coerceIn(0, 4) ?: 0)
         val short = playlist.entries.firstOrNull { it.durationSeconds in 45..100 }
@@ -35,17 +36,17 @@ class SoundCloudHlsDeviceBenchmark {
         try {
             for (round in rounds) for ((trackIndex, entry) in selected.withIndex()) {
               try {
-                val track = SoundCloudNativeResolver.resolveTrack(context, entry.url, route.proxyUrl)
+                val track = SoundCloudNativeResolver.resolveTrack(context, entry.url, proxyUrl)
                 val hls = track.media?.transcodings.orEmpty().filter {
                     it.format.protocol.equals("hls", true) && SoundCloudTranscodingSelector.isFullCandidate(it, track.durationMs ?: 0)
                 }.let { SoundCloudTranscodingSelector.selectBest(com.gxbriel.soundo.search.SoundCloudMedia(it), track.durationMs ?: 0) }
                 check(hls != null && !track.access.equals("preview", true) && !track.access.equals("blocked", true)) { "Full HLS unavailable at index $trackIndex" }
                 val limits = if (playlistMode) listOf(4) else listOf(4, 6, 8).let { it.drop(round % 3) + it.take(round % 3) }
-                val routes = if (route.proxyUrl != null) listOf(false, true).let { if (round % 2 == 0) it else it.reversed() } else listOf(true)
+                val routes = listOf(false, true).let { if (round % 2 == 0) it else it.reversed() }
                 // Reuse one signed stream for each comparison. Re-resolving per sample
                 // adds API throttling and changes the CDN URL between candidates.
                 val stream = try {
-                    SoundCloudNativeResolver.resolveStreamUrl(context, hls, track.trackAuth, route.proxyUrl, SoundCloudRequestPriority.BACKGROUND)
+                    SoundCloudNativeResolver.resolveStreamUrl(context, hls, track.trackAuth, proxyUrl, SoundCloudRequestPriority.BACKGROUND)
                 } catch (e: java.io.IOException) {
                     failures++
                     Log.w("SCHlsBench", "round=$round track=$trackIndex stage=resolve failed=${e.javaClass.simpleName}")
@@ -64,7 +65,7 @@ class SoundCloudHlsDeviceBenchmark {
                     val start = System.nanoTime()
                     try {
                         val duration = SoundCloudNativeDownloader.downloadHlsStream(
-                            proxyUrl = if (direct) null else route.proxyUrl,
+                            proxyUrl = if (direct) null else proxyUrl,
                             playlistUrl = stream, outputFile = temp, trackId = "benchmark", onProgress = {},
                             parallelismOverride = limit, preferConfigured = !direct,
                         )

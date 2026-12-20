@@ -11,17 +11,18 @@ internal object HlsManifestPolicy {
         val keys = lines.filter { it.startsWith("#EXT-X-KEY:") }
         val encrypted = keys.map { line -> line.substringAfter(':').split(',').map { it.trim() } }
             .filter { "METHOD=NONE" !in it }
+        var identityAes = false
         if (encrypted.isNotEmpty()) {
-            val identityAes = encrypted.all { fields ->
+            identityAes = encrypted.all { fields ->
                 "METHOD=AES-128" in fields && fields.none {
                     it.startsWith("KEYFORMAT=") && it != "KEYFORMAT=\"identity\""
                 }
             }
-            return if (identityAes) "AES128_IDENTITY" else "ENCRYPTED"
+            if (!identityAes) return "ENCRYPTED"
         }
         if (lines.any { it.startsWith("#EXT-X-DISCONTINUITY") }) return "DISCONTINUITY"
         if (lines.any { it.startsWith("#EXT-X-MAP:") && it.contains("BYTERANGE", true) }) return "MAP_RANGE"
         if (lines.count { it.startsWith("#EXT-X-MAP:") } > 1) return "MULTIPLE_MAPS"
-        return null
+        return if (identityAes) "AES128_IDENTITY" else null
     }
 }

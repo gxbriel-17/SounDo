@@ -28,6 +28,32 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class SoundCloudNativeDownloaderTest {
 
+    @Test fun `identity encrypted segments are decrypted in order`() = runBlocking {
+        val key = ByteArray(16) { it.toByte() }
+        val manifest = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:42\n" +
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n" +
+            "#EXTINF:1,\na.m4s\n#EXTINF:1,\nb.m4s\n#EXT-X-ENDLIST"
+        val client = clientWithHandler { url ->
+            when {
+                url.endsWith("playlist.m3u8") -> textResponse(url, 200, manifest)
+                url.endsWith("/key") -> bytesResponse(url, 200, key)
+                else -> {
+                    val sequence = if (url.endsWith("a.m4s")) 42L else 43L
+                    val spec = HlsIdentityEncryption.SegmentKey("key", null, sequence)
+                    val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+                    cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"),
+                        javax.crypto.spec.IvParameterSpec(spec.iv()))
+                    bytesResponse(url, 200, cipher.doFinal("SEG-$sequence;".toByteArray()))
+                }
+            }
+        }
+        val output = File(tempDir, "encrypted.m4a")
+        val duration = SoundCloudNativeDownloader.downloadHlsStream(null, "https://encrypted.test/playlist.m3u8",
+            output, "encrypted", {}, directClientOverride = client)
+        assertEquals(2000L, duration)
+        assertEquals("SEG-42;SEG-43;", output.readText())
+    }
+
     @Test fun `a transient proxy failure retries only its segment`() = runBlocking {
         val calls = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
         val manifest = buildManifest(4, withInit = false)

@@ -148,7 +148,7 @@ object SoundCloudNativeDownloader {
                 transcoding = candidate
                 break
             } catch (e: IOException) {
-                if (index == candidates.lastIndex || !HlsSegmentRetry.isTransient(e)) throw e
+                if (index == candidates.lastIndex || !HlsSegmentRetry.canUseAlternate(e)) throw e
                 AppLogger.w(TAG, "SC_NATIVE_ALTERNATE_STREAM failure=${e.javaClass.simpleName}")
             }
         }
@@ -336,9 +336,9 @@ object SoundCloudNativeDownloader {
 
         // Only concatenate simple, complete VOD media playlists. Never log manifest URLs.
         val manifestProblem = HlsManifestPolicy.unsupportedReason(playlistContent)
-        if (manifestProblem != null) {
+        if (manifestProblem != null && manifestProblem != "AES128_IDENTITY") {
             AppLogger.w(TAG, "SC_HLS_MANIFEST_REJECTED reason=$manifestProblem")
-            throw IOException("Unsupported or incomplete HLS media playlist: $manifestProblem")
+            throw UnsupportedHlsPlaylistException(manifestProblem)
         }
 
         // 2. Extract the fMP4 initialization segment, media segment URLs, and total segment duration.
@@ -374,6 +374,31 @@ object SoundCloudNativeDownloader {
         if (segmentUrls.isEmpty() || !totalExtinfSeconds.isFinite() || totalExtinfSeconds <= 0.0 ||
             playlistContent.lineSequence().count { it.trim().startsWith("#EXTINF:") } != segmentUrls.size) {
             throw IOException("No segments found in HLS playlist")
+        }
+
+        val encryption = HlsIdentityEncryption.parse(playlistContent)
+        if (encryption.media.size != segmentUrls.size) throw IOException("Invalid HLS key alignment")
+        val keyBytes = mutableMapOf<String, ByteArray>()
+        for (spec in listOfNotNull(encryption.init) + encryption.media.filterNotNull()) {
+            if (keyBytes.containsKey(spec.uri)) continue
+            val keyUrl = try {
+                java.net.URI(playlistUrl).resolve(spec.uri).toString()
+            } catch (e: IllegalArgumentException) {
+                throw IOException("Invalid HLS key URI", e)
+            }
+            val request = Request.Builder().url(keyUrl).header("User-Agent", USER_AGENT)
+                .header("Referer", "https://soundcloud.com/").build()
+            keyBytes[spec.uri] = executeWithDirectFastPath(
+                url = keyUrl, directClient = directClient, proxyClient = proxyClient, forceProxy = preferConfigured
+            ) { client, _ ->
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS key fetch failed")
+                    val source = response.body?.source() ?: throw IOException("Missing HLS key")
+                    val key = source.readByteArray(16)
+                    if (!source.exhausted()) throw IOException("Invalid HLS key length")
+                    key
+                }
+            }
         }
 
         val parsedDurationMs = (totalExtinfSeconds * 1000.0).toLong()
@@ -458,12 +483,16 @@ object SoundCloudNativeDownloader {
                                     if (delta > 0) emitProgress()
                                 },
                             )
+                            val spec = if (hasInit && index == 0) encryption.init
+                                else encryption.media[index - if (hasInit) 1 else 0]
+                            val clearBytes = if (spec == null) bytes else
+                                HlsIdentityEncryption.decrypt(bytes, keyBytes.getValue(spec.uri), spec)
                             segmentDurationsMs.add(System.currentTimeMillis() - segStartMs)
                             if (!hasInit || index != 0) completedBytes.addAndGet(bytes.size.toLong())
                             val mediaDone = if (hasInit && index == 0) completedMediaSegments.get()
                                 else completedMediaSegments.incrementAndGet()
                             writeLock.withLock {
-                                segmentBuffers[index] = bytes
+                                segmentBuffers[index] = clearBytes
                                 while (true) {
                                     val cursor = nextWriteIndex.get()
                                     if (cursor >= urls.size) break
