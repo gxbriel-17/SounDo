@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
  */
 object SoundCloudNativeDownloader {
     private const val TAG = "SCNativeDownloader"
+    private val mediaClients = LinkedHashMap<String, OkHttpClient>(4, 0.75f, true)
     private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     suspend fun downloadTrack(
@@ -329,6 +330,9 @@ object SoundCloudNativeDownloader {
         val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
         val requestTimeMs = java.util.concurrent.atomic.AtomicLong()
         val startMs = System.currentTimeMillis()
+        val startNanos = System.nanoTime()
+        val segmentClient = client.newBuilder().readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS).build()
         var totalBytesWritten = 0L
         try {
             FileOutputStream(outputFile).use { outputStream ->
@@ -344,7 +348,7 @@ object SoundCloudNativeDownloader {
                             .header("User-Agent", USER_AGENT)
                             .header("Referer", "https://soundcloud.com/")
                             .build()
-                        val call = client.newCall(request)
+                        val call = segmentClient.newCall(request)
                         val requestStart = System.nanoTime()
                         calls.add(call)
                         try {
@@ -386,11 +390,18 @@ object SoundCloudNativeDownloader {
                         totalBytesWritten += bytes.size
                         val mediaIndex = index - if (initSegmentUrl != null) 1 else 0
                         val percent = if (mediaIndex < 0) 0 else (((mediaIndex + 1) * 100) / segmentUrls.size).coerceIn(0, 99)
+                        val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000).coerceAtLeast(1)
+                        val completed = (mediaIndex + 1).coerceAtLeast(0)
+                        val speed = (totalBytesWritten * 1000L / elapsedMs).takeIf { completed > 0 && elapsedMs >= 500 }
+                        val eta = completed.takeIf { it >= 2 && elapsedMs >= 500 }
+                            ?.let { elapsedMs * (segmentUrls.size - it) / it / 1000L }
                         onProgress(
                             DownloadProgress(
                                 trackId = trackId,
                                 phase = DownloadPhase.DOWNLOADING,
                                 percent = percent,
+                                speedBytesPerSec = speed,
+                                etaSeconds = eta,
                                 downloadedBytes = totalBytesWritten,
                                 totalBytes = null,
                                 statusText = "Загрузка потока: $percent%",
@@ -406,7 +417,10 @@ object SoundCloudNativeDownloader {
         return parsedDurationMs
     }
 
+    @Synchronized
     private fun buildMediaHttpClient(proxyUrl: String?): OkHttpClient {
+        val key = proxyUrl.orEmpty()
+        mediaClients[key]?.let { return it }
         val builder = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -422,6 +436,14 @@ object SoundCloudNativeDownloader {
                 builder.proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port)))
             }
         }
-        return builder.build()
+        return builder.build().also { client ->
+            mediaClients[key] = client
+            if (mediaClients.size > 4) {
+                val eldest = mediaClients.entries.iterator()
+                val old = eldest.next().value
+                eldest.remove()
+                old.connectionPool.evictAll()
+            }
+        }
     }
 }
