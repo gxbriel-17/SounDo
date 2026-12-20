@@ -8,20 +8,23 @@ import com.gxbriel.soundo.library.SoundoDatabase
 import com.gxbriel.soundo.network.ActiveRoute
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.NetworkRetryPolicy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicLong
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 private data class ResolvedPlaylistEntries(
     val title: String,
@@ -32,8 +35,9 @@ private data class ResolvedPlaylistEntries(
 
 object PlaylistDownloadOrchestrator {
     private const val TAG = "SCPlaylistOrchestrator"
-    private const val PREFETCH_WINDOW = 1
-    private const val INITIAL_PREFETCH_WINDOW = 1
+    private const val TRACK_DOWNLOAD_CONCURRENCY = 2
+    private const val PREFETCH_WINDOW = 2
+    private const val INITIAL_PREFETCH_WINDOW = 2
     private const val PREFETCH_TIMEOUT_MS = 30_000L
     private const val CURRENT_PREFETCH_WAIT_MS = 1_000L
     private const val PREFETCH_CANCEL_TIMEOUT_MS = 250L
@@ -268,258 +272,300 @@ object PlaylistDownloadOrchestrator {
         }
         val saved = mutableListOf<DownloadResult>()
         var sessionRoute: ActiveRoute? = queue.route
+        val stateLock = Mutex()
+        val nextIndex = AtomicInteger(0)
+        val primaryActivePosition = AtomicInteger(-1)
+        val progressDispatcher = ConflatedProgressDispatcher(scope, onProgress)
 
-        for ((index, item) in mutableItems.withIndex()) {
-            val position = index + 1
-            skipController.begin(position)
-            while (isPaused && !isCancelled && !skipController.isRequested(position)) {
-                persistProgress(dao, sessionId, mutableItems, "PAUSED")
-                delay(300)
-            }
-            if (isPaused && isCancelled) isPaused = false
-            if (isCancelled) {
-                AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_CANCELLED_BREAK")
-                skipController.finish(position)
-                break
-            }
-            if (skipController.isRequested(position)) {
-                markTrackSkipped(dao, sessionId, mutableItems, index, onQueueUpdate)
-                skipController.finish(position)
-                continue
-            }
-            val route = prefetchSessionRoute ?: sessionRoute
-            var nextPrefetchStarted = false
+        try {
+            coroutineScope {
+                repeat(TRACK_DOWNLOAD_CONCURRENCY) {
+                    launch(Dispatchers.IO) {
+                        while (true) {
+                            while (isPaused && !isCancelled) {
+                                stateLock.withLock {
+                                    persistProgress(dao, sessionId, mutableItems, "PAUSED")
+                                }
+                                delay(300)
+                            }
+                            if (isPaused && isCancelled) isPaused = false
+                            if (isCancelled) {
+                                AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_CANCELLED_BREAK")
+                                break
+                            }
 
-            // Check if already completed in DB
-            if (item.downloadState == TrackQueueState.COMPLETED ||
-                item.downloadState == TrackQueueState.SKIPPED ||
-                item.downloadState == TrackQueueState.SKIPPED_EXISTS
-            ) {
-                AppLogger.i(TAG, "SC_PLAYLIST_ALREADY_COMPLETED position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
-                skipController.finish(position)
-                continue
-            }
+                            val index = nextIndex.getAndIncrement()
+                            if (index >= mutableItems.size) break
+                            val item = stateLock.withLock { mutableItems[index] }
+                            val position = index + 1
+                            skipController.begin(position)
 
-            // Per-track storage check
-            val currentFree = StorageManager.getAvailableStorageBytes(context)
-            if (skipController.isRequested(position)) {
-                markTrackSkipped(dao, sessionId, mutableItems, index, onQueueUpdate)
-                skipController.finish(position)
-                continue
-            }
-            if (currentFree < MIN_FREE_SPACE_BYTES) {
-                val err = "Недостаточно свободного места на устройстве"
-                val failedItem = mutableItems[index].copy(downloadState = TrackQueueState.FAILED, error = err)
-                updateItem(mutableItems, index, failedItem, onQueueUpdate)
-                dao.updatePlaylistTaskState(sessionId, position, "FAILED", err, null, null, System.currentTimeMillis())
-                persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
-                skipController.finish(position)
-                continue
-            }
+                            if (skipController.isRequested(position)) {
+                                stateLock.withLock {
+                                    markTrackSkipped(dao, sessionId, mutableItems, index, onQueueUpdate)
+                                }
+                                skipController.finish(position)
+                                continue
+                            }
 
-            val progressDispatcher = ConflatedProgressDispatcher(scope, onProgress)
-            var progressClosed = false
-            suspend fun flushProgress() {
-                if (!progressClosed) {
-                    progressClosed = true
-                    withContext(NonCancellable) { progressDispatcher.closeAndJoin() }
-                }
-            }
-            try {
-                val existing = LibraryRepository.findDownloadedResultBySource(
-                    context = context,
-                    sourceUrl = item.url,
-                    includeMediaStoreFallback = false,
-                    expectedDurationMs = (item.durationSeconds ?: 0).toLong() * 1000L,
-                )
-                if (skipController.isRequested(position)) {
-                    throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                }
-                AppLogger.i(TAG, "SC_DUPLICATE_CHECK id=${item.url} exists=${existing != null}")
-                if (existing != null) {
-                    val skippedItem = mutableItems[index].copy(
-                        downloadState = TrackQueueState.SKIPPED_EXISTS,
-                        metadataState = TrackQueueState.READY_METADATA,
-                        error = "Already exists"
-                    )
-                    updateItem(mutableItems, index, skippedItem, onQueueUpdate)
-                    dao.updatePlaylistTaskState(sessionId, position, "SKIPPED_EXISTS", "Already exists", existing.uri.toString(), existing.bytes, System.currentTimeMillis())
-                    persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
-                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
-                    AppLogger.i(TAG, "SC_DUPLICATE_SKIPPED position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
-                    continue
-                }
-                AppLogger.i(TAG, "SC_DUPLICATE_MISS position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
+                            val route = stateLock.withLock { prefetchSessionRoute ?: sessionRoute }
+                            var nextPrefetchStarted = false
 
-                updateItem(mutableItems, index, item.copy(downloadState = TrackQueueState.DOWNLOADING), onQueueUpdate)
-                dao.updatePlaylistTaskState(sessionId, position, "DOWNLOADING", null, null, null, System.currentTimeMillis())
-                progressDispatcher.emit(DownloadProgress(trackId = item.url, phase = DownloadPhase.PREPARING, statusText = "$position/${mutableItems.size}"))
+                            // Check if already completed in DB
+                            if (item.downloadState == TrackQueueState.COMPLETED ||
+                                item.downloadState == TrackQueueState.SKIPPED ||
+                                item.downloadState == TrackQueueState.SKIPPED_EXISTS
+                            ) {
+                                AppLogger.i(TAG, "SC_PLAYLIST_ALREADY_COMPLETED position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
+                                skipController.finish(position)
+                                continue
+                            }
 
-                val requestedRoute = sessionRouteOrFallback(context, route ?: NetworkRouteManager.activateRouteForDownload(context))
-                AppLogger.i(
-                    TAG,
-                    "SC_TRACK_RESOLVE_ROUTE host=${DownloadDiagnostics.safeHost(item.url)} route=${DownloadDiagnostics.safeLabel(requestedRoute.strategyId)} proxyConfigured=${!requestedRoute.proxyUrl.isNullOrBlank()}"
-                )
-                AppLogger.i(
-                    TAG,
-                    "SC_PIPELINE_TRACK_RESOLVE_START host=${DownloadDiagnostics.safeHost(item.url)} resolver=MusicProvider route=${DownloadDiagnostics.safeLabel(requestedRoute.strategyId)} proxyConfigured=${!requestedRoute.proxyUrl.isNullOrBlank()}"
-                )
-                val resolved = executeWithRetry(item.url) {
-                    if (skipController.isRequested(position)) {
-                        throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                    }
-                    metadataFor(
-                        context,
-                        mutableItems[index],
-                        requestedRoute.strategyId,
-                        requestedRoute.proxyUrl,
-                        generation,
-                    )
-                }
-                val downloadRoute = resolved.route
-                // Keep the known playlist duration as a lower bound for validation.
-                val metadata = resolved.metadata.copy(
-                    durationSeconds = maxOf(resolved.metadata.durationSeconds, item.durationSeconds ?: 0),
-                )
-                AppLogger.i(TAG, "SC_TRACK_RESOLVED position=$position metadataReady=true")
-                if (skipController.isRequested(position)) {
-                    throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                }
+                            // Per-track storage check
+                            val currentFree = StorageManager.getAvailableStorageBytes(context)
+                            if (skipController.isRequested(position)) {
+                                stateLock.withLock {
+                                    markTrackSkipped(dao, sessionId, mutableItems, index, onQueueUpdate)
+                                }
+                                skipController.finish(position)
+                                continue
+                            }
+                            if (currentFree < MIN_FREE_SPACE_BYTES) {
+                                val err = "Недостаточно свободного места на устройстве"
+                                stateLock.withLock {
+                                    val failedItem = mutableItems[index].copy(downloadState = TrackQueueState.FAILED, error = err)
+                                    updateItem(mutableItems, index, failedItem, onQueueUpdate)
+                                    dao.updatePlaylistTaskState(sessionId, position, "FAILED", err, null, null, System.currentTimeMillis())
+                                    persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                }
+                                skipController.finish(position)
+                                continue
+                            }
 
-                val duplicate = LibraryRepository.findDownloadedResult(context, metadata)
-                if (skipController.isRequested(position)) {
-                    throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                }
-                if (duplicate != null) {
-                    val skippedItem = mutableItems[index].copy(
-                        downloadState = TrackQueueState.SKIPPED_EXISTS,
-                        metadataState = TrackQueueState.READY_METADATA,
-                        metadata = metadata,
-                        error = "Already exists"
-                    )
-                    updateItem(mutableItems, index, skippedItem, onQueueUpdate)
-                    dao.updatePlaylistTaskState(sessionId, position, "SKIPPED_EXISTS", "Already exists", duplicate.uri.toString(), duplicate.bytes, System.currentTimeMillis())
-                    persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
-                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS position=$position")
-                    continue
-                }
-
-                updateItem(mutableItems, index, mutableItems[index].copy(metadata = metadata, metadataState = TrackQueueState.READY_METADATA), onQueueUpdate)
-                AppLogger.i(TAG, "SC_DOWNLOAD_ROUTE route=${DownloadDiagnostics.safeLabel(downloadRoute.strategyId)} proxyConfigured=${!downloadRoute.proxyUrl.isNullOrBlank()}")
-                AppLogger.i(TAG, "SC_DOWNLOAD_START position=$position url_present=${!metadata.webpageUrl.isNullOrBlank() || !metadata.normalizedUrl.isNullOrBlank()}")
-                AppLogger.i(
-                    TAG,
-                    "SC_PIPELINE_STREAM_START formats=${metadata.formats.size}"
-                )
-                AppLogger.i(
-                    TAG,
-                    "SC_PIPELINE_DOWNLOAD_START route=${DownloadDiagnostics.safeLabel(downloadRoute.strategyId)} proxyConfigured=${!downloadRoute.proxyUrl.isNullOrBlank()}"
-                )
-
-                // Start metadata prefetch for upcoming tracks immediately while resolving & downloading current track
-                if (!nextPrefetchStarted) {
-                    nextPrefetchStarted = true
-                    prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, generation, onPrefetchMetadata)
-                }
-
-                // JIT stream resolve with priority BACKGROUND through governor
-                val result = executeWithRetry(metadata.id) {
-                    if (skipController.isRequested(position)) {
-                        throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                    }
-                    SoundCloudDownloadEngine.executeDownload(
-                        context = context,
-                        metadata = metadata,
-                        proxyUrl = downloadRoute.proxyUrl,
-                        priority = SoundCloudRequestPriority.BACKGROUND,
-                    ) { progress ->
-                        if (isCancelled) {
-                            throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                        }
-                        if (skipController.isRequested(position)) {
-                            throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                        }
-                        AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS position=$position percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
-                        progressDispatcher.emit(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}"))
-                    }
-                }
-                flushProgress()
-                saved += result
-                sessionRoute = downloadRoute
-                updatePrefetchSessionRoute(generation, downloadRoute)
-                updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.COMPLETED, metadata = metadata), onQueueUpdate)
-                LibraryRepository.rememberSavedAudioAsync(context, result, metadata.thumbnailUrl, metadata.webpageUrl ?: metadata.originalUrl)
-                
-                // Update task and session in DB
-                dao.updatePlaylistTaskState(sessionId, position, "COMPLETED", null, result.uri.toString(), result.bytes, System.currentTimeMillis())
-                persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
-
-                AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS position=$position")
-                AppLogger.i(TAG, "SC_PIPELINE_STREAM_READY download_url_present=${!metadata.webpageUrl.isNullOrBlank() || !metadata.normalizedUrl.isNullOrBlank()}")
-                AppLogger.i(TAG, "SC_PIPELINE_DOWNLOAD_RESULT SUCCESS reason=none")
-            } catch (t: Throwable) {
-                flushProgress()
-                if (skipController.isRequested(position)) {
-                    markTrackSkipped(dao, sessionId, mutableItems, index, onQueueUpdate)
-                    continue
-                }
-                if (t is CancellationException) {
-                    mutableItems[index] = mutableItems[index].copy(
-                        downloadState = TrackQueueState.WAITING,
-                        error = null,
-                    )
-                    runCatching { onQueueUpdate(mutableItems.toList()) }
-                        .onFailure { callbackError ->
-                            if (callbackError !== t) t.addSuppressed(callbackError)
-                        }
-                    try {
-                        persistPlaylistCancellationState(
-                            persistTask = {
-                                dao.updatePlaylistTaskState(
-                                    sessionId,
-                                    position,
-                                    "QUEUED",
-                                    null,
-                                    null,
-                                    null,
-                                    System.currentTimeMillis(),
+                            try {
+                                val existing = LibraryRepository.findDownloadedResultBySource(
+                                    context = context,
+                                    sourceUrl = item.url,
+                                    includeMediaStoreFallback = false,
+                                    expectedDurationMs = (item.durationSeconds ?: 0).toLong() * 1000L,
                                 )
-                            },
-                            persistSession = {
-                                persistProgress(dao, sessionId, mutableItems, "PAUSED")
-                            },
-                        )
-                    } catch (persistenceError: Throwable) {
-                        if (persistenceError !== t) t.addSuppressed(persistenceError)
-                        AppLogger.e(TAG, "SC_PLAYLIST_CANCEL_PERSIST_FAILED position=$position")
+                                if (skipController.isRequested(position)) {
+                                    throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                                }
+                                AppLogger.i(TAG, "SC_DUPLICATE_CHECK id=${item.url} exists=${existing != null}")
+                                if (existing != null) {
+                                    stateLock.withLock {
+                                        val skippedItem = mutableItems[index].copy(
+                                            downloadState = TrackQueueState.SKIPPED_EXISTS,
+                                            metadataState = TrackQueueState.READY_METADATA,
+                                            error = "Already exists"
+                                        )
+                                        updateItem(mutableItems, index, skippedItem, onQueueUpdate)
+                                        dao.updatePlaylistTaskState(sessionId, position, "SKIPPED_EXISTS", "Already exists", existing.uri.toString(), existing.bytes, System.currentTimeMillis())
+                                        persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                    }
+                                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
+                                    AppLogger.i(TAG, "SC_DUPLICATE_SKIPPED position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
+                                    continue
+                                }
+                                AppLogger.i(TAG, "SC_DUPLICATE_MISS position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
+
+                                stateLock.withLock {
+                                    updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.DOWNLOADING), onQueueUpdate)
+                                    dao.updatePlaylistTaskState(sessionId, position, "DOWNLOADING", null, null, null, System.currentTimeMillis())
+                                }
+                                primaryActivePosition.compareAndSet(-1, position)
+                                if (primaryActivePosition.get() == position) {
+                                    progressDispatcher.emit(DownloadProgress(trackId = item.url, phase = DownloadPhase.PREPARING, statusText = "$position/${mutableItems.size}"))
+                                }
+
+                                val requestedRoute = sessionRouteOrFallback(context, route ?: NetworkRouteManager.activateRouteForDownload(context))
+                                AppLogger.i(
+                                    TAG,
+                                    "SC_TRACK_RESOLVE_ROUTE host=${DownloadDiagnostics.safeHost(item.url)} route=${DownloadDiagnostics.safeLabel(requestedRoute.strategyId)} proxyConfigured=${!requestedRoute.proxyUrl.isNullOrBlank()}"
+                                )
+                                AppLogger.i(
+                                    TAG,
+                                    "SC_PIPELINE_TRACK_RESOLVE_START host=${DownloadDiagnostics.safeHost(item.url)} resolver=MusicProvider route=${DownloadDiagnostics.safeLabel(requestedRoute.strategyId)} proxyConfigured=${!requestedRoute.proxyUrl.isNullOrBlank()}"
+                                )
+                                val resolved = executeWithRetry(item.url) {
+                                    if (skipController.isRequested(position)) {
+                                        throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                                    }
+                                    metadataFor(
+                                        context,
+                                        item,
+                                        requestedRoute.strategyId,
+                                        requestedRoute.proxyUrl,
+                                        generation,
+                                    )
+                                }
+                                val downloadRoute = resolved.route
+                                // Keep the known playlist duration as a lower bound for validation.
+                                val metadata = resolved.metadata.copy(
+                                    durationSeconds = maxOf(resolved.metadata.durationSeconds, item.durationSeconds ?: 0),
+                                )
+                                AppLogger.i(TAG, "SC_TRACK_RESOLVED position=$position metadataReady=true")
+                                if (skipController.isRequested(position)) {
+                                    throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                                }
+
+                                val duplicate = LibraryRepository.findDownloadedResult(context, metadata)
+                                if (skipController.isRequested(position)) {
+                                    throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                                }
+                                if (duplicate != null) {
+                                    stateLock.withLock {
+                                        val skippedItem = mutableItems[index].copy(
+                                            downloadState = TrackQueueState.SKIPPED_EXISTS,
+                                            metadataState = TrackQueueState.READY_METADATA,
+                                            metadata = metadata,
+                                            error = "Already exists"
+                                        )
+                                        updateItem(mutableItems, index, skippedItem, onQueueUpdate)
+                                        dao.updatePlaylistTaskState(sessionId, position, "SKIPPED_EXISTS", "Already exists", duplicate.uri.toString(), duplicate.bytes, System.currentTimeMillis())
+                                        persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                    }
+                                    AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS position=$position")
+                                    continue
+                                }
+
+                                stateLock.withLock {
+                                    updateItem(mutableItems, index, mutableItems[index].copy(metadata = metadata, metadataState = TrackQueueState.READY_METADATA), onQueueUpdate)
+                                }
+                                AppLogger.i(TAG, "SC_DOWNLOAD_ROUTE route=${DownloadDiagnostics.safeLabel(downloadRoute.strategyId)} proxyConfigured=${!downloadRoute.proxyUrl.isNullOrBlank()}")
+                                AppLogger.i(TAG, "SC_DOWNLOAD_START position=$position url_present=${!metadata.webpageUrl.isNullOrBlank() || !metadata.normalizedUrl.isNullOrBlank()}")
+                                AppLogger.i(
+                                    TAG,
+                                    "SC_PIPELINE_STREAM_START formats=${metadata.formats.size}"
+                                )
+                                AppLogger.i(
+                                    TAG,
+                                    "SC_PIPELINE_DOWNLOAD_START route=${DownloadDiagnostics.safeLabel(downloadRoute.strategyId)} proxyConfigured=${!downloadRoute.proxyUrl.isNullOrBlank()}"
+                                )
+
+                                // Start metadata prefetch for upcoming tracks immediately while resolving & downloading current track
+                                if (!nextPrefetchStarted) {
+                                    nextPrefetchStarted = true
+                                    prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, generation, onPrefetchMetadata)
+                                }
+
+                                // JIT stream resolve with priority BACKGROUND through governor
+                                val result = executeWithRetry(metadata.id) {
+                                    if (skipController.isRequested(position)) {
+                                        throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                                    }
+                                    SoundCloudDownloadEngine.executeDownload(
+                                        context = context,
+                                        metadata = metadata,
+                                        proxyUrl = downloadRoute.proxyUrl,
+                                        priority = SoundCloudRequestPriority.BACKGROUND,
+                                    ) { progress ->
+                                        if (isCancelled) {
+                                            throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                                        }
+                                        if (skipController.isRequested(position)) {
+                                            throw SoundCloudException(SoundCloudError.DownloadCancelled())
+                                        }
+                                        AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS position=$position percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
+                                        primaryActivePosition.compareAndSet(-1, position)
+                                        if (primaryActivePosition.get() == position) {
+                                            progressDispatcher.emit(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}"))
+                                        }
+                                    }
+                                }
+                                stateLock.withLock {
+                                    saved += result
+                                    sessionRoute = downloadRoute
+                                    updatePrefetchSessionRoute(generation, downloadRoute)
+                                    updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.COMPLETED, metadata = metadata), onQueueUpdate)
+                                    LibraryRepository.rememberSavedAudioAsync(context, result, metadata.thumbnailUrl, metadata.webpageUrl ?: metadata.originalUrl)
+                                    dao.updatePlaylistTaskState(sessionId, position, "COMPLETED", null, result.uri.toString(), result.bytes, System.currentTimeMillis())
+                                    persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                }
+
+                                AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS position=$position")
+                                AppLogger.i(TAG, "SC_PIPELINE_STREAM_READY download_url_present=${!metadata.webpageUrl.isNullOrBlank() || !metadata.normalizedUrl.isNullOrBlank()}")
+                                AppLogger.i(TAG, "SC_PIPELINE_DOWNLOAD_RESULT SUCCESS reason=none")
+                            } catch (t: Throwable) {
+                                if (skipController.isRequested(position)) {
+                                    stateLock.withLock {
+                                        markTrackSkipped(dao, sessionId, mutableItems, index, onQueueUpdate)
+                                    }
+                                    continue
+                                }
+                                if (t is CancellationException) {
+                                    stateLock.withLock {
+                                        mutableItems[index] = mutableItems[index].copy(
+                                            downloadState = TrackQueueState.WAITING,
+                                            error = null,
+                                        )
+                                        runCatching { onQueueUpdate(mutableItems.toList()) }
+                                            .onFailure { callbackError ->
+                                                if (callbackError !== t) t.addSuppressed(callbackError)
+                                            }
+                                    }
+                                    try {
+                                        persistPlaylistCancellationState(
+                                            persistTask = {
+                                                dao.updatePlaylistTaskState(
+                                                    sessionId,
+                                                    position,
+                                                    "QUEUED",
+                                                    null,
+                                                    null,
+                                                    null,
+                                                    System.currentTimeMillis(),
+                                                )
+                                            },
+                                            persistSession = {
+                                                stateLock.withLock {
+                                                    persistProgress(dao, sessionId, mutableItems, "PAUSED")
+                                                }
+                                            },
+                                        )
+                                    } catch (persistenceError: Throwable) {
+                                        if (persistenceError !== t) t.addSuppressed(persistenceError)
+                                        AppLogger.e(TAG, "SC_PLAYLIST_CANCEL_PERSIST_FAILED position=$position")
+                                    }
+                                    throw t
+                                }
+                                if (isCancelled) {
+                                    stateLock.withLock {
+                                        val queuedItem = mutableItems[index].copy(downloadState = TrackQueueState.WAITING)
+                                        updateItem(mutableItems, index, queuedItem, onQueueUpdate)
+                                        dao.updatePlaylistTaskState(sessionId, position, "QUEUED", null, null, null, System.currentTimeMillis())
+                                    }
+                                    AppLogger.i(TAG, "SC_DOWNLOAD_CANCELLED position=$position")
+                                    break
+                                }
+                                if (isPaused && t !is CancellationException) {
+                                    stateLock.withLock {
+                                        val pausedItem = mutableItems[index].copy(downloadState = TrackQueueState.WAITING, error = null)
+                                        updateItem(mutableItems, index, pausedItem, onQueueUpdate)
+                                        dao.updatePlaylistTaskState(sessionId, position, "QUEUED", null, null, null, System.currentTimeMillis())
+                                        persistProgress(dao, sessionId, mutableItems, "PAUSED")
+                                    }
+                                    continue
+                                }
+                                val downloadError = mapDownloadError(t)
+                                stateLock.withLock {
+                                    updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.FAILED, error = downloadError.message), onQueueUpdate)
+                                    dao.updatePlaylistTaskState(sessionId, position, "FAILED", downloadError.message, null, null, System.currentTimeMillis())
+                                    persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                }
+                                AppLogger.w(TAG, "SC_DOWNLOAD_FAILED position=$position reason=${downloadError.code} failure=${DownloadDiagnostics.failureSummary(t)}")
+                                AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED reason=${downloadError.code}")
+                            } finally {
+                                primaryActivePosition.compareAndSet(position, -1)
+                                skipController.finish(position)
+                            }
+                        }
                     }
-                    throw t
                 }
-                if (isCancelled) {
-                    val queuedItem = mutableItems[index].copy(downloadState = TrackQueueState.WAITING)
-                    updateItem(mutableItems, index, queuedItem, onQueueUpdate)
-                    dao.updatePlaylistTaskState(sessionId, position, "QUEUED", null, null, null, System.currentTimeMillis())
-                    AppLogger.i(TAG, "SC_DOWNLOAD_CANCELLED position=$position")
-                    break
-                }
-                if (isPaused && t !is CancellationException) {
-                    val pausedItem = mutableItems[index].copy(downloadState = TrackQueueState.WAITING, error = null)
-                    updateItem(mutableItems, index, pausedItem, onQueueUpdate)
-                    dao.updatePlaylistTaskState(sessionId, position, "QUEUED", null, null, null, System.currentTimeMillis())
-                    persistProgress(dao, sessionId, mutableItems, "PAUSED")
-                    continue
-                }
-                if (t is CancellationException) throw t
-                val downloadError = mapDownloadError(t)
-                updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.FAILED, error = downloadError.message), onQueueUpdate)
-                dao.updatePlaylistTaskState(sessionId, position, "FAILED", downloadError.message, null, null, System.currentTimeMillis())
-                persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
-                AppLogger.w(TAG, "SC_DOWNLOAD_FAILED position=$position reason=${downloadError.code} failure=${DownloadDiagnostics.failureSummary(t)}")
-                AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED reason=${downloadError.code}")
-            } finally {
-                flushProgress()
-                skipController.finish(position)
             }
+        } finally {
+            withContext(NonCancellable) { progressDispatcher.closeAndJoin() }
         }
 
         val finalStatus = PlaylistSessionRecovery.statusAfterRun(mutableItems)
