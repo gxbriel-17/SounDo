@@ -4,6 +4,14 @@ package com.gxbriel.soundo.backend
 internal class DirectCdnCooldown(private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private data class Failure(val untilMs: Long, val count: Int)
     private val failures = LinkedHashMap<String, Failure>(16, 0.75f, true)
+    private var network: String? = null
+
+    @Synchronized fun networkChanged(identity: String?) {
+        if (network != identity) {
+            failures.clear()
+            network = identity
+        }
+    }
 
     @Synchronized fun available(host: String): Boolean = (failures[host]?.untilMs ?: Long.MIN_VALUE) <= nowMs()
 

@@ -28,5 +28,8 @@ class DirectCdnCooldownTest {
         cooldown.failed("cdn")
         now = 360_000
         assertTrue(cooldown.available("cdn"))
+        cooldown.failed("cdn")
+        cooldown.networkChanged("wifi")
+        assertTrue(cooldown.available("cdn"))
     }
 }

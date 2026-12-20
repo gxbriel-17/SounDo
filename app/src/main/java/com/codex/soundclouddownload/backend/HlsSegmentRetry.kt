@@ -19,12 +19,13 @@ internal object HlsSegmentRetry {
                 listOf("REFUSED_STREAM", "CANCEL", "INTERNAL_ERROR").any { failure.message?.contains(it) == true })
     }
 
-    fun <T> execute(wait: () -> Unit = { Thread.sleep(250) }, fetch: () -> T): T {
+    fun <T> execute(wait: () -> Unit = { Thread.sleep(250) }, onRetry: () -> Unit = {}, fetch: () -> T): T {
         return try {
             fetch()
         } catch (failure: IOException) {
             val retryable = isTransient(failure)
             if (!retryable || Thread.currentThread().isInterrupted || SoundCloudDownloadEngine.isCancelled()) throw failure
+            onRetry()
             wait()
             if (Thread.currentThread().isInterrupted || SoundCloudDownloadEngine.isCancelled()) {
                 throw InterruptedException("HLS download cancelled")

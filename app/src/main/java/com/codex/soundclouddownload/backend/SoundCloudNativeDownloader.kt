@@ -26,6 +26,7 @@ object SoundCloudNativeDownloader {
     private val mediaClients = LinkedHashMap<String, OkHttpClient>(4, 0.75f, true)
     private val hlsControllers = java.util.WeakHashMap<OkHttpClient, HlsConcurrencyController>()
     private val directCdnCooldown = DirectCdnCooldown()
+    private val segmentBudget = HlsRequestBudget(8)
 
     private fun directAvailable(host: String): Boolean = directCdnCooldown.available(host)
 
@@ -53,6 +54,8 @@ object SoundCloudNativeDownloader {
         priority: SoundCloudRequestPriority = SoundCloudRequestPriority.INTERACTIVE,
         onProgress: (DownloadProgress) -> Unit
     ): DownloadResult = withContext(Dispatchers.IO) {
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        directCdnCooldown.networkChanged(connectivity?.activeNetwork?.toString())
         val downloadStartMs = System.currentTimeMillis()
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.PREPARING, percent = 0, statusText = "Подготовка аудиопотока..."))
 
@@ -113,7 +116,7 @@ object SoundCloudNativeDownloader {
         val isHls = transcoding.format.protocol.equals("hls", ignoreCase = true) || finalStreamUrl.contains(".m3u8")
 
         AppLogger.i(TAG, "SC_MEDIA_DOWNLOAD_START isHls=$isHls host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)}")
-        onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.DOWNLOADING, percent = 0, statusText = "Загрузка аудиопотока..."))
+        onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.PREPARING, statusText = "Подключение к аудиопотоку..."))
 
         val hlsDurationMs = if (isHls) {
             downloadHlsStream(
@@ -187,6 +190,7 @@ object SoundCloudNativeDownloader {
         val fileName = "$displayArtist - ${metadata.title}.$actualExt"
         currentCoroutineContext().ensureActive()
         val finalDurationMs = if (effectiveDurationMs > 0L) effectiveDurationMs else (metadata.durationSeconds.toLong() * 1000L).takeIf { it > 0L }
+        val saveStart = System.nanoTime()
         val saveResult = StorageManager.saveAudioFileAtomic(
             context = context,
             sourceFile = tempFile,
@@ -197,6 +201,7 @@ object SoundCloudNativeDownloader {
             durationMs = finalDurationMs,
             sourceTrackId = metadata.id,
         ).toDownloadResult(trackId = metadata.id)
+        AppLogger.i(TAG, "SC_MEDIA_PERSIST elapsedMs=${(System.nanoTime() - saveStart) / 1_000_000}")
 
         tempFile.delete()
         AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS saved=true")
@@ -232,6 +237,7 @@ object SoundCloudNativeDownloader {
         if (response.code != 200) throw IOException("Incomplete media response: HTTP ${response.code}")
         val body = response.body ?: throw IOException("Empty media response body")
         val totalBytes = body.contentLength().takeIf { it > 0L }
+        onProgress(DownloadProgress(trackId = trackId, phase = DownloadPhase.DOWNLOADING, percent = 0, totalBytes = totalBytes, statusText = "Загрузка аудиопотока..."))
 
         body.byteStream().use { inputStream ->
             FileOutputStream(outputFile).use { outputStream ->
@@ -284,7 +290,9 @@ object SoundCloudNativeDownloader {
         playlistUrl: String,
         outputFile: File,
         trackId: String,
-        onProgress: (DownloadProgress) -> Unit
+        onProgress: (DownloadProgress) -> Unit,
+        parallelismOverride: Int? = null,
+        preferDirect: Boolean = true,
     ): Long {
         // 1. Fetch .m3u8 playlist
         val playlistRequest = Request.Builder()
@@ -296,15 +304,21 @@ object SoundCloudNativeDownloader {
         val host = DownloadDiagnostics.safeHost(playlistUrl)
         fun readManifest(route: OkHttpClient, retry: Boolean = true): String {
             val fetch = {
+            val started = System.nanoTime()
+            try {
             route.newBuilder().readTimeout(if (retry) 8 else 5, TimeUnit.SECONDS).callTimeout(if (retry) 12 else 8, TimeUnit.SECONDS)
                 .build().newCall(playlistRequest).execute().use { response ->
+                AppLogger.i(TAG, "SC_HLS_MANIFEST_HEADERS elapsedMs=${(System.nanoTime() - started) / 1_000_000} directProbe=${!retry} status=${response.code}")
                 if (!response.isSuccessful) throw HlsHttpException(response.code)
                 response.body?.string().orEmpty()
+            }
+            } finally {
+                AppLogger.i(TAG, "SC_HLS_MANIFEST_TOTAL elapsedMs=${(System.nanoTime() - started) / 1_000_000} directProbe=${!retry}")
             }
             }
             return if (retry) HlsSegmentRetry.execute(fetch = fetch) else fetch()
         }
-        var direct = !proxyUrl.isNullOrBlank() && directAvailable(host)
+        var direct = preferDirect && !proxyUrl.isNullOrBlank() && directAvailable(host)
         val playlistContent = if (direct) {
             try {
                 readManifest(directProbeClient(), retry = false)
@@ -367,6 +381,7 @@ object SoundCloudNativeDownloader {
 
         val parsedDurationMs = (totalExtinfSeconds * 1000.0).toLong()
         AppLogger.i(TAG, "SC_HLS_SEGMENTS_FOUND count=${segmentUrls.size} hasInit=${initSegmentUrl != null} durationMs=$parsedDurationMs")
+        onProgress(DownloadProgress(trackId = trackId, phase = DownloadPhase.DOWNLOADING, percent = 0, statusText = "Загрузка аудиопотока..."))
 
         // Keep a bounded number of requests in flight and write in manifest order.
         // A failed segment aborts the track; the existing bounded retry policy handles it.
@@ -374,6 +389,7 @@ object SoundCloudNativeDownloader {
         val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
         val directCalls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
         val requestTimeMs = java.util.concurrent.atomic.AtomicLong()
+        val metrics = HlsTransferMetrics()
         val startMs = System.currentTimeMillis()
         val startNanos = System.nanoTime()
         val segmentClient = activeClient.newBuilder().readTimeout(12, TimeUnit.SECONDS)
@@ -387,7 +403,7 @@ object SoundCloudNativeDownloader {
         val useHttp1 = java.util.concurrent.atomic.AtomicBoolean(false)
         val hadTransportFailure = java.util.concurrent.atomic.AtomicBoolean(false)
         val controller = hlsController(activeClient)
-        val parallelism = controller.current()
+        val parallelism = parallelismOverride?.coerceIn(1, 8) ?: controller.current()
         var totalBytesWritten = 0L
         var transferCompleted = false
         try {
@@ -395,7 +411,7 @@ object SoundCloudNativeDownloader {
                 OrderedSegmentDownloader.download(
                     count = urls.size,
                     parallelism = parallelism,
-                    fetch = { index -> HlsSegmentRetry.execute {
+                    fetch = { index -> HlsSegmentRetry.execute(onRetry = metrics::retry) { segmentBudget.withPermit {
                         if (SoundCloudDownloadEngine.isCancelled()) {
                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
                         }
@@ -419,6 +435,7 @@ object SoundCloudNativeDownloader {
                             }
                             call.execute().use { response ->
                                 if (response.code != 200) throw HlsHttpException(response.code)
+                                metrics.routeResponded()
                                 val body = response.body ?: throw IOException("Empty segment body")
                                 val expected = body.contentLength()
                                 val maxBytes = 16 * 1024 * 1024
@@ -429,6 +446,7 @@ object SoundCloudNativeDownloader {
                                     while (true) {
                                         val read = input.read(buffer)
                                         if (read < 0) break
+                                        if (read > 0 && output.size() == 0) metrics.firstByte(initSegmentUrl != null && index == 0)
                                         if (output.size() + read > maxBytes) throw IOException("HLS segment exceeds size limit")
                                         output.write(buffer, 0, read)
                                     }
@@ -443,6 +461,7 @@ object SoundCloudNativeDownloader {
                             if (isDirectCall && (useProxy.get() || isMediaTransportFailure(e))) {
                                 hadTransportFailure.set(true)
                                 if (useProxy.compareAndSet(false, true)) {
+                                    metrics.switched()
                                     recordDirectFailure(host, e)
                                     directCalls.forEach { it.cancel() }
                                 }
@@ -458,11 +477,13 @@ object SoundCloudNativeDownloader {
                             }
                             throw e
                         } finally {
-                            requestTimeMs.addAndGet((System.nanoTime() - requestStart) / 1_000_000)
+                            val elapsed = (System.nanoTime() - requestStart) / 1_000_000
+                            requestTimeMs.addAndGet(elapsed)
+                            metrics.segment(elapsed)
                             calls.remove(call)
                             directCalls.remove(call)
                         }
-                    } },
+                    } } },
                     consume = { index, bytes ->
                         if (SoundCloudDownloadEngine.isCancelled()) {
                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
@@ -493,7 +514,8 @@ object SoundCloudNativeDownloader {
             }
             transferCompleted = true
             if (direct && !useProxy.get()) directCdnCooldown.succeeded(host)
-            AppLogger.i(TAG, "SC_HLS_TRANSFER_COMPLETE segments=${segmentUrls.size} bytes=$totalBytesWritten elapsedMs=${System.currentTimeMillis() - startMs} requestMs=${requestTimeMs.get()} parallelism=$parallelism")
+            val elapsed = (System.nanoTime() - startNanos) / 1_000_000
+            AppLogger.i(TAG, "SC_HLS_TRANSFER_COMPLETE segments=${segmentUrls.size} bytes=$totalBytesWritten elapsedMs=$elapsed bytesPerSec=${totalBytesWritten * 1000 / elapsed.coerceAtLeast(1)} requestMs=${requestTimeMs.get()} parallelism=$parallelism ${metrics.summary()}")
         } catch (e: IOException) {
             if (HlsSegmentRetry.isTransient(e)) hadTransportFailure.set(true)
             throw e
@@ -503,6 +525,13 @@ object SoundCloudNativeDownloader {
         }
         return parsedDurationMs
     }
+
+    /** Used by the opt-in device benchmark with a disposable cache file. */
+    internal fun benchmarkHls(
+        playlistUrl: String, outputFile: File, proxyUrl: String?, parallelism: Int, direct: Boolean,
+    ): Long = downloadHlsStream(
+        buildMediaHttpClient(proxyUrl), proxyUrl, playlistUrl, outputFile, "benchmark", {}, parallelism, direct,
+    )
 
     @Synchronized
     private fun buildMediaHttpClient(proxyUrl: String?): OkHttpClient {
