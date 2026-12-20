@@ -23,8 +23,26 @@ import java.util.concurrent.TimeUnit
  */
 object SoundCloudNativeDownloader {
     private const val TAG = "SCNativeDownloader"
+    private const val DIRECT_CDN_COOLDOWN_MS = 10 * 60_000L
     private val mediaClients = LinkedHashMap<String, OkHttpClient>(4, 0.75f, true)
     private val hlsControllers = java.util.WeakHashMap<OkHttpClient, HlsConcurrencyController>()
+    private val directCdnCooldown = LinkedHashMap<String, Long>(16, 0.75f, true)
+
+    @Synchronized private fun directAvailable(host: String): Boolean =
+        (directCdnCooldown[host] ?: 0L) <= System.currentTimeMillis()
+
+    @Synchronized private fun recordDirectFailure(host: String, error: IOException) {
+        directCdnCooldown[host] = System.currentTimeMillis() + DIRECT_CDN_COOLDOWN_MS
+        if (directCdnCooldown.size > 32) directCdnCooldown.entries.iterator().apply { next(); remove() }
+        AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$host reason=${error.javaClass.simpleName}")
+    }
+
+    private fun directProbeClient(): OkHttpClient = buildMediaHttpClient(null).newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS).build()
+
+    private fun isMediaTransportFailure(error: IOException): Boolean =
+        error !is HlsHttpException && (HlsSegmentRetry.isTransient(error) || error is java.net.UnknownHostException)
 
     @Synchronized private fun hlsController(client: OkHttpClient): HlsConcurrencyController =
         hlsControllers.getOrPut(client) { HlsConcurrencyController() }
@@ -103,19 +121,24 @@ object SoundCloudNativeDownloader {
         val hlsDurationMs = if (isHls) {
             downloadHlsStream(
                 client = client,
+                proxyUrl = proxyUrl,
                 playlistUrl = finalStreamUrl,
                 outputFile = tempFile,
                 trackId = metadata.id,
                 onProgress = onProgress
             )
         } else {
-            downloadProgressiveStream(
-                client = client,
-                mediaUrl = finalStreamUrl,
-                outputFile = tempFile,
-                trackId = metadata.id,
-                onProgress = onProgress
-            )
+            val host = DownloadDiagnostics.safeHost(finalStreamUrl)
+            val tryDirect = !proxyUrl.isNullOrBlank() && directAvailable(host)
+            try {
+                val route = if (tryDirect) buildMediaHttpClient(null).newBuilder()
+                    .connectTimeout(4, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build() else client
+                downloadProgressiveStream(route, finalStreamUrl, tempFile, metadata.id, onProgress)
+            } catch (e: IOException) {
+                if (!tryDirect || !isMediaTransportFailure(e)) throw e
+                recordDirectFailure(host, e)
+                downloadProgressiveStream(client, finalStreamUrl, tempFile, metadata.id, onProgress)
+            }
             0L
         }
         transfer = Triple(transcoding, isHls, hlsDurationMs)
@@ -259,6 +282,7 @@ object SoundCloudNativeDownloader {
 
     private fun downloadHlsStream(
         client: OkHttpClient,
+        proxyUrl: String?,
         playlistUrl: String,
         outputFile: File,
         trackId: String,
@@ -271,16 +295,31 @@ object SoundCloudNativeDownloader {
             .header("Referer", "https://soundcloud.com/")
             .build()
 
-        val manifestClient = client.newBuilder()
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
-            .build()
-        val playlistContent = HlsSegmentRetry.execute {
-            manifestClient.newCall(playlistRequest).execute().use { response ->
+        val host = DownloadDiagnostics.safeHost(playlistUrl)
+        fun readManifest(route: OkHttpClient, retry: Boolean = true): String {
+            val fetch = {
+            route.newBuilder().readTimeout(8, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS)
+                .build().newCall(playlistRequest).execute().use { response ->
                 if (!response.isSuccessful) throw HlsHttpException(response.code)
                 response.body?.string().orEmpty()
             }
+            }
+            return if (retry) HlsSegmentRetry.execute(fetch = fetch) else fetch()
         }
+        var direct = !proxyUrl.isNullOrBlank() && directAvailable(host)
+        val playlistContent = if (direct) {
+            try {
+                readManifest(directProbeClient(), retry = false)
+            } catch (e: IOException) {
+                if (!isMediaTransportFailure(e)) throw e
+                recordDirectFailure(host, e)
+                direct = false
+                readManifest(client)
+            }
+        } else readManifest(client)
+        val activeClient = if (direct) buildMediaHttpClient(null) else client
+        val useProxy = java.util.concurrent.atomic.AtomicBoolean(!direct)
+        AppLogger.i(TAG, "SC_MEDIA_ROUTE host=$host route=${if (direct) "DIRECT" else "CONFIGURED"} isHls=true")
 
         // Only concatenate simple, complete VOD media playlists. Unsupported manifests fail closed.
         if (!playlistContent.trimStart().startsWith("#EXTM3U") ||
@@ -338,12 +377,14 @@ object SoundCloudNativeDownloader {
         val requestTimeMs = java.util.concurrent.atomic.AtomicLong()
         val startMs = System.currentTimeMillis()
         val startNanos = System.nanoTime()
-        val segmentClient = client.newBuilder().readTimeout(12, TimeUnit.SECONDS)
+        val segmentClient = activeClient.newBuilder().readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(18, TimeUnit.SECONDS).build()
         val http1Client = segmentClient.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
+        val proxySegmentClient = client.newBuilder().readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS).protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
         val useHttp1 = java.util.concurrent.atomic.AtomicBoolean(false)
         val hadTransportFailure = java.util.concurrent.atomic.AtomicBoolean(false)
-        val controller = hlsController(client)
+        val controller = hlsController(activeClient)
         val parallelism = controller.current()
         var totalBytesWritten = 0L
         var transferCompleted = false
@@ -361,7 +402,9 @@ object SoundCloudNativeDownloader {
                             .header("User-Agent", USER_AGENT)
                             .header("Referer", "https://soundcloud.com/")
                             .build()
-                        val call = (if (useHttp1.get()) http1Client else segmentClient).newCall(request)
+                        val routeClient = if (direct && useProxy.get()) proxySegmentClient
+                            else if (useHttp1.get()) http1Client else segmentClient
+                        val call = routeClient.newCall(request)
                         val requestStart = System.nanoTime()
                         calls.add(call)
                         try {
@@ -392,6 +435,9 @@ object SoundCloudNativeDownloader {
                             }
                         } catch (e: IOException) {
                             if (HlsSegmentRetry.isTransient(e)) hadTransportFailure.set(true)
+                            if (direct && isMediaTransportFailure(e) && useProxy.compareAndSet(false, true)) {
+                                recordDirectFailure(host, e)
+                            }
                             val connectionReset = e is java.io.EOFException || e is java.net.SocketException ||
                                 e.javaClass.simpleName == "StreamResetException"
                             if (connectionReset && useHttp1.compareAndSet(false, true)) {

@@ -12,7 +12,7 @@ internal class HlsHttpException(val status: Int) : IOException("HLS segment HTTP
 internal object HlsSegmentRetry {
     fun isTransient(failure: IOException): Boolean = when (failure) {
         is HlsHttpException -> failure.status in setOf(500, 502, 503, 504)
-        is SocketTimeoutException, is SocketException, is EOFException -> true
+        is SocketTimeoutException, is SocketException, is EOFException, is java.net.UnknownHostException -> true
         is InterruptedIOException -> failure.message?.contains("timeout", ignoreCase = true) == true
         else -> failure.message?.startsWith("Incomplete HLS segment") == true ||
             (failure.javaClass.simpleName == "StreamResetException" &&
