@@ -40,8 +40,16 @@ class SoundCloudHlsDeviceBenchmark {
                 check(hls != null && !track.access.equals("preview", true) && !track.access.equals("blocked", true)) { "Full HLS unavailable at index $trackIndex" }
                 val limits = if (playlistMode) listOf(4) else listOf(4, 6, 8).let { it.drop(round % 3) + it.take(round % 3) }
                 val routes = if (route.proxyUrl != null) listOf(false, true).let { if (round % 2 == 0) it else it.reversed() } else listOf(true)
+                // Reuse one signed stream for each comparison. Re-resolving per sample
+                // adds API throttling and changes the CDN URL between candidates.
+                val stream = try {
+                    SoundCloudNativeResolver.resolveStreamUrl(context, hls, track.trackAuth, route.proxyUrl, SoundCloudRequestPriority.BACKGROUND)
+                } catch (e: java.io.IOException) {
+                    failures++
+                    Log.w("SCHlsBench", "round=$round track=$trackIndex stage=resolve failed=${e.javaClass.simpleName}")
+                    continue
+                }
                 for (limit in limits) for (direct in routes) {
-                    val stream = SoundCloudNativeResolver.resolveStreamUrl(context, hls, track.trackAuth, route.proxyUrl, SoundCloudRequestPriority.BACKGROUND)
                     val temp = File.createTempFile("sc_bench_", ".tmp", context.cacheDir)
                     val running = AtomicBoolean(true)
                     val peak = AtomicInteger(0)
