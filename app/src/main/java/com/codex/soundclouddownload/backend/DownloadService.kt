@@ -1,7 +1,7 @@
 package com.gxbriel.soundo.backend
 
 import android.app.Notification
-import com.gxbriel.soundo.R
+import android.app.PendingIntent
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -11,6 +11,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.gxbriel.soundo.MainActivity
+import com.gxbriel.soundo.R
 
 class DownloadService : Service() {
 
@@ -118,9 +120,18 @@ class DownloadService : Service() {
     }
 
     private fun createNotification(title: String, text: String, percent: Int? = null): Notification {
+        val openApp = PendingIntent.getActivity(
+            this,
+            NOTIF_ID,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
+            .setContentIntent(openApp)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

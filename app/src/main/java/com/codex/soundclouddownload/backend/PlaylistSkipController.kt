@@ -1,39 +1,39 @@
 package com.gxbriel.soundo.backend
 
-/** Tracks a user skip request against the playlist item active when the control was pressed. */
+/** Tracks user skip requests against active playlist items (supports concurrent workers). */
 internal class PlaylistSkipController {
-    private var activePosition: Int? = null
-    private var requestedPosition: Int? = null
+    private val activePositions = LinkedHashSet<Int>()
+    private val requestedPositions = HashSet<Int>()
     private var skipNextWhenActive = false
 
     @Synchronized
     fun reset() {
-        activePosition = null
-        requestedPosition = null
+        activePositions.clear()
+        requestedPositions.clear()
         skipNextWhenActive = false
     }
 
     @Synchronized
     fun begin(position: Int) {
-        activePosition = position
+        activePositions.add(position)
         if (skipNextWhenActive) {
-            requestedPosition = position
+            requestedPositions.add(position)
             skipNextWhenActive = false
         }
     }
 
     @Synchronized
     fun requestCurrent() {
-        val active = activePosition
-        if (active == null) skipNextWhenActive = true else requestedPosition = active
+        val active = activePositions.firstOrNull()
+        if (active == null) skipNextWhenActive = true else requestedPositions.add(active)
     }
 
     @Synchronized
-    fun isRequested(position: Int): Boolean = requestedPosition == position
+    fun isRequested(position: Int): Boolean = position in requestedPositions
 
     @Synchronized
     fun finish(position: Int) {
-        if (activePosition == position) activePosition = null
-        if (requestedPosition == position) requestedPosition = null
+        activePositions.remove(position)
+        requestedPositions.remove(position)
     }
 }
