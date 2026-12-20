@@ -2368,7 +2368,7 @@ private fun SearchResultItem(
                     )
                     if (result.durationMs != null && result.durationMs > 0) {
                         Text(
-                            text = "В·",
+                            text = "\u00B7",
                             style = SoundoTypography.caption,
                             color = SoundoColors.textMuted,
                         )
@@ -2448,7 +2448,8 @@ private fun PlaylistPreviewCard(
         ?: items.firstOrNull { progress.trackId != null && (it.url == progress.trackId || it.metadata?.id == progress.trackId) }
         ?: items.firstOrNull { it.downloadState == TrackQueueState.WAITING || it.downloadState == TrackQueueState.PREFETCHING }
 
-    val currentTrackPercent = progress.percent ?: 0
+    val hasKnownTrackPercent = (progress.percent ?: -1) >= 0
+    val currentTrackPercent = (progress.percent ?: 0).coerceIn(0, 100)
     val overallFraction = ((doneCount.toFloat() + (if (isDownloading) (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f) else 0f)) / totalTracks.toFloat()).coerceIn(0f, 1f)
     val overallPercent = (overallFraction * 100).toInt().coerceIn(0, 100)
 
@@ -2588,13 +2589,13 @@ private fun PlaylistPreviewCard(
                             if (completedCount > 0) add(stringResource(R.string.playlist_stat_downloaded, completedCount))
                             if (skippedCount > 0) add(stringResource(R.string.playlist_stat_existing, skippedCount))
                             if (failedCount > 0) add(stringResource(R.string.playlist_stat_failed, failedCount))
-                        }.joinToString(" В· ")
+                        }.joinToString(" \u00B7 ")
                     } else {
                         val parts = mutableListOf<String>()
                         parts.add(stringResource(R.string.playlist_stat_done, doneCount, totalTracks))
                         if (remainingCount > 0 && isDownloading) parts.add(stringResource(R.string.playlist_stat_remaining, remainingCount))
                         if (failedCount > 0) parts.add(stringResource(R.string.playlist_stat_errors, failedCount))
-                        parts.joinToString(" В· ")
+                        parts.joinToString(" \u00B7 ")
                     }
 
                     Text(
@@ -2636,11 +2637,13 @@ private fun PlaylistPreviewCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(
-                                text = "$currentTrackPercent%",
-                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
-                                color = SoundoColors.primary,
-                            )
+                            if (hasKnownTrackPercent) {
+                                Text(
+                                    text = "$currentTrackPercent%",
+                                    style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
+                                    color = SoundoColors.primary,
+                                )
+                            }
                         }
 
                         activeItem.artist?.takeIf { it.isNotBlank() }?.let { artist ->
@@ -2653,15 +2656,26 @@ private fun PlaylistPreviewCard(
                             )
                         }
 
-                        LinearProgressIndicator(
-                            progress = { animatedTrackProgress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp)),
-                            color = SoundoColors.primary,
-                            trackColor = SoundoColors.surfaceElevated,
-                        )
+                        if (hasKnownTrackPercent) {
+                            LinearProgressIndicator(
+                                progress = { animatedTrackProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = SoundoColors.primary,
+                                trackColor = SoundoColors.surfaceElevated,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = SoundoColors.primary,
+                                trackColor = SoundoColors.surfaceElevated,
+                            )
+                        }
 
                         // Live metrics (bytes, speed, ETA)
                         val speedText = progress.speedBytesPerSec?.takeIf { it > 0L }?.let { stringResource(R.string.transfer_speed, formatBytes(it)) }
@@ -2674,7 +2688,7 @@ private fun PlaylistPreviewCard(
                         val statusText = if (isPaused) stringResource(R.string.download_paused) else stringResource(R.string.download_streaming)
 
                         val liveMetrics = listOfNotNull(sizeText, speedText, etaText, if (sizeText == null && speedText == null) statusText else null)
-                            .joinToString("  В·  ")
+                            .joinToString("  \u00B7  ")
 
                         if (liveMetrics.isNotBlank()) {
                             Text(
@@ -2725,50 +2739,56 @@ private fun PlaylistPreviewCard(
                 ) {
                     Button(
                         onClick = onPauseResume,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(if (isPaused) 1.15f else 0.9f),
                         shape = RoundedCornerShape(SoundoRadius.small),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isPaused) SoundoColors.primary else SoundoColors.surfaceElevated,
                             contentColor = if (isPaused) Color.White else SoundoColors.textPrimary,
                         ),
-                        contentPadding = PaddingValues(horizontal = SoundoSpacing.s, vertical = SoundoSpacing.xs),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = SoundoSpacing.xs),
                     ) {
                         Icon(
                             imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = if (isPaused) stringResource(R.string.resume) else stringResource(R.string.pause),
-                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
                     OutlinedButton(
                         onClick = onSkip,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.15f),
                         shape = RoundedCornerShape(SoundoRadius.small),
-                        contentPadding = PaddingValues(horizontal = SoundoSpacing.s, vertical = SoundoSpacing.xs),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = SoundoSpacing.xs),
                     ) {
-                        Icon(Icons.Rounded.SkipNext, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Rounded.SkipNext, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text(
                             text = stringResource(R.string.skip),
-                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
                     TextButton(
                         onClick = onCancel,
-                        contentPadding = PaddingValues(horizontal = SoundoSpacing.s, vertical = SoundoSpacing.xs),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = SoundoSpacing.xs),
                     ) {
                         Text(
                             text = stringResource(R.string.cancel),
-                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
                             color = SoundoColors.error,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -2776,13 +2796,17 @@ private fun PlaylistPreviewCard(
 
             // в”Ђв”Ђ Track List Collapsible в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
             val displayItems = if (isExpanded || isDownloading) items.take(if (isExpanded) items.size else 4) else items.take(3)
+            val activeMetadataId = activeItem?.metadata?.id?.takeIf { it.isNotBlank() }
             Column(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs)) {
                 displayItems.forEach { item ->
-                    val isActiveTrack = isDownloading && (item.url == activeItem?.url || item.metadata?.id == activeItem?.metadata?.id)
+                    val isActiveTrack = isDownloading && activeItem != null && (
+                        item.url == activeItem.url ||
+                            (activeMetadataId != null && item.metadata?.id == activeMetadataId)
+                        )
                     PlaylistTrackRow(
                         item = item,
                         isActive = isActiveTrack,
-                        currentPercent = if (isActiveTrack) currentTrackPercent else null,
+                        currentPercent = if (isActiveTrack && hasKnownTrackPercent) currentTrackPercent else null,
                     )
                 }
                 val hiddenCount = items.size - displayItems.size
@@ -4678,7 +4702,7 @@ private fun DownloadHistoryCard(item: DownloadHistoryEntity) {
     Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(SoundoRadius.medium), color = SoundoColors.surface) {
         Column(modifier = Modifier.padding(SoundoSpacing.l), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(item.title, style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary)
-            Text("${item.status} В· ${item.downloaded}/${item.total}", style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+            Text("${item.status} \u00B7 ${item.downloaded}/${item.total}", style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
             if (!item.failureReason.isNullOrBlank()) {
                 Text(item.failureReason, style = SoundoTypography.meta, color = SoundoColors.error)
             }
