@@ -416,6 +416,12 @@ object PlaylistDownloadOrchestrator {
                     "SC_PIPELINE_DOWNLOAD_START route=${DownloadDiagnostics.safeLabel(downloadRoute.strategyId)} proxyConfigured=${!downloadRoute.proxyUrl.isNullOrBlank()}"
                 )
 
+                // Start metadata prefetch for upcoming tracks immediately while resolving & downloading current track
+                if (!nextPrefetchStarted) {
+                    nextPrefetchStarted = true
+                    prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, generation, onPrefetchMetadata)
+                }
+
                 // JIT stream resolve with priority BACKGROUND through governor
                 val result = executeWithRetry(metadata.id) {
                     if (skipController.isRequested(position)) {
@@ -432,10 +438,6 @@ object PlaylistDownloadOrchestrator {
                         }
                         if (skipController.isRequested(position)) {
                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
-                        }
-                        if (!nextPrefetchStarted && progress.phase == DownloadPhase.DOWNLOADING) {
-                            nextPrefetchStarted = true
-                            prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, generation, onPrefetchMetadata)
                         }
                         AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS position=$position percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
                         progressDispatcher.emit(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}"))
