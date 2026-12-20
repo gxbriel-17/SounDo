@@ -38,11 +38,17 @@ import java.util.concurrent.atomic.AtomicLong
 object SoundCloudNativeDownloader {
     private const val TAG = "SCNativeDownloader"
     private const val HLS_SEGMENT_CONCURRENCY = 4
-    private const val DIRECT_CDN_COOLDOWN_MS = 10 * 60_000L
     private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     private val sharedConnectionPool = ConnectionPool(16, 2, TimeUnit.MINUTES)
     private val mediaClientCache = ConcurrentHashMap<String, OkHttpClient>()
-    private val directCdnBlockedUntil = ConcurrentHashMap<String, Long>()
+    private val directCdnRoutes = SoundCloudCdnRoutePolicy()
+    // Fast failure keeps a blocked direct route from delaying the working proxy route.
+    private val directFastClient: OkHttpClient by lazy {
+        buildMediaHttpClient(null).newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
 
     suspend fun downloadTrack(
         context: Context,
@@ -266,13 +272,13 @@ object SoundCloudNativeDownloader {
             .header("Referer", "https://soundcloud.com/")
             .build()
 
-        val (playlistContent, activeClient, isDirect) = executeWithDirectFastPath(playlistUrl, proxyUrl) { client, direct ->
+        val (playlistContent, isDirect) = executeWithDirectFastPath(playlistUrl, proxyUrl) { client, direct ->
             client.newCall(playlistRequest).execute().use { response ->
                 if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS playlist fetch failed: HTTP ${response.code}")
-                Triple(response.body?.string().orEmpty(), client, direct)
+                response.body?.string().orEmpty() to direct
             }
         }
-        val fallbackProxyClient = if (isDirect && !proxyUrl.isNullOrBlank()) buildMediaHttpClient(proxyUrl) else null
+        val segmentRoutesLogged = ConcurrentHashMap.newKeySet<String>()
         AppLogger.i(TAG, "SC_MEDIA_ROUTE host=${DownloadDiagnostics.safeHost(playlistUrl)} route=${if (isDirect) "DIRECT" else "PROXY"} isHls=true")
 
         // Only concatenate simple, complete VOD media playlists. Unsupported manifests fail closed.
@@ -343,8 +349,8 @@ object SoundCloudNativeDownloader {
                         semaphore.withPermit {
                             currentCoroutineContext().ensureActive()
                             val bytes = fetchHlsSegmentWithRetry(
-                                client = activeClient,
-                                fallbackClient = fallbackProxyClient,
+                                proxyUrl = proxyUrl,
+                                routesLogged = segmentRoutesLogged,
                                 segUrl = segUrl,
                                 index = index,
                                 connectStart = connectStart,
@@ -399,15 +405,14 @@ object SoundCloudNativeDownloader {
         block: (client: OkHttpClient, isDirect: Boolean) -> T,
     ): T {
         val host = DownloadDiagnostics.safeHost(url)
-        val now = System.currentTimeMillis()
-        val directBlocked = (directCdnBlockedUntil[host] ?: 0L) > now
-        if (!proxyUrl.isNullOrBlank() && !directBlocked) {
+        if (directCdnRoutes.shouldTryDirect(url, !proxyUrl.isNullOrBlank())) {
             try {
-                return block(buildMediaHttpClient(null), true)
-            } catch (e: HttpStatusIOException) {
-                throw e
+                return block(directFastClient, true)
             } catch (e: IOException) {
-                directCdnBlockedUntil[host] = System.currentTimeMillis() + DIRECT_CDN_COOLDOWN_MS
+                // A direct 403 can be network-dependent. Other HTTP errors may indicate an
+                // expired stream or rate limit, so preserve them for the normal error handling.
+                if (!directCdnRoutes.shouldFallback((e as? HttpStatusIOException)?.code)) throw e
+                directCdnRoutes.recordFailure(url)
                 AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$host reason=${e.javaClass.simpleName}")
             }
         }
@@ -415,8 +420,8 @@ object SoundCloudNativeDownloader {
     }
 
     private suspend fun fetchHlsSegmentWithRetry(
-        client: OkHttpClient,
-        fallbackClient: OkHttpClient?,
+        proxyUrl: String?,
+        routesLogged: MutableSet<String>,
         segUrl: String,
         index: Int,
         connectStart: Long,
@@ -425,35 +430,41 @@ object SoundCloudNativeDownloader {
         var lastError: IOException? = null
         repeat(2) { attempt ->
             currentCoroutineContext().ensureActive()
-            val targetClient = if (attempt == 1 && fallbackClient != null) fallbackClient else client
             val segRequest = Request.Builder()
                 .url(segUrl)
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", "https://soundcloud.com/")
                 .build()
             try {
-                targetClient.newCall(segRequest).execute().use { segResp ->
-                    if (segResp.code != 200) throw HttpStatusIOException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
-                    val segBody = segResp.body ?: throw IOException("Empty segment body")
-                    val expectedBytes = segBody.contentLength()
-                    val segStream = segBody.byteStream()
-                    val out = ByteArrayOutputStream(if (expectedBytes > 0L && expectedBytes < 4 * 1024 * 1024) expectedBytes.toInt() else 128 * 1024)
-                    val buffer = ByteArray(32 * 1024)
-                    var segmentRead = 0L
-                    var segBytes: Int
-                    while (segStream.read(buffer).also { segBytes = it } != -1) {
-                        currentCoroutineContext().ensureActive()
-                        if (firstByteLogged.compareAndSet(false, true)) {
-                            val firstByteLatency = System.currentTimeMillis() - connectStart
-                            AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstByteLatency isHls=true")
+                return executeWithDirectFastPath(segUrl, proxyUrl) { targetClient, direct ->
+                    targetClient.newCall(segRequest).execute().use { segResp ->
+                        if (segResp.code != 200) throw HttpStatusIOException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
+                        val segBody = segResp.body ?: throw IOException("Empty segment body")
+                        val expectedBytes = segBody.contentLength()
+                        val segStream = segBody.byteStream()
+                        val out = ByteArrayOutputStream(if (expectedBytes > 0L && expectedBytes < 4 * 1024 * 1024) expectedBytes.toInt() else 128 * 1024)
+                        val buffer = ByteArray(32 * 1024)
+                        var segmentRead = 0L
+                        var segBytes: Int
+                        while (segStream.read(buffer).also { segBytes = it } != -1) {
+                            currentCoroutineContext().ensureActive()
+                            if (firstByteLogged.compareAndSet(false, true)) {
+                                val firstByteLatency = System.currentTimeMillis() - connectStart
+                                AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstByteLatency isHls=true")
+                            }
+                            out.write(buffer, 0, segBytes)
+                            segmentRead += segBytes
                         }
-                        out.write(buffer, 0, segBytes)
-                        segmentRead += segBytes
+                        if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
+                            throw IOException("Incomplete HLS segment $index")
+                        }
+                        val host = DownloadDiagnostics.safeHost(segUrl)
+                        val route = if (direct) "DIRECT" else "PROXY"
+                        if (routesLogged.add("$host:$route")) {
+                            AppLogger.i(TAG, "SC_MEDIA_SEGMENT_ROUTE host=$host route=$route")
+                        }
+                        out.toByteArray()
                     }
-                    if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
-                        throw IOException("Incomplete HLS segment $index")
-                    }
-                    return out.toByteArray()
                 }
             } catch (e: HttpStatusIOException) {
                 throw e
@@ -482,7 +493,9 @@ object SoundCloudNativeDownloader {
                 .followRedirects(true)
                 .followSslRedirects(true)
 
-            if (!proxyUrl.isNullOrBlank()) {
+            if (proxyUrl.isNullOrBlank()) {
+                builder.proxy(Proxy.NO_PROXY)
+            } else {
                 val clean = proxyUrl.replace("socks5h://", "").replace("socks5://", "").replace("http://", "")
                 val parts = clean.split(":")
                 val host = parts.getOrNull(0).orEmpty()
