@@ -432,6 +432,7 @@ object PlaylistDownloadOrchestrator {
                         metadata = metadata,
                         proxyUrl = downloadRoute.proxyUrl,
                         priority = SoundCloudRequestPriority.BACKGROUND,
+                        retryAttempts = 1, // The playlist owns retries and checks skip/cancel between attempts.
                     ) { progress ->
                         if (isCancelled) {
                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
