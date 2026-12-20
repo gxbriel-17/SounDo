@@ -500,8 +500,11 @@ object SoundCloudNativeDownloader {
                             )
                             val spec = if (hasInit && index == 0) encryption.init
                                 else encryption.media[index - if (hasInit) 1 else 0]
-                            val clearBytes = if (spec == null) bytes else
+                            val clearBytes = if (spec == null) {
+                                bytes
+                            } else {
                                 HlsIdentityEncryption.decrypt(bytes, keyBytes.getValue(spec.uri), spec)
+                            }
                             segmentDurationsMs.add(System.currentTimeMillis() - segStartMs)
                             if (!hasInit || index != 0) completedBytes.addAndGet(bytes.size.toLong())
                             val mediaDone = if (hasInit && index == 0) completedMediaSegments.get()
@@ -622,14 +625,10 @@ object SoundCloudNativeDownloader {
                         var segBytes: Int
                         while (segStream.read(buffer).also { segBytes = it } != -1) {
                             currentCoroutineContext().ensureActive()
-                            if (isInitSegment) {
-                                if (firstInitByteLogged.compareAndSet(false, true)) {
-                                    val firstInitMs = System.currentTimeMillis() - connectStart
-                                    AppLogger.i(TAG, "SC_MEDIA_FIRST_INIT_BYTE latencyMs=$firstInitMs")
-                                }
-                            } else if (firstMediaByteLogged.compareAndSet(false, true)) {
-                                val firstMediaMs = System.currentTimeMillis() - connectStart
-                                AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstMediaMs isHls=true")
+                            if (isInitSegment && firstInitByteLogged.compareAndSet(false, true)) {
+                                AppLogger.i(TAG, "SC_MEDIA_FIRST_INIT_BYTE latencyMs=${System.currentTimeMillis() - connectStart}")
+                            } else if (!isInitSegment && firstMediaByteLogged.compareAndSet(false, true)) {
+                                AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=${System.currentTimeMillis() - connectStart} isHls=true")
                             }
                             out.write(buffer, 0, segBytes)
                             segmentRead += segBytes
@@ -642,7 +641,11 @@ object SoundCloudNativeDownloader {
                     } finally {
                         if (!complete && segmentRead > 0L) onBytes(-segmentRead)
                     }
-                    val route = if (useProxy) "PROXY" else "DIRECT"
+                    val route = if (useProxy) {
+                        "PROXY"
+                    } else {
+                        "DIRECT"
+                    }
                     val elapsed = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1)
                     if (!useProxy && proxyClient != null && !isInitSegment && elapsed >= 4_000 &&
                         segmentRead * 1000 / elapsed < 64 * 1024
