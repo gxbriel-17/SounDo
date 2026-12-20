@@ -41,29 +41,33 @@ internal class PlaylistMetadataPrefetchRegistry<K : Any, V : Any>(
         onSuccess: suspend (V) -> Unit,
         onFailure: suspend (Throwable) -> Unit,
     ): Job = synchronized(lock) {
-        jobs[key]?.takeIf { it.isActive }?.let { return@synchronized it }
+        jobs[key]?.takeUnless { it.isCompleted }?.let { return@synchronized it }
 
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val value = work()
-                cache(key, value)
+                synchronized(lock) {
+                    if (jobs[key] !== job || !job.isActive) return@launch
+                    cache(key, value)
+                }
                 onSuccess(value)
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                onFailure(failure)
-            } finally {
-                synchronized(lock) {
-                    if (jobs[key] === job) jobs.remove(key)
-                }
+                if (job.isActive) onFailure(failure)
             }
         }
         jobs[key] = job
+        job.invokeOnCompletion {
+            synchronized(lock) {
+                if (jobs[key] === job) jobs.remove(key)
+            }
+        }
         job.start()
         job
     }
 
-    fun inFlight(key: K): Job? = synchronized(lock) { jobs[key]?.takeIf { it.isActive } }
+    fun inFlight(key: K): Job? = synchronized(lock) { jobs[key]?.takeUnless { it.isCompleted } }
 
     suspend fun awaitOrCancel(
         key: K,
@@ -76,12 +80,13 @@ internal class PlaylistMetadataPrefetchRegistry<K : Any, V : Any>(
             true
         } ?: false
         if (completed) return PrefetchAwaitResult.COMPLETED
-        if (!job.isActive) return PrefetchAwaitResult.COMPLETED
+        // A cancelling worker may still be inside a blocking provider call.
+        if (job.isCompleted) return PrefetchAwaitResult.COMPLETED
         val stopped = withTimeoutOrNull(cancelWaitMs) {
             job.cancelAndJoin()
             true
         } ?: false
-        return if (stopped || !job.isActive) PrefetchAwaitResult.CANCELLED else PrefetchAwaitResult.STILL_RUNNING
+        return if (stopped || job.isCompleted) PrefetchAwaitResult.CANCELLED else PrefetchAwaitResult.STILL_RUNNING
     }
 
     fun cancelAllAndClear() {
