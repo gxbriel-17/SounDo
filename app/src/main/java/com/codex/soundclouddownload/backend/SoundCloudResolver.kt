@@ -106,7 +106,7 @@ object SoundCloudResolver {
         parseAndFetchAllPlaylistTracks(context, body, clientId, client)
     }
 
-    private fun parseAndFetchAllPlaylistTracks(
+    private suspend fun parseAndFetchAllPlaylistTracks(
         context: Context,
         responseBody: String,
         clientId: String,
@@ -156,33 +156,48 @@ object SoundCloudResolver {
                     ?.addQueryParameter("client_id", clientId)
                     ?.build() ?: continue
 
-                try {
-                    client.newCall(
-                        Request.Builder()
-                            .url(tracksBatchUrl)
-                            .header("Accept", "application/json")
-                            .header("User-Agent", USER_AGENT)
-                            .header("Referer", "https://soundcloud.com/")
-                            .build()
-                    ).execute().use { response ->
-                        if (response.isSuccessful) {
-                            val body = response.body?.string().orEmpty()
-                            val array = JSONArray(body)
-                            val fetchedById = mutableMapOf<String, JSONObject>()
-                            for (i in 0 until array.length()) {
-                                val trackObj = array.optJSONObject(i) ?: continue
-                                val tid = trackObj.optString("id").ifBlank { trackObj.optString("urn").substringAfterLast(":") }
-                                if (tid.isNotBlank()) fetchedById[tid] = trackObj
-                            }
+                var fetched = false
+                var lastFailure: Exception? = null
+                for (attempt in 0 until 3) {
+                    try {
+                        client.newCall(
+                            Request.Builder()
+                                .url(tracksBatchUrl)
+                                .header("Accept", "application/json")
+                                .header("User-Agent", USER_AGENT)
+                                .header("Referer", "https://soundcloud.com/")
+                                .build()
+                        ).execute().use { response ->
+                            if (response.isSuccessful) {
+                                val body = response.body?.string().orEmpty()
+                                val array = JSONArray(body)
+                                val fetchedById = mutableMapOf<String, JSONObject>()
+                                for (i in 0 until array.length()) {
+                                    val trackObj = array.optJSONObject(i) ?: continue
+                                    val tid = trackObj.optString("id").ifBlank { trackObj.optString("urn").substringAfterLast(":") }
+                                    if (tid.isNotBlank()) fetchedById[tid] = trackObj
+                                }
 
-                            for ((idx, tid) in chunk) {
-                                fetchedById[tid]?.let { fullTracksMap[idx] = it }
+                                for ((idx, tid) in chunk) {
+                                    fetchedById[tid]?.let { fullTracksMap[idx] = it }
+                                }
+                                fetched = true
+                            } else if (response.code != 429 && response.code < 500) {
+                                throw IllegalStateException("SoundCloud вернул HTTP ${response.code} при загрузке треков")
+                            } else {
+                                throw java.io.IOException("SoundCloud HTTP ${response.code}")
                             }
                         }
+                    } catch (t: java.io.IOException) {
+                        lastFailure = t
+                        AppLogger.w(TAG, "SC_PLAYLIST_BATCH_FETCH_FAILED chunk_size=${chunk.size} failure=${DownloadDiagnostics.failureSummary(t)}")
                     }
-                } catch (t: Throwable) {
-                    AppLogger.w(TAG, "SC_PLAYLIST_BATCH_FETCH_FAILED chunk_size=${chunk.size} failure=${DownloadDiagnostics.failureSummary(t)}")
+                    if (fetched) break
+                    if (attempt < 2) kotlinx.coroutines.delay(500L * (attempt + 1))
                 }
+                if (!fetched) throw IllegalStateException(
+                    "Не удалось получить часть плейлиста. Проверьте подключение и повторите попытку.", lastFailure,
+                )
             }
         }
 

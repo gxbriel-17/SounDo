@@ -46,6 +46,13 @@ object SoundCloudTranscodingSelector {
         return selectBest(media, expectedDurationMs)
     }
 
+    /** Other complete streams, ordered by preference, for transport failures only. */
+    fun alternatives(media: SoundCloudMedia?, selected: SoundCloudTranscoding, expectedDurationMs: Long): List<SoundCloudTranscoding> =
+        media?.transcodings.orEmpty()
+            .filter { it.url != selected.url && it.quality.equals(selected.quality, true) && isFullCandidate(it, expectedDurationMs) }
+            .distinctBy { it.url }
+            .sortedByDescending { scoreTranscoding(it) }
+
     fun scoreTranscoding(tc: SoundCloudTranscoding): Int {
         var score = 0
 
@@ -58,12 +65,12 @@ object SoundCloudTranscodingSelector {
         if (!snipped) score += 5000 else score -= 5000
 
         // HQ bonus
-        if (quality == "hq") score += 200
+        if (quality == "hq") score += 1000
 
         // Prefer direct full-length progressive streams when SoundCloud exposes them.
         if (protocol == "progressive") {
             if (!snipped) {
-                score += 1200
+                score += 1600
                 if (mime.contains("mpeg") || mime.contains("mp3")) score += 200
                 else if (mime.contains("mp4") || mime.contains("aac")) score += 150
                 else score += 50

@@ -1,6 +1,8 @@
 package com.gxbriel.soundo.backend
 
 import com.gxbriel.soundo.search.SoundCloudSearchTrack
+import com.gxbriel.soundo.search.SoundCloudMedia
+import com.gxbriel.soundo.search.SoundCloudTranscoding
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -23,6 +25,17 @@ class SoundCloudTrackRegistryTest {
         title = "Title $id",
         canonicalUrl = url,
     )
+
+    @Test fun partialPlaylistEntriesDoNotReplaceDownloadDetails() {
+        val partial = track("1", "https://soundcloud.com/a/song")
+        val full = partial.copy(media = SoundCloudMedia(listOf(SoundCloudTranscoding("https://example.test/stream"))))
+        org.junit.Assert.assertFalse(SoundCloudTrackRegistry.hasStreamDetails(partial))
+        SoundCloudTrackRegistry.register(full)
+        SoundCloudTrackRegistry.register(partial)
+        assertEquals(full, SoundCloudTrackRegistry.get("1"))
+        SoundCloudTrackRegistry.register(partial.copy(access = "blocked"))
+        assertEquals("blocked", SoundCloudTrackRegistry.get("1")?.access)
+    }
 
     @Test
     fun exactIdDoesNotMatchSuffixes() {

@@ -46,6 +46,8 @@ object SoundCloudTrackRegistry {
     private fun registerLocked(track: SoundCloudSearchTrack) {
         val id = track.id.trim()
         if (id.isEmpty()) return
+        val previous = trackById[id]
+        if (previous != null && hasStreamDetails(previous) && !hasStreamDetails(track)) return
         val newUrl = normalizeKey(track.canonicalUrl)
         val previousUrl = idToUrl[id]
         if (previousUrl != null && previousUrl != newUrl && urlToId[previousUrl] == id) {
@@ -73,6 +75,11 @@ object SoundCloudTrackRegistry {
     }
 
     internal fun size(): Int = synchronized(lock) { trackById.size }
+
+    /** Playlist/search entries may omit media; they cannot drive a download without resolving again. */
+    internal fun hasStreamDetails(track: SoundCloudSearchTrack): Boolean =
+        !track.media?.transcodings.isNullOrEmpty() ||
+            track.access.equals("preview", true) || track.access.equals("blocked", true)
 
     internal fun clear() {
         synchronized(lock) {

@@ -35,7 +35,7 @@ private data class ResolvedPlaylistEntries(
 
 object PlaylistDownloadOrchestrator {
     private const val TAG = "SCPlaylistOrchestrator"
-    private const val TRACK_DOWNLOAD_CONCURRENCY = 6
+    private const val TRACK_DOWNLOAD_CONCURRENCY = 4
     private const val PREFETCH_WINDOW = 6
     private const val INITIAL_PREFETCH_WINDOW = 6
     private const val PREFETCH_TIMEOUT_MS = 30_000L
@@ -221,7 +221,37 @@ object PlaylistDownloadOrchestrator {
         onProgress: (DownloadProgress) -> Unit,
         onPrefetchMetadata: (Long, String, SoundCloudMetadata) -> Unit = { _, _, _ -> },
     ): PlaylistDownloadResult = sessionExecutionGate.runExclusive {
-        downloadPlaylistSerialized(context, queue, onQueueUpdate, onProgress, onPrefetchMetadata)
+        val appContext = context.applicationContext
+        val notificationProgress = java.util.concurrent.atomic.AtomicReference(
+            PlaylistNotificationProgress.from(queue.items)
+        )
+        val notificationGate = ProgressEmissionGate()
+        fun updateNotification(percent: Int? = null) {
+            val snapshot = notificationProgress.get()
+            val summary = appContext.getString(com.gxbriel.soundo.R.string.playlist_notification_progress, snapshot.processed, snapshot.total)
+            val text = if (snapshot.failed > 0) {
+                appContext.getString(com.gxbriel.soundo.R.string.playlist_notification_errors, summary, snapshot.failed)
+            } else summary
+            DownloadService.updateWork(appContext, queue.title, text, snapshot.percent(percent))
+        }
+        DownloadService.beginWork(appContext, queue.title)
+        try {
+            downloadPlaylistSerialized(
+                context, queue,
+                onQueueUpdate = { items ->
+                    val next = PlaylistNotificationProgress.from(items)
+                    if (notificationProgress.getAndSet(next) != next) updateNotification()
+                    onQueueUpdate(items)
+                },
+                onProgress = { progress ->
+                    if (notificationGate.shouldEmit(progress)) updateNotification(progress.percent)
+                    onProgress(progress)
+                },
+                onPrefetchMetadata = onPrefetchMetadata,
+            )
+        } finally {
+            DownloadService.endWork(appContext)
+        }
     }
 
     private suspend fun downloadPlaylistSerialized(
@@ -247,10 +277,14 @@ object PlaylistDownloadOrchestrator {
         dao.updatePlaylistSessionStatus(sessionId, "DOWNLOADING", now)
         isCancelled = false
 
-        val mutableItems = queue.items.toMutableList()
+        // The screen may still hold the initial queue after a previous run.
+        // Recover durable states before deciding which tracks need another attempt.
+        val persistedByPosition = dao.getTasksForSession(sessionId).associateBy { it.position }
+        val mutableItems = queue.items.map { item ->
+            PlaylistSessionRecovery.withPersistedState(item, persistedByPosition[item.position])
+        }.toMutableList()
         // Revalidate only terminal task URIs on resume, not the entire library.
         // Never delete a previous recording when its task needs another attempt.
-        val persistedByPosition = dao.getTasksForSession(sessionId).associateBy { it.position }
         for (index in mutableItems.indices) {
             val item = mutableItems[index]
             val terminal = item.downloadState == TrackQueueState.COMPLETED ||
@@ -258,6 +292,9 @@ object PlaylistDownloadOrchestrator {
             if (terminal) {
                 val task = persistedByPosition[item.position]
                 val uri = task?.fileUri?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it) }
+                if (task?.status == "COMPLETED" && uri != null &&
+                    SavedAudioMetadata.unchanged(context, uri, task.bytes, task.updatedAtMs)
+                ) continue
                 val inspection = uri?.let { AudioCodecInspector.inspectAudioUri(context, it) }
                 val expected = maxOf(item.durationSeconds ?: 0, task?.durationSeconds ?: 0).toLong() * 1000L
                 val valid = inspection != null &&
@@ -451,6 +488,7 @@ object PlaylistDownloadOrchestrator {
                                 }
 
                                 // JIT stream resolve with priority BACKGROUND through governor
+                                val progressGate = ProgressEmissionGate()
                                 val result = executeWithRetry(metadata.id) {
                                     if (skipController.isRequested(position)) {
                                         throw SoundCloudException(SoundCloudError.DownloadCancelled())
@@ -460,6 +498,7 @@ object PlaylistDownloadOrchestrator {
                                         metadata = metadata,
                                         proxyUrl = downloadRoute.proxyUrl,
                                         priority = SoundCloudRequestPriority.BACKGROUND,
+                                        retryAttempts = 1,
                                     ) { progress ->
                                         if (isCancelled) {
                                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
@@ -467,6 +506,7 @@ object PlaylistDownloadOrchestrator {
                                         if (skipController.isRequested(position)) {
                                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
                                         }
+                                        if (!progressGate.shouldEmit(progress)) return@executeDownload
                                         AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS position=$position percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
                                         primaryActivePosition.compareAndSet(-1, position)
                                         if (primaryActivePosition.get() == position) {
@@ -616,12 +656,12 @@ object PlaylistDownloadOrchestrator {
         val dao = SoundoDatabase.get(context).libraryDao()
         val now = System.currentTimeMillis()
         val existingSession = dao.getPlaylistSession(sessionId)
-        if (existingSession != null && existingSession.status in setOf("QUEUED", "DOWNLOADING", "PAUSED", "FAILED")) {
-            val existingTasks = dao.getTasksForSession(sessionId)
-            if (existingTasks.isNotEmpty()) {
-                AppLogger.i(TAG, "SC_PLAYLIST_EXISTING_SESSION_REUSED sessionId=$sessionId tasks=${existingTasks.size} status=${existingSession.status}")
-                return existingTasks.map(PlaylistSessionRecovery::toQueueItem)
-            }
+        val existingTasks = if (existingSession != null && existingSession.status in setOf("QUEUED", "DOWNLOADING", "PAUSED", "FAILED")) {
+            dao.getTasksForSession(sessionId)
+        } else emptyList()
+        if (existingTasks.isNotEmpty() && (existingSession?.status == "DOWNLOADING" ||
+                existingTasks.map { it.trackUrl } == items.map { it.url })) {
+            return existingTasks.map(PlaylistSessionRecovery::toQueueItem)
         }
         val sessionEntity = PlaylistDownloadSessionEntity(
             id = sessionId,
@@ -654,9 +694,14 @@ object PlaylistDownloadOrchestrator {
                 updatedAtMs = now,
             )
         }
-        dao.replacePlaylistSession(sessionEntity, taskEntities)
+        val reconciled = PlaylistSessionRecovery.reconcileTasks(taskEntities, existingTasks)
+        val reconciledSession = sessionEntity.copy(
+            completedTracks = reconciled.count { it.status == "COMPLETED" },
+            skippedTracks = reconciled.count { it.status == "SKIPPED_EXISTS" },
+        )
+        dao.replacePlaylistSession(reconciledSession, reconciled)
         AppLogger.i(TAG, "SC_PLAYLIST_PERSISTED sessionId=$sessionId tasks=${taskEntities.size}")
-        return items
+        return reconciled.map(PlaylistSessionRecovery::toQueueItem)
     }
 
     suspend fun restoreActiveSessions(context: Context): List<PlaylistQueue> = sessionExecutionGate.runExclusive {

@@ -42,7 +42,7 @@ object SoundCloudNativeResolver {
         }
 
         // 2. Check in-memory registry before making network call
-        SoundCloudTrackRegistry.get(targetUrl)?.let { cached ->
+        SoundCloudTrackRegistry.get(targetUrl)?.takeIf(SoundCloudTrackRegistry::hasStreamDetails)?.let { cached ->
             AppLogger.i(TAG, "SC_NATIVE_TRACK_REUSE cached=true transcodings=${cached.media?.transcodings?.size ?: 0}")
             return@withContext cached
         }
