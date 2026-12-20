@@ -23,17 +23,14 @@ import java.util.concurrent.TimeUnit
  */
 object SoundCloudNativeDownloader {
     private const val TAG = "SCNativeDownloader"
-    private const val DIRECT_CDN_COOLDOWN_MS = 10 * 60_000L
     private val mediaClients = LinkedHashMap<String, OkHttpClient>(4, 0.75f, true)
     private val hlsControllers = java.util.WeakHashMap<OkHttpClient, HlsConcurrencyController>()
-    private val directCdnCooldown = LinkedHashMap<String, Long>(16, 0.75f, true)
+    private val directCdnCooldown = DirectCdnCooldown()
 
-    @Synchronized private fun directAvailable(host: String): Boolean =
-        (directCdnCooldown[host] ?: 0L) <= System.currentTimeMillis()
+    private fun directAvailable(host: String): Boolean = directCdnCooldown.available(host)
 
-    @Synchronized private fun recordDirectFailure(host: String, error: IOException) {
-        directCdnCooldown[host] = System.currentTimeMillis() + DIRECT_CDN_COOLDOWN_MS
-        if (directCdnCooldown.size > 32) directCdnCooldown.entries.iterator().apply { next(); remove() }
+    private fun recordDirectFailure(host: String, error: IOException) {
+        directCdnCooldown.failed(host)
         AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$host reason=${error.javaClass.simpleName}")
     }
 
@@ -134,6 +131,7 @@ object SoundCloudNativeDownloader {
                 val route = if (tryDirect) buildMediaHttpClient(null).newBuilder()
                     .connectTimeout(4, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build() else client
                 downloadProgressiveStream(route, finalStreamUrl, tempFile, metadata.id, onProgress)
+                if (tryDirect) directCdnCooldown.succeeded(host)
             } catch (e: IOException) {
                 if (!tryDirect || !isMediaTransportFailure(e)) throw e
                 recordDirectFailure(host, e)
@@ -494,6 +492,7 @@ object SoundCloudNativeDownloader {
                 )
             }
             transferCompleted = true
+            if (direct && !useProxy.get()) directCdnCooldown.succeeded(host)
             AppLogger.i(TAG, "SC_HLS_TRANSFER_COMPLETE segments=${segmentUrls.size} bytes=$totalBytesWritten elapsedMs=${System.currentTimeMillis() - startMs} requestMs=${requestTimeMs.get()} parallelism=$parallelism")
         } catch (e: IOException) {
             if (HlsSegmentRetry.isTransient(e)) hadTransportFailure.set(true)
