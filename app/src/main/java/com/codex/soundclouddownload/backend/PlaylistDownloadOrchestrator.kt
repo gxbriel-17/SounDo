@@ -35,9 +35,9 @@ private data class ResolvedPlaylistEntries(
 
 object PlaylistDownloadOrchestrator {
     private const val TAG = "SCPlaylistOrchestrator"
-    private const val TRACK_DOWNLOAD_CONCURRENCY = 4
-    private const val PREFETCH_WINDOW = 4
-    private const val INITIAL_PREFETCH_WINDOW = 4
+    private const val TRACK_DOWNLOAD_CONCURRENCY = 6
+    private const val PREFETCH_WINDOW = 6
+    private const val INITIAL_PREFETCH_WINDOW = 6
     private const val PREFETCH_TIMEOUT_MS = 30_000L
     private const val CURRENT_PREFETCH_WAIT_MS = 1_000L
     private const val PREFETCH_CANCEL_TIMEOUT_MS = 250L
@@ -46,7 +46,7 @@ object PlaylistDownloadOrchestrator {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessionExecutionGate = PlaylistSessionExecutionGate()
-    private val prefetchSemaphore = Semaphore(4)
+    private val prefetchSemaphore = Semaphore(6)
     private val metadataPrefetch = PlaylistMetadataPrefetchRegistry<PrefetchKey, PrefetchMetadataRoute>(maxEntries = 256)
     private val prefetchGenerationSequence = AtomicLong()
     private val prefetchGenerationLock = Any()
