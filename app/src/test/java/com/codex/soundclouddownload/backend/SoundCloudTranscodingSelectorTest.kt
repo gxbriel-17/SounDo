@@ -6,6 +6,7 @@ import com.gxbriel.soundo.search.SoundCloudTranscoding
 import com.gxbriel.soundo.search.SoundCloudTranscodingFormat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SoundCloudTranscodingSelectorTest {
@@ -13,16 +14,19 @@ class SoundCloudTranscodingSelectorTest {
         url = url, format = SoundCloudTranscodingFormat(protocol, "audio/mp4")
     )
 
-    @Test fun `encrypted streams are never selected for native concatenation`() {
+    @Test fun `only supported encrypted HLS is offered and dispatched as HLS`() {
         val encrypted = stream("cbc-encrypted-hls", "encrypted")
+        val unsupported = stream("ctr-encrypted-hls", "unsupported")
         val clear = stream("hls", "clear")
         assertEquals(clear, SoundCloudTranscodingSelector.selectBest(SoundCloudMedia(listOf(encrypted, clear))))
-        assertNull(SoundCloudTranscodingSelector.selectBest(SoundCloudMedia(listOf(encrypted))))
-        assertNull(SoundCloudTranscodingSelector.selectMatching(SoundCloudMedia(listOf(encrypted, clear)), "encrypted"))
+        assertEquals(encrypted, SoundCloudTranscodingSelector.selectBest(SoundCloudMedia(listOf(encrypted))))
+        assertTrue(SoundCloudTranscodingSelector.isHls(encrypted))
+        assertNull(SoundCloudTranscodingSelector.selectBest(SoundCloudMedia(listOf(unsupported))))
+        assertNull(SoundCloudTranscodingSelector.selectMatching(SoundCloudMedia(listOf(unsupported, clear)), "unsupported"))
         val track = SoundCloudSearchTrack(
             id = "test", title = "test", canonicalUrl = "https://soundcloud.com/test/track",
-            media = SoundCloudMedia(listOf(encrypted, clear))
+            media = SoundCloudMedia(listOf(encrypted, unsupported, clear))
         )
-        assertEquals(1, SoundCloudTrackRegistry.toSoundCloudMetadata(track).formats.size)
+        assertEquals(2, SoundCloudTrackRegistry.toSoundCloudMetadata(track).formats.size)
     }
 }

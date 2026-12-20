@@ -36,9 +36,13 @@ object SoundCloudTranscodingSelector {
                 !DownloadIntegrity.isTooShort(tc.durationMs, expectedDurationMs)
             )
 
-    /** The native concatenation downloader cannot handle encrypted HLS. */
+    /** Only identity AES-128 CBC can be handled by the native HLS downloader. */
     internal fun isSupportedTransport(tc: SoundCloudTranscoding): Boolean =
-        tc.format.protocol.lowercase().split('-').none { it == "encrypted" }
+        tc.format.protocol.equals("cbc-encrypted-hls", true) ||
+            tc.format.protocol.lowercase().split('-').none { it == "encrypted" }
+
+    internal fun isHls(tc: SoundCloudTranscoding): Boolean =
+        tc.format.protocol.equals("hls", true) || tc.format.protocol.equals("cbc-encrypted-hls", true)
 
     fun selectMatching(media: SoundCloudMedia?, targetUrlOrPreset: String?, expectedDurationMs: Long = 0L): SoundCloudTranscoding? {
         if (targetUrlOrPreset.isNullOrBlank()) return selectBest(media, expectedDurationMs)
@@ -81,8 +85,9 @@ object SoundCloudTranscodingSelector {
             } else {
                 score += 100
             }
-        } else if (protocol == "hls") {
+        } else if (isHls(tc)) {
             score += 1000
+            if (protocol == "cbc-encrypted-hls") score -= 50
             if (mime.contains("mp4") || mime.contains("aac") || tc.preset.contains("aac")) score += 300
             else if (mime.contains("opus") || mime.contains("ogg") || tc.preset.contains("opus")) score += 250
             else if (mime.contains("mpeg") || mime.contains("mp3")) score += 200
