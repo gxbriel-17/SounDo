@@ -426,6 +426,7 @@ object SoundCloudNativeDownloader {
                             else if (useHttp1.get()) http1Client else segmentClient
                         val call = routeClient.newCall(request)
                         val requestStart = System.nanoTime()
+                        var stage = "headers"
                         calls.add(call)
                         if (isDirectCall) directCalls.add(call)
                         try {
@@ -436,6 +437,7 @@ object SoundCloudNativeDownloader {
                             call.execute().use { response ->
                                 if (response.code != 200) throw HlsHttpException(response.code)
                                 metrics.routeResponded()
+                                stage = "body"
                                 val body = response.body ?: throw IOException("Empty segment body")
                                 val expected = body.contentLength()
                                 val maxBytes = 16 * 1024 * 1024
@@ -457,6 +459,7 @@ object SoundCloudNativeDownloader {
                                 output.toByteArray()
                             }
                         } catch (e: IOException) {
+                            AppLogger.w(TAG, "SC_HLS_SEGMENT_FAILURE index=$index stage=$stage direct=$isDirectCall elapsedMs=${(System.nanoTime() - requestStart) / 1_000_000} failure=${e.javaClass.simpleName}")
                             if (e is HlsHttpException || Thread.currentThread().isInterrupted || SoundCloudDownloadEngine.isCancelled()) throw e
                             if (isDirectCall && (useProxy.get() || isMediaTransportFailure(e))) {
                                 hadTransportFailure.set(true)
@@ -470,8 +473,7 @@ object SoundCloudNativeDownloader {
                                 throw java.net.SocketException("Direct route switched").apply { initCause(e) }
                             }
                             if (HlsSegmentRetry.isTransient(e)) hadTransportFailure.set(true)
-                            val connectionReset = e is java.io.EOFException || e is java.net.SocketException ||
-                                e.javaClass.simpleName == "StreamResetException"
+                            val connectionReset = HlsSegmentRetry.shouldUseHttp1(e)
                             if (connectionReset && useHttp1.compareAndSet(false, true)) {
                                 AppLogger.w(TAG, "SC_HLS_TRANSPORT_FALLBACK protocol=http1 failure=${e.javaClass.simpleName}")
                             }

@@ -10,6 +10,10 @@ internal class HlsHttpException(val status: Int) : IOException("HLS segment HTTP
 
 /** Retry one transient segment failure without restarting the entire track. */
 internal object HlsSegmentRetry {
+    fun shouldUseHttp1(failure: IOException): Boolean =
+        failure is SocketTimeoutException || failure is EOFException || failure is SocketException ||
+            failure.javaClass.simpleName == "StreamResetException"
+
     fun isTransient(failure: IOException): Boolean = when (failure) {
         is HlsHttpException -> failure.status in setOf(500, 502, 503, 504)
         is SocketTimeoutException, is SocketException, is EOFException, is java.net.UnknownHostException -> true

@@ -9,6 +9,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HlsTransferMetricsTest {
+    @Test fun timeoutsPermitHttp1FallbackButHttpErrorsDoNot() {
+        assertTrue(HlsSegmentRetry.shouldUseHttp1(java.net.SocketTimeoutException()))
+        org.junit.Assert.assertFalse(HlsSegmentRetry.shouldUseHttp1(HlsHttpException(429)))
+        org.junit.Assert.assertFalse(HlsSegmentRetry.shouldUseHttp1(HlsHttpException(403)))
+    }
+
     @Test fun measuresMediaSeparatelyFromInitAndRouteSwitch() {
         var now = 100L
         val metrics = HlsTransferMetrics { now }
