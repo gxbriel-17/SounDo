@@ -297,7 +297,7 @@ object SoundCloudNativeDownloader {
         val parsedDurationMs = (totalExtinfSeconds * 1000.0).toLong()
         AppLogger.i(TAG, "SC_HLS_SEGMENTS_FOUND count=${segmentUrls.size} hasInit=${initSegmentUrl != null} durationMs=$parsedDurationMs")
 
-        // Keep at most three requests in flight and write in manifest order.
+        // Keep a bounded number of requests in flight and write in manifest order.
         // A failed segment aborts the track; the existing bounded retry policy handles it.
         val urls = listOfNotNull(initSegmentUrl) + segmentUrls
         val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
@@ -308,7 +308,8 @@ object SoundCloudNativeDownloader {
             FileOutputStream(outputFile).use { outputStream ->
                 OrderedSegmentDownloader.download(
                     count = urls.size,
-                    fetch = { index ->
+                    parallelism = 4,
+                    fetch = { index -> HlsSegmentRetry.execute {
                         if (SoundCloudDownloadEngine.isCancelled()) {
                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
                         }
@@ -326,7 +327,7 @@ object SoundCloudNativeDownloader {
                                 throw InterruptedException("HLS download cancelled")
                             }
                             call.execute().use { response ->
-                                if (response.code != 200) throw IOException("Segment $index download failed: HTTP ${response.code}")
+                                if (response.code != 200) throw HlsHttpException(response.code)
                                 val body = response.body ?: throw IOException("Empty segment body")
                                 val expected = body.contentLength()
                                 val maxBytes = 16 * 1024 * 1024
@@ -350,7 +351,7 @@ object SoundCloudNativeDownloader {
                             requestTimeMs.addAndGet((System.nanoTime() - requestStart) / 1_000_000)
                             calls.remove(call)
                         }
-                    },
+                    } },
                     consume = { index, bytes ->
                         if (SoundCloudDownloadEngine.isCancelled()) {
                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
@@ -372,7 +373,7 @@ object SoundCloudNativeDownloader {
                     },
                 )
             }
-            AppLogger.i(TAG, "SC_HLS_TRANSFER_COMPLETE segments=${segmentUrls.size} bytes=$totalBytesWritten elapsedMs=${System.currentTimeMillis() - startMs} requestMs=${requestTimeMs.get()} parallelism=3")
+            AppLogger.i(TAG, "SC_HLS_TRANSFER_COMPLETE segments=${segmentUrls.size} bytes=$totalBytesWritten elapsedMs=${System.currentTimeMillis() - startMs} requestMs=${requestTimeMs.get()} parallelism=4")
         } finally {
             calls.forEach { it.cancel() }
         }

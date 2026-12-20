@@ -937,12 +937,16 @@ object SoundCloudProvider {
 
         try {
             onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.DOWNLOADING, percent = 0, statusText = "Загрузка аудио..."))
+            val progressGate = ProgressEmissionGate()
 
             val response = YtDlpRuntimeManager.execute(
                 context = context,
                 request = request,
                 redirectErrorStream = true
             ) { progress, eta, speed ->
+                if (!progressGate.shouldEmit(DownloadProgress(
+                        trackId = metadata.id, phase = DownloadPhase.DOWNLOADING, percent = progress.toInt(),
+                    ))) return@execute
                 val speedVal = parseSpeed(speed)
                 val currentBytes = sessionDir.listFiles()?.maxOfOrNull { it.length() }?.takeIf { it > 0L }
                 val approxTotal = currentBytes?.let { bytes ->

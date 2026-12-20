@@ -32,7 +32,7 @@ private data class ResolvedPlaylistEntries(
 
 object PlaylistDownloadOrchestrator {
     private const val TAG = "SCPlaylistOrchestrator"
-    private const val PREFETCH_WINDOW = 1
+    private const val PREFETCH_WINDOW = 2
     private const val INITIAL_PREFETCH_WINDOW = 1
     private const val PREFETCH_TIMEOUT_MS = 30_000L
     private const val CURRENT_PREFETCH_WAIT_MS = 1_000L
@@ -254,6 +254,11 @@ object PlaylistDownloadOrchestrator {
             if (terminal) {
                 val task = persistedByPosition[item.position]
                 val uri = task?.fileUri?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it) }
+                // Completed files were decoded and validated before saving. Recheck
+                // their metadata on resume, decoding again only if it changed.
+                if (task?.status == "COMPLETED" && uri != null &&
+                    SavedAudioMetadata.unchanged(context, uri, task.bytes, task.updatedAtMs)
+                ) continue
                 val inspection = uri?.let { AudioCodecInspector.inspectAudioUri(context, it) }
                 val expected = maxOf(item.durationSeconds ?: 0, task?.durationSeconds ?: 0).toLong() * 1000L
                 val valid = inspection != null &&
@@ -288,7 +293,6 @@ object PlaylistDownloadOrchestrator {
                 continue
             }
             val route = prefetchSessionRoute ?: sessionRoute
-            var nextPrefetchStarted = false
 
             // Check if already completed in DB
             if (item.downloadState == TrackQueueState.COMPLETED ||
@@ -417,6 +421,8 @@ object PlaylistDownloadOrchestrator {
                 )
 
                 // JIT stream resolve with priority BACKGROUND through governor
+                prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, generation, onPrefetchMetadata)
+                val progressGate = ProgressEmissionGate()
                 val result = executeWithRetry(metadata.id) {
                     if (skipController.isRequested(position)) {
                         throw SoundCloudException(SoundCloudError.DownloadCancelled())
@@ -433,10 +439,7 @@ object PlaylistDownloadOrchestrator {
                         if (skipController.isRequested(position)) {
                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
                         }
-                        if (!nextPrefetchStarted && progress.phase == DownloadPhase.DOWNLOADING) {
-                            nextPrefetchStarted = true
-                            prefetchWindow(context, mutableItems, index + 1, PREFETCH_WINDOW, downloadRoute, generation, onPrefetchMetadata)
-                        }
+                        if (!progressGate.shouldEmit(progress)) return@executeDownload
                         AppLogger.i(TAG, "SC_DOWNLOAD_PROGRESS position=$position percent=${progress.percent ?: -1} bytes=${progress.downloadedBytes ?: -1} speed=${progress.speedBytesPerSec ?: -1}")
                         progressDispatcher.emit(progress.copy(trackId = metadata.id, statusText = "$position/${mutableItems.size}"))
                     }
@@ -794,7 +797,10 @@ object PlaylistDownloadOrchestrator {
         onPrefetchMetadata: (Long, String, SoundCloudMetadata) -> Unit,
     ) {
         if (generation != currentPrefetchGeneration || sessionRoutesExhausted) return
-        items.drop(startIndex).take(count).forEach { item ->
+        items.asSequence().drop(startIndex).filter {
+            it.downloadState != TrackQueueState.COMPLETED && it.downloadState != TrackQueueState.SKIPPED_EXISTS &&
+                it.downloadState != TrackQueueState.SKIPPED
+        }.take(count).forEach { item ->
             val key = PrefetchKey(generation, item.url)
             if (item.url.isBlank() || metadataPrefetch.cached(key) != null) return@forEach
             metadataPrefetch.startOrJoin(

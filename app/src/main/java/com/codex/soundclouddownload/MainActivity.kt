@@ -1605,6 +1605,7 @@ private fun DownloadScreen(
         metadata != null ||
         playlistQueue != null ||
         error != null
+    var playlistExpanded by remember(playlistQueue?.sourceUrl) { mutableStateOf(false) }
 
     val resetSearchToIdle: () -> Unit = {
         DownloadScreenState.resolveJob?.cancel()
@@ -2059,6 +2060,8 @@ private fun DownloadScreen(
                 PlaylistPreviewCard(
                     queue = queue,
                     items = playlistItems,
+                    isExpanded = playlistExpanded,
+                    onToggleExpanded = { playlistExpanded = !playlistExpanded },
                     isDownloading = isDownloading,
                     isPaused = isPaused,
                     progress = progress,
@@ -2140,6 +2143,27 @@ private fun DownloadScreen(
                         }
                     },
                 )
+            }
+            if (playlistExpanded) {
+                items(
+                    count = playlistItems.size,
+                    key = { index -> "playlist-track:${queue.sourceUrl}:${playlistItems[index].position}" },
+                    contentType = { "playlist-track" },
+                ) { index ->
+                    val item = playlistItems[index]
+                    val active = isDownloading && item.downloadState == TrackQueueState.DOWNLOADING
+                    PlaylistTrackRow(
+                        item = item,
+                        isActive = active,
+                        currentPercent = if (active) progress.percent else null,
+                        modifier = Modifier.padding(horizontal = SoundoSpacing.xl),
+                    )
+                }
+                item(key = "playlist-collapse:${queue.sourceUrl}") {
+                    TextButton(onClick = { playlistExpanded = false }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.collapse_list), color = SoundoColors.primary)
+                    }
+                }
             }
         }
         metadata?.let { meta ->
@@ -2419,6 +2443,8 @@ private fun SearchResultItem(
 private fun PlaylistPreviewCard(
     queue: PlaylistQueue,
     items: List<TrackQueueItem>,
+    isExpanded: Boolean,
+    onToggleExpanded: () -> Unit,
     isDownloading: Boolean,
     isPaused: Boolean,
     progress: DownloadProgress,
@@ -2428,36 +2454,37 @@ private fun PlaylistPreviewCard(
     onCancel: () -> Unit,
     onRetryFailed: () -> Unit,
 ) {
-    var isExpanded by remember { mutableStateOf(false) }
     val totalTracks = queue.trackCount.coerceAtLeast(items.size).coerceAtLeast(1)
-    val completedCount = items.count { it.downloadState == TrackQueueState.COMPLETED }
-    val skippedCount = items.count {
+    val completedCount = remember(items) { items.count { it.downloadState == TrackQueueState.COMPLETED } }
+    val skippedCount = remember(items) { items.count {
         it.downloadState == TrackQueueState.SKIPPED || it.downloadState == TrackQueueState.SKIPPED_EXISTS
-    }
-    val failedCount = items.count { it.downloadState == TrackQueueState.FAILED }
-    val pendingCount = items.count {
+    } }
+    val failedCount = remember(items) { items.count { it.downloadState == TrackQueueState.FAILED } }
+    val pendingCount = remember(items) { items.count {
         it.downloadState != TrackQueueState.COMPLETED &&
             it.downloadState != TrackQueueState.SKIPPED &&
             it.downloadState != TrackQueueState.SKIPPED_EXISTS
-    }
+    } }
     val doneCount = completedCount + skippedCount
     val remainingCount = (totalTracks - doneCount - failedCount).coerceAtLeast(0)
     val isComplete = !isDownloading && doneCount > 0 && doneCount + failedCount >= totalTracks
 
-    val activeItem = items.firstOrNull { it.downloadState == TrackQueueState.DOWNLOADING }
-        ?: items.firstOrNull { progress.trackId != null && (it.url == progress.trackId || it.metadata?.id == progress.trackId) }
-        ?: items.firstOrNull { it.downloadState == TrackQueueState.WAITING || it.downloadState == TrackQueueState.PREFETCHING }
+    val activeItem = remember(items, progress.trackId) {
+        items.firstOrNull { it.downloadState == TrackQueueState.DOWNLOADING }
+            ?: items.firstOrNull { progress.trackId != null && (it.url == progress.trackId || it.metadata?.id == progress.trackId) }
+            ?: items.firstOrNull { it.downloadState == TrackQueueState.WAITING || it.downloadState == TrackQueueState.PREFETCHING }
+    }
 
     val currentTrackPercent = progress.percent ?: 0
     val overallFraction = ((doneCount.toFloat() + (if (isDownloading) (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f) else 0f)) / totalTracks.toFloat()).coerceIn(0f, 1f)
     val overallPercent = (overallFraction * 100).toInt().coerceIn(0, 100)
 
-    val animatedOverallProgress by animateFloatAsState(
+    val animatedOverallProgress = animateFloatAsState(
         targetValue = overallFraction,
         animationSpec = tween(durationMillis = 350, easing = LinearEasing),
         label = "overallPlaylistProgress",
     )
-    val animatedTrackProgress by animateFloatAsState(
+    val animatedTrackProgress = animateFloatAsState(
         targetValue = (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 200, easing = LinearEasing),
         label = "currentTrackProgress",
@@ -2573,7 +2600,7 @@ private fun PlaylistPreviewCard(
                     }
 
                     LinearProgressIndicator(
-                        progress = { animatedOverallProgress },
+                        progress = { animatedOverallProgress.value },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
@@ -2654,7 +2681,7 @@ private fun PlaylistPreviewCard(
                         }
 
                         LinearProgressIndicator(
-                            progress = { animatedTrackProgress },
+                            progress = { animatedTrackProgress.value },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(4.dp)
@@ -2775,10 +2802,10 @@ private fun PlaylistPreviewCard(
             }
 
             // в”Ђв”Ђ Track List Collapsible в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-            val displayItems = if (isExpanded || isDownloading) items.take(if (isExpanded) items.size else 4) else items.take(3)
+            val displayItems = if (isExpanded) emptyList() else items.take(if (isDownloading) 4 else 3)
             Column(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs)) {
                 displayItems.forEach { item ->
-                    val isActiveTrack = isDownloading && (item.url == activeItem?.url || item.metadata?.id == activeItem?.metadata?.id)
+                    val isActiveTrack = isDownloading && item.downloadState == TrackQueueState.DOWNLOADING
                     PlaylistTrackRow(
                         item = item,
                         isActive = isActiveTrack,
@@ -2788,7 +2815,7 @@ private fun PlaylistPreviewCard(
                 val hiddenCount = items.size - displayItems.size
                 if (items.size > 3) {
                     TextButton(
-                        onClick = { isExpanded = !isExpanded },
+                        onClick = onToggleExpanded,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(

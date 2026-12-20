@@ -58,12 +58,12 @@ object SoundCloudTranscodingSelector {
         if (!snipped) score += 5000 else score -= 5000
 
         // HQ bonus
-        if (quality == "hq") score += 200
+        if (quality == "hq") score += 1000
 
         // Prefer direct full-length progressive streams when SoundCloud exposes them.
         if (protocol == "progressive") {
             if (!snipped) {
-                score += 1200
+                score += 1600
                 if (mime.contains("mpeg") || mime.contains("mp3")) score += 200
                 else if (mime.contains("mp4") || mime.contains("aac")) score += 150
                 else score += 50
