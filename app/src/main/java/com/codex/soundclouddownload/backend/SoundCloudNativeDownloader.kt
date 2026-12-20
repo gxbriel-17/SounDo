@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -24,6 +25,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -38,11 +40,20 @@ import java.util.concurrent.atomic.AtomicLong
 object SoundCloudNativeDownloader {
     private const val TAG = "SCNativeDownloader"
     private const val HLS_SEGMENT_CONCURRENCY = 4
+    private const val HLS_REORDER_WINDOW = HLS_SEGMENT_CONCURRENCY * 2
+    private const val PROGRESS_THROTTLE_MS = 200L
     private const val DIRECT_CDN_COOLDOWN_MS = 10 * 60_000L
     private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    private val sharedConnectionPool = ConnectionPool(16, 2, TimeUnit.MINUTES)
+    private val sharedConnectionPool = ConnectionPool(20, 2, TimeUnit.MINUTES)
     private val mediaClientCache = ConcurrentHashMap<String, OkHttpClient>()
     private val directCdnBlockedUntil = ConcurrentHashMap<String, Long>()
+
+    fun clearDirectRouteCooldowns() {
+        directCdnBlockedUntil.clear()
+    }
+
+    internal fun isDirectHostBlocked(host: String): Boolean =
+        (directCdnBlockedUntil[host] ?: 0L) > System.currentTimeMillis()
 
     suspend fun downloadTrack(
         context: Context,
@@ -99,8 +110,16 @@ object SoundCloudNativeDownloader {
         val isHls = transcoding.format.protocol.equals("hls", ignoreCase = true) || finalStreamUrl.contains(".m3u8")
 
         AppLogger.i(TAG, "SC_MEDIA_DOWNLOAD_START isHls=$isHls host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)}")
-        onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.DOWNLOADING, percent = 0, statusText = "Загрузка аудиопотока..."))
+        onProgress(
+            DownloadProgress(
+                trackId = metadata.id,
+                phase = DownloadPhase.PREPARING,
+                percent = 0,
+                statusText = if (isHls) "Получение плейлиста..." else "Подключение к медиа-серверу..."
+            )
+        )
 
+        val transferStartMs = System.currentTimeMillis()
         val hlsDurationMs = if (isHls) {
             downloadHlsStream(
                 proxyUrl = proxyUrl,
@@ -120,12 +139,15 @@ object SoundCloudNativeDownloader {
             0L
         }
 
+        val transferMs = System.currentTimeMillis() - transferStartMs
         val totalDownloadMs = System.currentTimeMillis() - downloadStartMs
-        AppLogger.i(TAG, "SC_DOWNLOAD_COMPLETE bytes=${tempFile.length()} totalMs=$totalDownloadMs")
+        AppLogger.i(TAG, "SC_DOWNLOAD_COMPLETE bytes=${tempFile.length()} transferMs=$transferMs totalMs=$totalDownloadMs")
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.SAVING, percent = 99, statusText = "Сохранение аудиофайла..."))
 
         // 5. Codec inspection and MediaStore persistence
+        val codecStartMs = System.currentTimeMillis()
         val inspection = AudioCodecInspector.inspectAudioFileCancellable(context, tempFile, SoundCloudDownloadEngine::isCancelled)
+        val codecInspectMs = System.currentTimeMillis() - codecStartMs
         val effectiveDurationMs = inspection.durationMs
         if (isHls && DownloadIntegrity.isTooShort(hlsDurationMs, expectedDurationMs)) {
             throw SoundCloudException(SoundCloudError.Extraction("Неполный HLS-плейлист"))
@@ -156,6 +178,7 @@ object SoundCloudNativeDownloader {
         val fileName = "$displayArtist - ${metadata.title}.$actualExt"
         currentCoroutineContext().ensureActive()
         val finalDurationMs = if (effectiveDurationMs > 0L) effectiveDurationMs else (metadata.durationSeconds.toLong() * 1000L).takeIf { it > 0L }
+        val persistStartMs = System.currentTimeMillis()
         val saveResult = StorageManager.saveAudioFileAtomic(
             context = context,
             sourceFile = tempFile,
@@ -166,6 +189,8 @@ object SoundCloudNativeDownloader {
             durationMs = finalDurationMs,
             sourceTrackId = metadata.id,
         ).toDownloadResult(trackId = metadata.id)
+        val persistMs = System.currentTimeMillis() - persistStartMs
+        AppLogger.i(TAG, "SC_STAGE_TIMINGS resolveMs=$resolveElapsed transferMs=$transferMs codecMs=$codecInspectMs persistMs=$persistMs")
 
         tempFile.delete()
         AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS saved=true")
@@ -252,13 +277,19 @@ object SoundCloudNativeDownloader {
         }
     }
 
-    private suspend fun downloadHlsStream(
+    internal suspend fun downloadHlsStream(
         proxyUrl: String?,
         playlistUrl: String,
         outputFile: File,
         trackId: String,
-        onProgress: (DownloadProgress) -> Unit
+        onProgress: (DownloadProgress) -> Unit,
+        directClientOverride: OkHttpClient? = null,
+        proxyClientOverride: OkHttpClient? = null,
     ): Long {
+        val directClient = directClientOverride ?: buildMediaHttpClient(null)
+        val proxyClient = proxyClientOverride ?: if (!proxyUrl.isNullOrBlank()) buildMediaHttpClient(proxyUrl) else null
+        val preferProxyForTrack = AtomicBoolean(proxyUrl != null && isDirectHostBlocked(DownloadDiagnostics.safeHost(playlistUrl)))
+
         // 1. Fetch .m3u8 playlist (prefer direct CDN when reachable; fall back to ByeDPI proxy on network failure)
         val playlistRequest = Request.Builder()
             .url(playlistUrl)
@@ -266,14 +297,25 @@ object SoundCloudNativeDownloader {
             .header("Referer", "https://soundcloud.com/")
             .build()
 
-        val (playlistContent, activeClient, isDirect) = executeWithDirectFastPath(playlistUrl, proxyUrl) { client, direct ->
+        val manifestStartMs = System.currentTimeMillis()
+        val (playlistContent, manifestTtfbMs, isDirectManifest) = executeWithDirectFastPath(
+            url = playlistUrl,
+            directClient = directClient,
+            proxyClient = proxyClient,
+            preferProxyForTrack = preferProxyForTrack,
+        ) { client, direct ->
+            val ttfbStart = System.currentTimeMillis()
             client.newCall(playlistRequest).execute().use { response ->
+                val ttfb = System.currentTimeMillis() - ttfbStart
                 if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS playlist fetch failed: HTTP ${response.code}")
-                Triple(response.body?.string().orEmpty(), client, direct)
+                Triple(response.body?.string().orEmpty(), ttfb, direct)
             }
         }
-        val fallbackProxyClient = if (isDirect && !proxyUrl.isNullOrBlank()) buildMediaHttpClient(proxyUrl) else null
-        AppLogger.i(TAG, "SC_MEDIA_ROUTE host=${DownloadDiagnostics.safeHost(playlistUrl)} route=${if (isDirect) "DIRECT" else "PROXY"} isHls=true")
+        val manifestTotalMs = System.currentTimeMillis() - manifestStartMs
+        AppLogger.i(
+            TAG,
+            "SC_MEDIA_ROUTE host=${DownloadDiagnostics.safeHost(playlistUrl)} route=${if (isDirectManifest) "DIRECT" else "PROXY"} isHls=true manifestTtfbMs=$manifestTtfbMs manifestTotalMs=$manifestTotalMs"
+        )
 
         // Only concatenate simple, complete VOD media playlists. Unsupported manifests fail closed.
         if (!playlistContent.trimStart().startsWith("#EXTM3U") ||
@@ -324,70 +366,112 @@ object SoundCloudNativeDownloader {
         val parsedDurationMs = (totalExtinfSeconds * 1000.0).toLong()
         AppLogger.i(TAG, "SC_HLS_SEGMENTS_FOUND count=${segmentUrls.size} hasInit=${initSegmentUrl != null} durationMs=$parsedDurationMs")
 
-        // 3. Download segments concurrently and write in order
+        // 3. Download segments concurrently within a bounded reorder window and write in order
         val connectStart = System.currentTimeMillis()
-        val firstByteLogged = AtomicBoolean(false)
+        val firstInitByteLogged = AtomicBoolean(false)
+        val firstMediaByteLogged = AtomicBoolean(false)
         val totalBytesDownloaded = AtomicLong(0L)
         val completedSegments = AtomicInteger(0)
+        val retryCount = AtomicInteger(0)
+        val lastProgressEmitMs = AtomicLong(0L)
         val urls = listOfNotNull(initSegmentUrl) + segmentUrls
         val hasInit = initSegmentUrl != null
         val segmentBuffers = arrayOfNulls<ByteArray>(urls.size)
+        val segmentDurationsMs = Collections.synchronizedList(mutableListOf<Long>())
         val writeLock = Mutex()
-        var nextWriteIndex = 0
+        val nextWriteIndex = AtomicInteger(0)
         val semaphore = Semaphore(HLS_SEGMENT_CONCURRENCY)
+
+        onProgress(
+            DownloadProgress(
+                trackId = trackId,
+                phase = DownloadPhase.DOWNLOADING,
+                percent = 0,
+                downloadedBytes = 0L,
+                totalBytes = null,
+                statusText = "Загрузка аудиопотока..."
+            )
+        )
 
         FileOutputStream(outputFile).use { outputStream ->
             coroutineScope {
                 urls.mapIndexed { index, segUrl ->
                     async(Dispatchers.IO) {
+                        while (index - nextWriteIndex.get() >= HLS_REORDER_WINDOW) {
+                            currentCoroutineContext().ensureActive()
+                            delay(15)
+                        }
                         semaphore.withPermit {
                             currentCoroutineContext().ensureActive()
+                            val segStartMs = System.currentTimeMillis()
                             val bytes = fetchHlsSegmentWithRetry(
-                                client = activeClient,
-                                fallbackClient = fallbackProxyClient,
+                                directClient = directClient,
+                                proxyClient = proxyClient,
+                                preferProxyForTrack = preferProxyForTrack,
                                 segUrl = segUrl,
                                 index = index,
+                                isInitSegment = hasInit && index == 0,
                                 connectStart = connectStart,
-                                firstByteLogged = firstByteLogged,
+                                firstInitByteLogged = firstInitByteLogged,
+                                firstMediaByteLogged = firstMediaByteLogged,
+                                retryCount = retryCount,
                             )
+                            segmentDurationsMs.add(System.currentTimeMillis() - segStartMs)
                             val downloadedNow = totalBytesDownloaded.addAndGet(bytes.size.toLong())
                             val doneCount = completedSegments.incrementAndGet()
                             writeLock.withLock {
                                 segmentBuffers[index] = bytes
-                                while (nextWriteIndex < urls.size) {
-                                    val ready = segmentBuffers[nextWriteIndex] ?: break
+                                while (true) {
+                                    val cursor = nextWriteIndex.get()
+                                    if (cursor >= urls.size) break
+                                    val ready = segmentBuffers[cursor] ?: break
                                     outputStream.write(ready)
-                                    segmentBuffers[nextWriteIndex] = null
-                                    nextWriteIndex++
+                                    segmentBuffers[cursor] = null
+                                    nextWriteIndex.incrementAndGet()
                                 }
                             }
 
                             val mediaDone = (doneCount - if (hasInit) 1 else 0).coerceAtLeast(0)
                             val percent = ((mediaDone * 100) / segmentUrls.size).coerceIn(0, 99)
-                            val elapsedMs = (System.currentTimeMillis() - connectStart).coerceAtLeast(1L)
-                            val speedBytesPerSec = (downloadedNow * 1000L) / elapsedMs
-                            val estimatedTotal = if (mediaDone > 0) (downloadedNow * segmentUrls.size) / mediaDone else null
-                            val etaSeconds = if (speedBytesPerSec > 0L && estimatedTotal != null && estimatedTotal > downloadedNow) {
-                                (estimatedTotal - downloadedNow) / speedBytesPerSec
-                            } else null
+                            val nowMs = System.currentTimeMillis()
+                            val prevEmit = lastProgressEmitMs.get()
+                            if (mediaDone == segmentUrls.size || (nowMs - prevEmit >= PROGRESS_THROTTLE_MS && lastProgressEmitMs.compareAndSet(prevEmit, nowMs))) {
+                                val elapsedMs = (nowMs - connectStart).coerceAtLeast(1L)
+                                val speedBytesPerSec = (downloadedNow * 1000L) / elapsedMs
+                                val estimatedTotal = if (mediaDone > 0) (downloadedNow * segmentUrls.size) / mediaDone else null
+                                val etaSeconds = if (speedBytesPerSec > 0L && estimatedTotal != null && estimatedTotal > downloadedNow) {
+                                    (estimatedTotal - downloadedNow) / speedBytesPerSec
+                                } else null
 
-                            onProgress(
-                                DownloadProgress(
-                                    trackId = trackId,
-                                    phase = DownloadPhase.DOWNLOADING,
-                                    percent = percent,
-                                    downloadedBytes = downloadedNow,
-                                    totalBytes = estimatedTotal,
-                                    speedBytesPerSec = speedBytesPerSec,
-                                    etaSeconds = etaSeconds,
-                                    statusText = "Загрузка потока: $percent%"
+                                onProgress(
+                                    DownloadProgress(
+                                        trackId = trackId,
+                                        phase = DownloadPhase.DOWNLOADING,
+                                        percent = percent,
+                                        downloadedBytes = downloadedNow,
+                                        totalBytes = estimatedTotal,
+                                        speedBytesPerSec = speedBytesPerSec,
+                                        etaSeconds = etaSeconds,
+                                        statusText = if (percent > 0) "Загрузка потока: $percent%" else "Загрузка аудиопотока..."
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }.awaitAll()
             }
         }
+
+        val transferElapsedMs = (System.currentTimeMillis() - connectStart).coerceAtLeast(1L)
+        val sortedDurations = segmentDurationsMs.toList().sorted()
+        val p50 = if (sortedDurations.isNotEmpty()) sortedDurations[sortedDurations.size / 2] else 0L
+        val p95 = if (sortedDurations.isNotEmpty()) sortedDurations[((sortedDurations.size - 1) * 95) / 100] else 0L
+        val totalBytes = totalBytesDownloaded.get()
+        val bytesPerSec = (totalBytes * 1000L) / transferElapsedMs
+        AppLogger.i(
+            TAG,
+            "SC_HLS_METRICS segments=${urls.size} bytes=$totalBytes transferMs=$transferElapsedMs bytesPerSec=$bytesPerSec p50Ms=$p50 p95Ms=$p95 retries=${retryCount.get()} route=${if (preferProxyForTrack.get()) "PROXY" else "DIRECT"}"
+        )
         return parsedDurationMs
     }
 
@@ -398,39 +482,65 @@ object SoundCloudNativeDownloader {
         proxyUrl: String?,
         block: (client: OkHttpClient, isDirect: Boolean) -> T,
     ): T {
+        val preferProxy = AtomicBoolean(proxyUrl != null && isDirectHostBlocked(DownloadDiagnostics.safeHost(url)))
+        return executeWithDirectFastPath(
+            url = url,
+            directClient = buildMediaHttpClient(null),
+            proxyClient = if (!proxyUrl.isNullOrBlank()) buildMediaHttpClient(proxyUrl) else null,
+            preferProxyForTrack = preferProxy,
+            block = block,
+        )
+    }
+
+    private inline fun <T> executeWithDirectFastPath(
+        url: String,
+        directClient: OkHttpClient,
+        proxyClient: OkHttpClient?,
+        preferProxyForTrack: AtomicBoolean,
+        block: (client: OkHttpClient, isDirect: Boolean) -> T,
+    ): T {
         val host = DownloadDiagnostics.safeHost(url)
-        val now = System.currentTimeMillis()
-        val directBlocked = (directCdnBlockedUntil[host] ?: 0L) > now
-        if (!proxyUrl.isNullOrBlank() && !directBlocked) {
+        val directBlocked = preferProxyForTrack.get() || isDirectHostBlocked(host)
+        if (proxyClient != null && !directBlocked) {
+            val attemptStart = System.currentTimeMillis()
             try {
-                return block(buildMediaHttpClient(null), true)
+                return block(directClient, true)
             } catch (e: HttpStatusIOException) {
                 throw e
             } catch (e: IOException) {
+                val fallbackLatencyMs = System.currentTimeMillis() - attemptStart
                 directCdnBlockedUntil[host] = System.currentTimeMillis() + DIRECT_CDN_COOLDOWN_MS
-                AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$host reason=${e.javaClass.simpleName}")
+                preferProxyForTrack.set(true)
+                AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$host reason=${e.javaClass.simpleName} latencyMs=$fallbackLatencyMs")
             }
         }
-        return block(buildMediaHttpClient(proxyUrl), proxyUrl.isNullOrBlank())
+        return block(proxyClient ?: directClient, proxyClient == null)
     }
 
     private suspend fun fetchHlsSegmentWithRetry(
-        client: OkHttpClient,
-        fallbackClient: OkHttpClient?,
+        directClient: OkHttpClient,
+        proxyClient: OkHttpClient?,
+        preferProxyForTrack: AtomicBoolean,
         segUrl: String,
         index: Int,
+        isInitSegment: Boolean,
         connectStart: Long,
-        firstByteLogged: AtomicBoolean,
+        firstInitByteLogged: AtomicBoolean,
+        firstMediaByteLogged: AtomicBoolean,
+        retryCount: AtomicInteger,
     ): ByteArray {
+        val segHost = DownloadDiagnostics.safeHost(segUrl)
         var lastError: IOException? = null
         repeat(2) { attempt ->
             currentCoroutineContext().ensureActive()
-            val targetClient = if (attempt == 1 && fallbackClient != null) fallbackClient else client
+            val useProxy = proxyClient != null && (preferProxyForTrack.get() || isDirectHostBlocked(segHost) || attempt == 1)
+            val targetClient = if (useProxy) proxyClient!! else directClient
             val segRequest = Request.Builder()
                 .url(segUrl)
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", "https://soundcloud.com/")
                 .build()
+            val attemptStart = System.currentTimeMillis()
             try {
                 targetClient.newCall(segRequest).execute().use { segResp ->
                     if (segResp.code != 200) throw HttpStatusIOException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
@@ -443,9 +553,14 @@ object SoundCloudNativeDownloader {
                     var segBytes: Int
                     while (segStream.read(buffer).also { segBytes = it } != -1) {
                         currentCoroutineContext().ensureActive()
-                        if (firstByteLogged.compareAndSet(false, true)) {
-                            val firstByteLatency = System.currentTimeMillis() - connectStart
-                            AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstByteLatency isHls=true")
+                        if (isInitSegment) {
+                            if (firstInitByteLogged.compareAndSet(false, true)) {
+                                val firstInitMs = System.currentTimeMillis() - connectStart
+                                AppLogger.i(TAG, "SC_MEDIA_FIRST_INIT_BYTE latencyMs=$firstInitMs")
+                            }
+                        } else if (firstMediaByteLogged.compareAndSet(false, true)) {
+                            val firstMediaMs = System.currentTimeMillis() - connectStart
+                            AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstMediaMs isHls=true")
                         }
                         out.write(buffer, 0, segBytes)
                         segmentRead += segBytes
@@ -459,7 +574,14 @@ object SoundCloudNativeDownloader {
                 throw e
             } catch (e: IOException) {
                 lastError = e
+                if (!useProxy && proxyClient != null) {
+                    val directFailMs = System.currentTimeMillis() - attemptStart
+                    directCdnBlockedUntil[segHost] = System.currentTimeMillis() + DIRECT_CDN_COOLDOWN_MS
+                    preferProxyForTrack.set(true)
+                    AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$segHost segment=$index reason=${e.javaClass.simpleName} latencyMs=$directFailMs")
+                }
                 if (attempt == 0) {
+                    retryCount.incrementAndGet()
                     AppLogger.w(TAG, "Retrying HLS segment $index after ${e.javaClass.simpleName}")
                 }
             }
