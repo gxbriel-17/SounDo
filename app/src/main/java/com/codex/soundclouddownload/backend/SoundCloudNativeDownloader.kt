@@ -449,7 +449,7 @@ object SoundCloudNativeDownloader {
                                 },
                             )
                             segmentDurationsMs.add(System.currentTimeMillis() - segStartMs)
-                            completedBytes.addAndGet(bytes.size.toLong())
+                            if (!hasInit || index != 0) completedBytes.addAndGet(bytes.size.toLong())
                             val mediaDone = if (hasInit && index == 0) completedMediaSegments.get()
                                 else completedMediaSegments.incrementAndGet()
                             writeLock.withLock {
