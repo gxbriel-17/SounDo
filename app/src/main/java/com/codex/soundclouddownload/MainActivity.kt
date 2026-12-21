@@ -3037,7 +3037,7 @@ private fun LibraryScreen(
         )
     }
     val deviceAudioPrefs = remember(context) { context.getSharedPreferences("device_audio_index", Context.MODE_PRIVATE) }
-    var deviceAudioEnabled by remember(context) { mutableStateOf(deviceAudioPrefs.getBoolean("enabled", false)) }
+    var deviceAudioEnabled by remember(context) { mutableStateOf(deviceAudioPrefs.getBoolean("enabled", true)) }
     var deviceAudioItems by remember(context) { mutableStateOf<List<DeviceAudioEntity>>(emptyList()) }
     var deviceAudioCount by remember(context) { mutableIntStateOf(0) }
     var deviceAudioScanTrigger by remember { mutableIntStateOf(0) }
@@ -3075,15 +3075,47 @@ private fun LibraryScreen(
         onRequestAudioAccess()
     }
 
+    DisposableEffect(context, deviceAudioEnabled, audioAccessGranted) {
+        if (!deviceAudioEnabled || !audioAccessGranted) {
+            onDispose { }
+        } else {
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            val refresh = Runnable { deviceAudioScanTrigger++ }
+            val observer = object : android.database.ContentObserver(handler) {
+                override fun onChange(selfChange: Boolean) {
+                    handler.removeCallbacks(refresh)
+                    handler.postDelayed(refresh, 750L)
+                }
+            }
+            val registered = try {
+                context.contentResolver.registerContentObserver(
+                    android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer,
+                )
+                true
+            } catch (_: SecurityException) {
+                false
+            }
+            onDispose {
+                handler.removeCallbacks(refresh)
+                if (registered) context.contentResolver.unregisterContentObserver(observer)
+            }
+        }
+    }
+
     LaunchedEffect(deviceAudioEnabled, audioAccessGranted, permissionRefresh, deviceAudioScanTrigger) {
-        if (!deviceAudioEnabled || !audioAccessGranted) return@LaunchedEffect
+        if (!deviceAudioEnabled || !audioAccessGranted) {
+            deviceAudioItems = emptyList()
+            deviceAudioCount = 0
+            isDeviceAudioScanning = false
+            return@LaunchedEffect
+        }
         val cached = withContext(Dispatchers.IO) {
             LocalAudioIndexRepository.getCount(context) to LocalAudioIndexRepository.getPage(context, 250, 0)
         }
         deviceAudioCount = cached.first
         deviceAudioItems = cached.second
-        if (deviceAudioScanTrigger > 0) {
-            isDeviceAudioScanning = true
+        isDeviceAudioScanning = true
+        try {
             val result = withContext(Dispatchers.IO) {
                 LocalAudioIndexRepository.scanAndStore(context)
             }
@@ -3094,7 +3126,7 @@ private fun LibraryScreen(
                     LocalAudioIndexRepository.getPage(context, 250, 0)
                 }
             }
-            deviceAudioScanTrigger = 0
+        } finally {
             isDeviceAudioScanning = false
         }
     }
