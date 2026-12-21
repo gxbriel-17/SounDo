@@ -216,7 +216,7 @@ data class PlaylistEntity(
     val updatedAtMs: Long,
 )
 
-@Entity(tableName = "playlist_tracks", primaryKeys = ["playlistId", "trackId"])
+@Entity(tableName = "playlist_tracks", primaryKeys = ["playlistId", "position"])
 @Immutable
 data class PlaylistTrackEntity(
     val playlistId: String,

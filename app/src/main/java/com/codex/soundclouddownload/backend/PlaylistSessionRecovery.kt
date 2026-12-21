@@ -31,13 +31,17 @@ internal object PlaylistSessionRecovery {
                 task.fileUri?.takeIf { it.isNotBlank() }
                     ?: if (sessionCompleted) existingTrackUris.getOrNull(task.position - 1)?.takeIf { it.isNotBlank() } else null
             }
-            .distinct()
             .toList()
         if (sessionCompleted) return available
 
         // A partial retry may add links but must preserve earlier saves and their order.
         // Empty means that the writer should leave the relations untouched.
-        val merged = (existingTrackUris + available).distinct()
+        val remaining = existingTrackUris.groupingBy { it }.eachCount().toMutableMap()
+        val additions = available.filter { uri ->
+            val count = remaining[uri] ?: 0
+            if (count > 0) { remaining[uri] = count - 1; false } else true
+        }
+        val merged = existingTrackUris + additions
         return if (merged == existingTrackUris) emptyList() else merged
     }
 

@@ -35,16 +35,26 @@ class PlaylistReconciliationTest {
             first.copy(position = 6),
         )
         assertEquals(
-            listOf("content://a", "content://e"),
+            listOf("content://a", "content://e", "content://a"),
             PlaylistSessionRecovery.libraryTrackUris(tasks, emptyList(), sessionCompleted = false),
         )
         assertEquals(
-            listOf("content://old", "content://a", "content://e"),
+            listOf("content://old", "content://a", "content://e", "content://a"),
             PlaylistSessionRecovery.libraryTrackUris(tasks, listOf("content://old", "content://a"), sessionCompleted = false),
         )
         assertEquals(
-            listOf("content://a", "content://e"),
+            listOf("content://a", "content://e", "content://a"),
             PlaylistSessionRecovery.libraryTrackUris(tasks, listOf("content://old"), sessionCompleted = true),
         )
+    }
+
+    @Test fun completedPlaylistPreservesRepeatedOccurrences() {
+        val a = PlaylistDownloadTaskEntity("session", 1, "a", null, "A", null, null, 100, "COMPLETED", null, "content://a", 42, 1)
+        val b = a.copy(position = 2, trackUrl = "b", fileUri = "content://b")
+        val again = a.copy(position = 3, status = "SKIPPED_EXISTS")
+        assertEquals(listOf("content://a", "content://b", "content://a"),
+            PlaylistSessionRecovery.libraryTrackUris(listOf(a, b, again), emptyList(), true))
+        assertEquals(listOf("content://a", "content://b", "content://a"),
+            PlaylistSessionRecovery.libraryTrackUris(listOf(a, b, again), listOf("content://a", "content://b"), false))
     }
 }
