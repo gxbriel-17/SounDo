@@ -2671,15 +2671,37 @@ private fun PlaylistPreviewCard(
             }
 
             // в”Ђв”Ђ Track List Collapsible в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-            val displayItems = if (isExpanded || isDownloading) items.take(if (isExpanded) items.size else 4) else items.take(3)
+            val collapsedLimit = if (isDownloading) 4 else 3
+            val displayItems = if (isExpanded) items else items.take(collapsedLimit)
             Column(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs)) {
-                displayItems.forEach { item ->
-                    val isActiveTrack = isDownloading && (item.url == activeItem?.url || item.metadata?.id == activeItem?.metadata?.id)
-                    PlaylistTrackRow(
-                        item = item,
-                        isActive = isActiveTrack,
-                        currentPercent = if (isActiveTrack) currentTrackPercent else null,
-                    )
+                if (isExpanded && items.size > collapsedLimit) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                    ) {
+                        items(
+                            items = displayItems,
+                            key = { item -> item.url },
+                        ) { item ->
+                            val isActiveTrack = isDownloading && (item.url == activeItem?.url || item.metadata?.id == activeItem?.metadata?.id)
+                            PlaylistTrackRow(
+                                item = item,
+                                isActive = isActiveTrack,
+                                currentPercent = if (isActiveTrack) currentTrackPercent else null,
+                            )
+                        }
+                    }
+                } else {
+                    displayItems.forEach { item ->
+                        val isActiveTrack = isDownloading && (item.url == activeItem?.url || item.metadata?.id == activeItem?.metadata?.id)
+                        PlaylistTrackRow(
+                            item = item,
+                            isActive = isActiveTrack,
+                            currentPercent = if (isActiveTrack) currentTrackPercent else null,
+                        )
+                    }
                 }
                 val hiddenCount = items.size - displayItems.size
                 if (items.size > 3) {

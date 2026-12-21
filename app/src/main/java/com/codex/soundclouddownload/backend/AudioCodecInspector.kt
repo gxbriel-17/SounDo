@@ -153,7 +153,7 @@ object AudioCodecInspector {
             var maxSeenSampleTimeUs = 0L
             val info = MediaCodec.BufferInfo()
             val startMs = SystemClock.elapsedRealtime()
-            val decodeDeadlineMs = startMs + 20_000L
+            val decodeDeadlineMs = startMs + 3_000L
             val isLongStream = declaredDurationUs > 15L * 60L * 1_000_000L
 
             while (!outputEnded) {

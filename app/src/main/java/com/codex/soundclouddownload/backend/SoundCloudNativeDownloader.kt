@@ -4,17 +4,24 @@ import android.content.Context
 import com.gxbriel.soundo.search.SoundCloudSearchTrack
 import com.gxbriel.soundo.search.SoundCloudTranscoding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Production Native Media Downloader for SoundCloud audio streams.
@@ -24,6 +31,19 @@ import java.util.concurrent.TimeUnit
 object SoundCloudNativeDownloader {
     private const val TAG = "SCNativeDownloader"
     private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    private const val HLS_CONCURRENCY = 6
+    private const val HLS_SEGMENT_MAX_ATTEMPTS = 2
+    private const val PROGRESS_THROTTLE_MS = 200L
+
+    private val baseMediaClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+    private val proxiedMediaClients = ConcurrentHashMap<String, OkHttpClient>()
 
     suspend fun downloadTrack(
         context: Context,
@@ -229,13 +249,13 @@ object SoundCloudNativeDownloader {
         }
     }
 
-    private fun downloadHlsStream(
+    private suspend fun downloadHlsStream(
         client: OkHttpClient,
         playlistUrl: String,
         outputFile: File,
         trackId: String,
         onProgress: (DownloadProgress) -> Unit
-    ): Long {
+    ): Long = coroutineScope {
         // 1. Fetch .m3u8 playlist
         val playlistRequest = Request.Builder()
             .url(playlistUrl)
@@ -297,77 +317,110 @@ object SoundCloudNativeDownloader {
         val parsedDurationMs = (totalExtinfSeconds * 1000.0).toLong()
         AppLogger.i(TAG, "SC_HLS_SEGMENTS_FOUND count=${segmentUrls.size} hasInit=${initSegmentUrl != null} durationMs=$parsedDurationMs")
 
-        // 3. Download and concatenate segments
+        // 3. Download segments with bounded concurrency and concatenate in order
         val connectStart = System.currentTimeMillis()
-        var firstByteLogged = false
+        val firstByteLogged = AtomicBoolean(false)
         var totalBytesWritten = 0L
+        val semaphore = Semaphore(HLS_CONCURRENCY)
+        val urls = listOfNotNull(initSegmentUrl) + segmentUrls
 
-        FileOutputStream(outputFile).use { outputStream ->
-            val buffer = ByteArray(32 * 1024)
-            val urls = listOfNotNull(initSegmentUrl) + segmentUrls
-            urls.forEachIndexed { index, segUrl ->
-                val segRequest = Request.Builder()
-                    .url(segUrl)
-                    .header("User-Agent", USER_AGENT)
-                    .header("Referer", "https://soundcloud.com/")
-                    .build()
+        val deferredSegments = urls.mapIndexed { index, segUrl ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    currentCoroutineContext().ensureActive()
+                    var lastError: IOException? = null
+                    var resultBytes: ByteArray? = null
+                    for (attempt in 1..HLS_SEGMENT_MAX_ATTEMPTS) {
+                        currentCoroutineContext().ensureActive()
+                        try {
+                            val segRequest = Request.Builder()
+                                .url(segUrl)
+                                .header("User-Agent", USER_AGENT)
+                                .header("Referer", "https://soundcloud.com/")
+                                .build()
 
-                client.newCall(segRequest).execute().use { segResp ->
-                    if (segResp.code != 200) throw IOException("Segment $index download failed: HTTP ${segResp.code}")
-                    val segBody = segResp.body ?: throw IOException("Empty segment body")
-                    val expectedBytes = segBody.contentLength()
-                    val segStream = segBody.byteStream()
-                    var segmentRead = 0L
+                            resultBytes = client.newCall(segRequest).execute().use { segResp ->
+                                if (segResp.code != 200) throw IOException("Segment $index download failed: HTTP ${segResp.code}")
+                                val segBody = segResp.body ?: throw IOException("Empty segment body")
+                                val expectedBytes = segBody.contentLength()
+                                val segStream = segBody.byteStream()
+                                val out = ByteArrayOutputStream(
+                                    if (expectedBytes > 0L && expectedBytes <= Int.MAX_VALUE) expectedBytes.toInt() else 64 * 1024
+                                )
+                                val buffer = ByteArray(32 * 1024)
+                                var segmentRead = 0L
 
-                    var segBytes: Int
-                    while (segStream.read(buffer).also { segBytes = it } != -1) {
-                        if (!firstByteLogged) {
-                            firstByteLogged = true
-                            val firstByteLatency = System.currentTimeMillis() - connectStart
-                            AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstByteLatency isHls=true")
+                                var segBytes: Int
+                                while (segStream.read(buffer).also { segBytes = it } != -1) {
+                                    currentCoroutineContext().ensureActive()
+                                    if (firstByteLogged.compareAndSet(false, true)) {
+                                        val firstByteLatency = System.currentTimeMillis() - connectStart
+                                        AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstByteLatency isHls=true")
+                                    }
+                                    out.write(buffer, 0, segBytes)
+                                    segmentRead += segBytes
+                                }
+                                if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
+                                    throw IOException("Incomplete HLS segment $index")
+                                }
+                                out.toByteArray()
+                            }
+                            break
+                        } catch (e: IOException) {
+                            lastError = e
+                            if (attempt == HLS_SEGMENT_MAX_ATTEMPTS) throw e
                         }
-                        outputStream.write(buffer, 0, segBytes)
-                        totalBytesWritten += segBytes
-                        segmentRead += segBytes
                     }
-                    if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
-                        throw IOException("Incomplete HLS segment $index")
-                    }
+                    resultBytes ?: throw (lastError ?: IOException("Failed to download HLS segment $index"))
                 }
+            }
+        }
+
+        var lastProgressEmitMs = 0L
+        var lastEmittedPercent = -1
+        FileOutputStream(outputFile).use { outputStream ->
+            deferredSegments.forEachIndexed { index, deferred ->
+                val segmentBytes = deferred.await()
+                outputStream.write(segmentBytes)
+                totalBytesWritten += segmentBytes.size
 
                 val mediaIndex = index - if (initSegmentUrl != null) 1 else 0
                 val percent = if (mediaIndex < 0) 0 else (((mediaIndex + 1) * 100) / segmentUrls.size).coerceIn(0, 99)
-                onProgress(
-                    DownloadProgress(
-                        trackId = trackId,
-                        phase = DownloadPhase.DOWNLOADING,
-                        percent = percent,
-                        downloadedBytes = totalBytesWritten,
-                        totalBytes = null,
-                        statusText = "Загрузка потока: $percent%"
+                val nowMs = System.currentTimeMillis()
+                val isLast = index == deferredSegments.lastIndex
+                if (isLast || (percent != lastEmittedPercent && nowMs - lastProgressEmitMs >= PROGRESS_THROTTLE_MS)) {
+                    lastProgressEmitMs = nowMs
+                    lastEmittedPercent = percent
+                    onProgress(
+                        DownloadProgress(
+                            trackId = trackId,
+                            phase = DownloadPhase.DOWNLOADING,
+                            percent = percent,
+                            downloadedBytes = totalBytesWritten,
+                            totalBytes = null,
+                            statusText = "Загрузка потока: $percent%"
+                        )
                     )
-                )
+                }
             }
         }
-        return parsedDurationMs
+        parsedDurationMs
     }
 
     private fun buildMediaHttpClient(proxyUrl: String?): OkHttpClient {
-        val builder = OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-
-        if (!proxyUrl.isNullOrBlank()) {
+        if (proxyUrl.isNullOrBlank()) return baseMediaClient
+        return proxiedMediaClients.getOrPut(proxyUrl) {
             val clean = proxyUrl.replace("socks5h://", "").replace("socks5://", "").replace("http://", "")
             val parts = clean.split(":")
             val host = parts.getOrNull(0).orEmpty()
             val port = parts.getOrNull(1)?.toIntOrNull() ?: 10800
             if (host.isNotBlank() && port > 0) {
-                builder.proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port)))
+                baseMediaClient.newBuilder()
+                    .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port)))
+                    .build()
+            } else {
+                baseMediaClient
             }
         }
-        return builder.build()
     }
 }
