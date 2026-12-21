@@ -29,6 +29,14 @@ class LibraryDaoOriginSafetyTest {
         database.close()
     }
 
+    @Test fun metadataEditMarksExplicitOverride() = runBlocking {
+        dao.upsertTrack(track("edited", TrackOrigin.UNKNOWN))
+        dao.updateTrackMetadata("edited", "My title", "My artist", 200L)
+        val stored = dao.getTracks().single()
+        assertEquals("My title", stored.title)
+        assertEquals("My artist", stored.artist)
+        assertTrue(stored.metadataOverridden)
+    }
     @Test fun incompleteScanDoesNotUpsertPartialRowsOrDeleteExistingRows() = runBlocking {
         dao.upsertTracks(
             listOf(

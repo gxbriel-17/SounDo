@@ -31,6 +31,7 @@ data class TrackEntity(
     val origin: String = TrackOrigin.UNKNOWN,
     val createdAt: Long,
     val updatedAt: Long,
+    @androidx.room.ColumnInfo(defaultValue = "0") val metadataOverridden: Boolean = false,
 )
 
 object TrackOrigin {

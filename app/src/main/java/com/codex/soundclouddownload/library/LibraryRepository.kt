@@ -723,6 +723,9 @@ object LibraryRepository {
                     existing?.durationMs?.takeIf { it > 0L } ?: extractDurationMs(context, saved.uri)
                 }
                 base.copy(
+                    title = existing?.takeIf { it.metadataOverridden }?.title ?: base.title,
+                    artist = existing?.takeIf { it.metadataOverridden }?.artist ?: base.artist,
+                    metadataOverridden = existing?.metadataOverridden ?: false,
                     durationMs = effectiveDuration,
                     artworkUrl = base.artworkUrl ?: existing?.artworkUrl,
                     localArtworkUri = existing?.localArtworkUri,
