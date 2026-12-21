@@ -15,7 +15,7 @@ internal object SingleDownloadIdentity {
         }
     }
 
-    fun intersects(activeKeys: Set<String>, candidateKeys: Set<String>): Boolean = activeKeys.any(candidateKeys::contains)
+    fun intersects(activeKeys: Set<String>, candidateKeys: Set<String>): Boolean = candidateKeys.any(activeKeys::contains)
 }
 
 internal object CompletedSingleDownloadCache {
