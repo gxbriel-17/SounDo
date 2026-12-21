@@ -167,7 +167,7 @@ interface LibraryDao {
     @Query("UPDATE tracks SET downloadState = :downloadState, updatedAt = :updatedAt WHERE fileUri = :fileUri")
     suspend fun updateTrackDownloadStateByUri(fileUri: String, downloadState: String, updatedAt: Long)
 
-    @Query("UPDATE tracks SET title = :title, artist = :artist, updatedAt = :updatedAt WHERE id = :trackId")
+    @Query("UPDATE tracks SET title = :title, artist = :artist, metadataOverridden = 1, updatedAt = :updatedAt WHERE id = :trackId")
     suspend fun updateTrackMetadata(trackId: String, title: String, artist: String, updatedAt: Long)
 
     @Query("SELECT * FROM playlists ORDER BY updatedAtMs DESC")
