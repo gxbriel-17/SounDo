@@ -211,6 +211,9 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylist(playlist: PlaylistEntity)
 
+    @Query("""SELECT EXISTS(SELECT 1 FROM tracks WHERE localArtworkUri = :artwork OR fileUri = :fileUri)
+        OR EXISTS(SELECT 1 FROM playlists WHERE localCoverUri = :artwork)""")
+    suspend fun isArtworkReferenced(artwork: String, fileUri: String): Boolean
     @Query("SELECT localCoverUri FROM playlists WHERE id = :id AND coverUrl IS :url")
     suspend fun matchingPlaylistCover(id: String, url: String?): String?
 
