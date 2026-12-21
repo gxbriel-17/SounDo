@@ -31,6 +31,25 @@ class ScannedPlaylistSafetyTest {
         }
     }
 
+    @Test fun invalidManifestIsPreservedBeforeWriting() {
+        val base = ApplicationProvider.getApplicationContext<Context>()
+        val dir = java.io.File(base.cacheDir, "manifest-test-" + java.util.UUID.randomUUID()).apply { mkdirs() }
+        val context = object : android.content.ContextWrapper(base) {
+            override fun getFilesDir(): java.io.File = dir
+        }
+        try {
+            val corrupt = "[invalid"
+            java.io.File(dir, "playlists.json").writeText(corrupt)
+            val storage = com.gxbriel.soundo.backend.StorageManager
+            storage.savePlaylistManifest(context, com.gxbriel.soundo.backend.SavedPlaylist("new", "New"))
+            val backup = dir.listFiles()!!.single { it.name.startsWith("playlists.json.corrupt-") }
+            assertEquals(corrupt, backup.readText())
+            assertEquals(listOf("new"), storage.listSavedPlaylists(context).map { it.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun staleScanCannotOverwriteOrRecreatePlaylist() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext<Context>(), SoundoDatabase::class.java,
