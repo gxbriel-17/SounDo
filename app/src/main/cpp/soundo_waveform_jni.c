@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <math.h>
+#include <time.h>
 #include <android/log.h>
 
 #define DR_MP3_IMPLEMENTATION
@@ -18,13 +19,29 @@
 typedef struct {
     int fd;
     int64_t size;
+    JNIEnv* env;
+    jobject cancelled;
+    jmethodID isCancelled;
+    int64_t deadlineMs;
 } FdReader;
+
+static int64_t monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int decode_stopped(FdReader* reader) {
+    return monotonic_ms() >= reader->deadlineMs ||
+        (*reader->env)->CallBooleanMethod(reader->env, reader->cancelled, reader->isCancelled);
+}
 
 static size_t fd_read_cb(void* pUserData, void* pBufferOut, size_t bytesToRead) {
     FdReader* reader = (FdReader*)pUserData;
     uint8_t* dst = (uint8_t*)pBufferOut;
     size_t total = 0;
     while (total < bytesToRead) {
+        if (decode_stopped(reader)) break;
         ssize_t n = read(reader->fd, dst + total, bytesToRead - total);
         if (n <= 0) break;
         total += (size_t)n;
@@ -54,12 +71,13 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
     JNIEnv* env,
     jclass clazz,
     jint fd,
+    jobject cancelled,
     jlong fallbackDurationMs,
     jfloatArray outPeaks,
     jdoubleArray outSumSq,
     jlongArray outSampleCounts
 ) {
-    if (fd < 0 || !outPeaks || !outSumSq || !outSampleCounts) return -1L;
+    if (fd < 0 || !cancelled || !outPeaks || !outSumSq || !outSampleCounts) return -1L;
     if ((*env)->GetArrayLength(env, outPeaks) != CANONICAL_BUCKETS ||
         (*env)->GetArrayLength(env, outSumSq) != CANONICAL_BUCKETS ||
         (*env)->GetArrayLength(env, outSampleCounts) != CANONICAL_BUCKETS) {
@@ -73,6 +91,15 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
     FdReader reader;
     reader.fd = fd;
     reader.size = 0;
+    reader.env = env;
+    reader.cancelled = cancelled;
+    jclass flagClass = (*env)->GetObjectClass(env, cancelled);
+    if (!flagClass) return -1L;
+    reader.isCancelled = (*env)->GetMethodID(env, flagClass, "get", "()Z");
+    (*env)->DeleteLocalRef(env, flagClass);
+    if (!reader.isCancelled) return -1L;
+    reader.deadlineMs = monotonic_ms() + 120000;
+    if (decode_stopped(&reader)) return -1L;
 
     drmp3 mp3;
     if (!drmp3_init(&mp3, fd_read_cb, fd_seek_cb, fd_tell_cb, NULL, &reader, NULL)) {
@@ -116,7 +143,7 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
     drmp3_uint64 frameCursor = 0;
     drmp3_uint64 validFrames = 0;
 
-    while (frameCursor < totalPcmFrames) {
+    while (frameCursor < totalPcmFrames && !decode_stopped(&reader)) {
         drmp3_uint64 framesRead = drmp3_read_pcm_frames_s16(&mp3, DECODE_CHUNK_FRAMES, pcmBuf);
         if (framesRead == 0) break;
 
@@ -164,7 +191,7 @@ Java_com_gxbriel_soundo_waveform_NativeWaveformDecoder_decodeMp3Fd(
 
     /* A partial native decode must fall back to MediaCodec. Returning its
      * profile as complete would silently render a truncated waveform. */
-    if (validFrames == 0 ||
+    if (decode_stopped(&reader) || validFrames == 0 ||
         (double)validFrames < (double)totalPcmFrames * MIN_DECODE_COVERAGE) {
         return -1L;
     }
