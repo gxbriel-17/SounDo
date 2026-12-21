@@ -27,6 +27,43 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks WHERE downloadState = \"DOWNLOADED\" AND (sourceUrl IN (:sources) OR (:soundcloudId IS NOT NULL AND soundcloudId = :soundcloudId)) ORDER BY createdAt DESC")
     suspend fun downloadedByIdentity(sources: List<String>, soundcloudId: String?): List<TrackEntity>
 
+    // SQLite lower/trim only agree with Kotlin for printable ASCII. Keep every
+    // other row as a candidate and perform the definitive comparison in Kotlin.
+    @Query("""
+        SELECT id, title, artist FROM tracks
+        WHERE downloadState = 'DOWNLOADED'
+          AND id >= COALESCE(:afterId, '') AND (:afterId IS NULL OR id != :afterId)
+          AND (:includeAll OR title GLOB '*[^ -~]*' OR artist GLOB '*[^ -~]*'
+               OR instr(title, char(0)) > 0 OR instr(artist, char(0)) > 0
+               OR instr(title, '|') > 0 OR instr(artist, '|') > 0
+               OR (lower(trim(artist)) = :artist AND substr(lower(trim(title)), 1, length(:title)) = :title))
+        ORDER BY id ASC LIMIT :limit
+    """)
+    suspend fun downloadedMetadataCandidatesPage(
+        title: String, artist: String, includeAll: Boolean, afterId: String?, limit: Int,
+    ): List<TrackIdentityCandidate>
+
+    @Transaction
+    suspend fun downloadedByMetadataIdentity(title: String, artist: String): List<TrackEntity> {
+        val key = trackIdentityKey(title, artist)
+        val normalizedTitle = normalizedTrackIdentityTitle(title)
+        val normalizedArtist = normalizedTrackIdentityArtist(artist)
+        val includeAll = '|' in normalizedTitle || '|' in normalizedArtist
+        val matches = mutableListOf<TrackEntity>()
+        var afterId: String? = null
+        while (true) {
+            val page = downloadedMetadataCandidatesPage(normalizedTitle, normalizedArtist, includeAll, afterId, 256)
+            if (page.isEmpty()) break
+            for (candidate in page) {
+                if (trackIdentityKey(candidate.title, candidate.artist) == key) {
+                    getTrackById(candidate.id)?.let(matches::add)
+                }
+            }
+            afterId = page.last().id
+        }
+        return matches.sortedByDescending { it.createdAt }
+    }
+
     @Query("SELECT id, updatedAt, origin FROM tracks")
     suspend fun getTrackUpdateStamps(): List<TrackUpdateStamp>
 

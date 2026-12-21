@@ -476,7 +476,7 @@ object LibraryRepository {
         desiredFileName: String? = null,
         thumbnailUrl: String? = null,
     ): DownloadResult? {
-        val metadataIdentity = identityKey(title, artist)
+        val metadataIdentity = trackIdentityKey(title, artist)
         // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
         // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
         // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
@@ -488,7 +488,7 @@ object LibraryRepository {
         val candidates = (
             tracks.filter { !it.sourceUrl.isNullOrBlank() && it.sourceUrl in sourceCandidates } +
                 tracks.filter { !it.soundcloudId.isNullOrBlank() && it.soundcloudId == soundcloudId } +
-                tracks.filter { identityKey(it.title, it.artist) == metadataIdentity }
+                tracks.filter { trackIdentityKey(it.title, it.artist) == metadataIdentity }
             ).distinctBy { it.fileUri }
         if (durationMs > 0L) {
             for (candidate in candidates) {
@@ -498,9 +498,9 @@ object LibraryRepository {
         }
 
         if (durationMs > 0L) {
-            val fallback = libraryDao.getTracks().asSequence()
-                .filter { it.downloadState == "DOWNLOADED" && identityKey(it.title, it.artist) == metadataIdentity }
-                .filterNot { candidate -> exact.any { it.id == candidate.id } }
+            val exactIds = exact.mapTo(HashSet()) { it.id }
+            val fallback = libraryDao.downloadedByMetadataIdentity(title, artist).asSequence()
+                .filterNot { candidate -> candidate.id in exactIds }
             for (candidate in fallback) {
                 verifiedDuplicate(context, candidate, durationMs)?.let { return it }
             }
@@ -935,14 +935,6 @@ object LibraryRepository {
             .removeSuffix(".opus")
         val parts = clean.split(" - ", limit = 2)
         return if (parts.size == 2) parts[0] to parts[1] else "" to clean
-    }
-
-    private fun identityKey(title: String, artist: String): String {
-        val normalizedTitle = title
-            .replace(Regex("\\s+\\(\\d+\\)$"), "")
-            .trim()
-            .lowercase()
-        return "$normalizedTitle|${artist.trim().lowercase()}"
     }
 
     private fun trackFileExists(context: Context, fileUri: String): Boolean =
