@@ -68,7 +68,7 @@ class SoundCloudPlaylistDownloadTest {
                 for ((candidateIndex, candidate) in candidates.withIndex()) {
                     try {
                         val stream = SoundCloudNativeResolver.resolveStreamUrl(context, candidate, track.trackAuth, proxyUrl)
-                        if (candidate.format.protocol.equals("hls", true) || stream.contains(".m3u8")) {
+                        if (SoundCloudTranscodingSelector.isHls(candidate) || stream.contains(".m3u8")) {
                             val duration = SoundCloudNativeDownloader.downloadHlsStream(proxyUrl, stream, file, "qa", {})
                             check(!DownloadIntegrity.isTooShort(duration, expected)) { "IncompleteHls" }
                         } else {

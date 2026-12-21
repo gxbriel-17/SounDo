@@ -115,7 +115,7 @@ object SoundCloudNativeDownloader {
                 val resolveStart = System.currentTimeMillis()
                 val finalStreamUrl = SoundCloudNativeResolver.resolveStreamUrl(context, candidate, track.trackAuth, proxyUrl, priority)
                 resolveElapsed += System.currentTimeMillis() - resolveStart
-                isHls = candidate.format.protocol.equals("hls", ignoreCase = true) || finalStreamUrl.contains(".m3u8")
+                isHls = SoundCloudTranscodingSelector.isHls(candidate) || finalStreamUrl.contains(".m3u8")
 
         AppLogger.i(TAG, "SC_MEDIA_DOWNLOAD_START isHls=$isHls host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)}")
         onProgress(
@@ -315,7 +315,7 @@ object SoundCloudNativeDownloader {
             .build()
 
         val manifestStartMs = System.currentTimeMillis()
-        val (playlistContent, manifestTtfbMs, isDirectManifest) = executeWithDirectFastPath(
+        val (manifest, manifestTtfbMs, isDirectManifest) = executeWithDirectFastPath(
             url = playlistUrl,
             directClient = directClient,
             proxyClient = proxyClient,
@@ -325,9 +325,12 @@ object SoundCloudNativeDownloader {
             client.newCall(playlistRequest).execute().use { response ->
                 val ttfb = System.currentTimeMillis() - ttfbStart
                 if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS playlist fetch failed: HTTP ${response.code}")
-                Triple(response.body?.string().orEmpty(), ttfb, direct)
+                Triple(response.body?.string().orEmpty() to response.request.url, ttfb, direct)
             }
         }
+        val (playlistContent, manifestUrl) = manifest
+        fun resolveReference(raw: String): okhttp3.HttpUrl =
+            manifestUrl.resolve(raw) ?: throw IOException("Invalid HLS reference")
         val manifestTotalMs = System.currentTimeMillis() - manifestStartMs
         AppLogger.i(
             TAG,
@@ -347,7 +350,6 @@ object SoundCloudNativeDownloader {
         var initSegmentUrl: String? = null
         val segmentUrls = mutableListOf<String>()
         var totalExtinfSeconds = 0.0
-        val baseUri = playlistUrl.substringBeforeLast('/') + "/"
 
         playlistContent.lines().forEach { line ->
             val trimmed = line.trim()
@@ -358,16 +360,11 @@ object SoundCloudNativeDownloader {
             if (trimmed.startsWith("#EXT-X-MAP:")) {
                 val raw = Regex("URI=\"([^\"]+)\"").find(trimmed)?.groupValues?.getOrNull(1)
                 if (!raw.isNullOrBlank()) {
-                    initSegmentUrl = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else baseUri + raw
+                    initSegmentUrl = resolveReference(raw).toString()
                 }
             }
             if (trimmed.isNotBlank() && !trimmed.startsWith("#")) {
-                val fullUrl = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-                    trimmed
-                } else {
-                    baseUri + trimmed
-                }
-                segmentUrls.add(fullUrl)
+                segmentUrls.add(resolveReference(trimmed).toString())
             }
         }
 
@@ -381,25 +378,18 @@ object SoundCloudNativeDownloader {
         val keyBytes = mutableMapOf<String, ByteArray>()
         for (spec in listOfNotNull(encryption.init) + encryption.media.filterNotNull()) {
             if (keyBytes.containsKey(spec.uri)) continue
-            val keyUri = try {
-                java.net.URI(playlistUrl).resolve(spec.uri)
-            } catch (_: java.net.URISyntaxException) {
-                throw HlsUnsupportedManifestException("KEY_URI")
-            } catch (_: IllegalArgumentException) {
+            val keyUrl = try {
+                resolveReference(spec.uri)
+            } catch (_: IOException) {
                 throw HlsUnsupportedManifestException("KEY_URI")
             }
-            // Key requests must stay on the provider CDN, including redirects.
-            val keyUrl = keyUri.toString()
-            if (!SoundCloudCdnHosts.allowsDirectFastPath(keyUrl) || keyUri.userInfo != null ||
-                keyUri.port !in setOf(-1, 443)) throw HlsUnsupportedManifestException("KEY_HOST")
-            val request = try {
-                Request.Builder().url(keyUrl).header("User-Agent", USER_AGENT)
-                    .header("Referer", "https://soundcloud.com/").build()
-            } catch (_: IllegalArgumentException) {
-                throw HlsUnsupportedManifestException("KEY_URI")
-            }
+            if (!SoundCloudCdnHosts.allowsDirectFastPath(keyUrl.toString()) ||
+                keyUrl.username.isNotEmpty() || keyUrl.password.isNotEmpty() || keyUrl.port != 443)
+                throw HlsUnsupportedManifestException("KEY_HOST")
+            val request = Request.Builder().url(keyUrl).header("User-Agent", USER_AGENT)
+                .header("Referer", "https://soundcloud.com/").build()
             keyBytes[spec.uri] = executeWithDirectFastPath(
-                url = keyUrl, directClient = directClient, proxyClient = proxyClient, forceProxy = preferConfigured
+                url = keyUrl.toString(), directClient = directClient, proxyClient = proxyClient, forceProxy = preferConfigured
             ) { client, _ ->
                 client.newBuilder().followRedirects(false).followSslRedirects(false).build()
                     .newCall(request).execute().use { response ->

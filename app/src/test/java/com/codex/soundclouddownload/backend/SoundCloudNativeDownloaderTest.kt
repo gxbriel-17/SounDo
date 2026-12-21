@@ -49,13 +49,14 @@ class SoundCloudNativeDownloaderTest {
     @Test fun `identity encrypted segments are decrypted in order`() = runBlocking {
         val key = ByteArray(16) { it.toByte() }
         val manifest = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:42\n" +
-            "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n" +
-            "#EXTINF:1,\na.m4s\n#EXTINF:1,\nb.m4s\n#EXT-X-ENDLIST"
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"/keys/key\"\n" +
+            "#EXTINF:1,\n../a.m4s\n#EXTINF:1,\nb.m4s\n#EXT-X-ENDLIST"
         val client = clientWithHandler { url ->
             when {
                 url.endsWith("playlist.m3u8") -> textResponse(url, 200, manifest)
-                url.endsWith("/key") -> bytesResponse(url, 200, key)
+                url == "https://encrypted.sndcdn.com/keys/key" -> bytesResponse(url, 200, key)
                 else -> {
+                    assertTrue(url == "https://encrypted.sndcdn.com/a.m4s" || url == "https://encrypted.sndcdn.com/nested/b.m4s")
                     val sequence = if (url.endsWith("a.m4s")) 42L else 43L
                     val spec = HlsIdentityEncryption.SegmentKey("key", null, sequence)
                     val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
@@ -66,7 +67,7 @@ class SoundCloudNativeDownloaderTest {
             }
         }
         val output = File(tempDir, "encrypted.m4a")
-        val duration = SoundCloudNativeDownloader.downloadHlsStream(null, "https://encrypted.sndcdn.com/playlist.m3u8",
+        val duration = SoundCloudNativeDownloader.downloadHlsStream(null, "https://encrypted.sndcdn.com/nested/playlist.m3u8",
             output, "encrypted", {}, directClientOverride = client)
         assertEquals(2000L, duration)
         assertEquals("SEG-42;SEG-43;", output.readText())
