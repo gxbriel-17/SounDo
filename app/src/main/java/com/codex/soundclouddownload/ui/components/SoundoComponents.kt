@@ -1738,12 +1738,13 @@ fun SoundoTrackRow(
         ) {
             if (!thumbnailUrl.isNullOrBlank()) {
                 val context = LocalContext.current
-                val artworkRequest = remember(thumbnailUrl) {
+                val artworkSizePx = with(LocalDensity.current) { 48.dp.roundToPx() }
+                val artworkRequest = remember(thumbnailUrl, artworkSizePx) {
                     stableSoundoArtworkRequest(
                         context = context,
                         url = thumbnailUrl,
                         contextName = "soundo_track_row",
-                        targetSizePx = 48,
+                        targetSizePx = artworkSizePx,
                     )
                 }
                 if (artworkRequest != null) {
