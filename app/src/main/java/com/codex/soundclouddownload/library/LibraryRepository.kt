@@ -208,9 +208,12 @@ object LibraryRepository {
     }
 
     suspend fun deletePlaylist(context: Context, playlistId: String) = withContext(Dispatchers.IO) {
-        val dao = dao(context)
-        dao.clearPlaylistTracks(playlistId)
-        dao.deletePlaylist(playlistId)
+        val db = SoundoDatabase.get(context)
+        val dao = db.libraryDao()
+        db.withTransaction {
+            dao.clearPlaylistTracks(playlistId)
+            dao.deletePlaylist(playlistId)
+        }
         AppLogger.i(TAG, "PLAYLIST_DELETED id=$playlistId")
     }
 
@@ -443,7 +446,7 @@ object LibraryRepository {
         if (mediaStoreMatch != null) {
             AppLogger.i(TAG, "SC_MEDIASTORE_DUPLICATE_FOUND sourceUrl=\"$source\" uri=${mediaStoreMatch.uri}")
             val restoredTrack = mediaStoreMatch.toTrackEntity(localArtworkUri = null).copy(sourceUrl = source)
-            dao(context).upsertTrack(restoredTrack)
+            dao(context).insertTrackIfMissing(restoredTrack)
             return@withContext DownloadResult(
                 uri = mediaStoreMatch.uri,
                 displayName = mediaStoreMatch.displayName,
@@ -514,7 +517,7 @@ object LibraryRepository {
                 sourceUrl = sourceCandidates.firstOrNull(),
                 durationMs = if (durationMs > 0L) durationMs else mediaStoreMatch.durationMs,
             )
-            dao(context).upsertTrack(restoredTrack)
+            dao(context).insertTrackIfMissing(restoredTrack)
             return DownloadResult(
                 uri = mediaStoreMatch.uri,
                 displayName = mediaStoreMatch.displayName,
@@ -651,8 +654,8 @@ object LibraryRepository {
                     else existingTrack?.origin ?: TrackOrigin.UNKNOWN,
                 createdAt = existingTrack?.createdAt ?: System.currentTimeMillis(),
             )
-            dao(appContext).upsertTrack(track)
-            publishArtwork(appContext, listOf(track))
+            val savedTrack = dao(appContext).rememberDownloadedTrack(track)
+            publishArtwork(appContext, listOf(savedTrack))
             AppLogger.i(TAG, "ROOM_INSERT_COMPLETE source=download trackId=${track.id} title=\"${track.title}\" durationMs=${track.durationMs}")
             AppLogger.i(TAG, "ROOM_INSERT_SUCCESS source=download trackId=${track.id} title=\"${track.title}\"")
             AppLogger.i(TAG, "LIBRARY_TRACK_UPSERT source=download title=\"${track.title}\" artworkLocal=${!track.localArtworkUri.isNullOrBlank()}")

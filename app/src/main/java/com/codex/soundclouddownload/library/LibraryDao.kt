@@ -181,6 +181,19 @@ interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTrackIfMissing(track: TrackEntity): Long
+    @Transaction
+    suspend fun rememberDownloadedTrack(track: TrackEntity): TrackEntity {
+        val existing = getTrackByFileUri(track.fileUri)
+        val merged = if (existing == null) track else track.copy(
+            id = existing.id,
+            createdAt = existing.createdAt,
+            metadataOverridden = existing.metadataOverridden,
+            title = if (existing.metadataOverridden) existing.title else track.title,
+            artist = if (existing.metadataOverridden) existing.artist else track.artist,
+        )
+        upsertTrack(merged)
+        return merged
+    }
 
     @Query("UPDATE tracks SET downloadState = :downloadState, updatedAt = :updatedAt WHERE id = :trackId")
     suspend fun updateTrackDownloadState(trackId: String, downloadState: String, updatedAt: Long)
