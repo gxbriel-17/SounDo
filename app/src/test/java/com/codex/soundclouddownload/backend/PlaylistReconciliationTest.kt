@@ -57,4 +57,15 @@ class PlaylistReconciliationTest {
         assertEquals(listOf("content://a", "content://b", "content://a"),
             PlaylistSessionRecovery.libraryTrackUris(listOf(a, b, again), listOf("content://a", "content://b"), false))
     }
+
+    @Test fun resumedPartialPlaylistInsertsRecoveredOccurrencesInSourceOrder() {
+        val a = PlaylistDownloadTaskEntity("session", 1, "a", null, "A", null, null, 100, "COMPLETED", null, "content://a", 42, 1)
+        val b = a.copy(position = 2, trackUrl = "b", fileUri = "content://b", status = "SKIPPED_EXISTS")
+        val again = a.copy(position = 3, status = "SKIPPED_EXISTS")
+        val pending = a.copy(position = 4, trackUrl = "pending", status = "FAILED", fileUri = null)
+        assertEquals(listOf("content://a", "content://b", "content://a"),
+            PlaylistSessionRecovery.libraryTrackUris(listOf(a, b, again, pending), listOf("content://a", "content://a"), false))
+        assertEquals(listOf("content://unknown", "content://a", "content://a", "content://b"),
+            PlaylistSessionRecovery.libraryTrackUris(listOf(a, b, again, pending), listOf("content://unknown", "content://a", "content://a"), false))
+    }
 }

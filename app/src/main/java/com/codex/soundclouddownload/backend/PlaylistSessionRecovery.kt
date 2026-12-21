@@ -34,14 +34,14 @@ internal object PlaylistSessionRecovery {
             .toList()
         if (sessionCompleted) return available
 
-        // A partial retry may add links but must preserve earlier saves and their order.
-        // Empty means that the writer should leave the relations untouched.
+        // Rebuild in source order when every existing occurrence belongs to this
+        // session. Otherwise preserve unknown links and append only new occurrences.
         val remaining = existingTrackUris.groupingBy { it }.eachCount().toMutableMap()
         val additions = available.filter { uri ->
             val count = remaining[uri] ?: 0
             if (count > 0) { remaining[uri] = count - 1; false } else true
         }
-        val merged = existingTrackUris + additions
+        val merged = if (remaining.values.all { it == 0 }) available else existingTrackUris + additions
         return if (merged == existingTrackUris) emptyList() else merged
     }
 
