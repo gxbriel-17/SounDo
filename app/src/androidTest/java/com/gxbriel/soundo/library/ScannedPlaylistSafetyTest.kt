@@ -59,8 +59,8 @@ class ScannedPlaylistSafetyTest {
         try {
             val file = java.io.File(dir, "playlists.json")
             file.writeText("""[17,{"extra":"legacy"},{"id":"keep","title":"Keep"},{"id":"remove"},null]""")
-            val storage = com.codex.soundclouddownload.backend.StorageManager
-            storage.savePlaylistManifest(context, com.codex.soundclouddownload.backend.SavedPlaylist("new", "New"))
+            val storage = com.gxbriel.soundo.backend.StorageManager
+            storage.savePlaylistManifest(context, com.gxbriel.soundo.backend.SavedPlaylist("new", "New"))
             storage.removePlaylistManifestEntry(context, "remove")
             val entries = org.json.JSONArray(file.readText())
             assertEquals(5, entries.length())
