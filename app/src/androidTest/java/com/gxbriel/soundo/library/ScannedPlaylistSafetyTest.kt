@@ -50,6 +50,30 @@ class ScannedPlaylistSafetyTest {
         }
     }
 
+    @Test fun malformedEntriesSurviveSaveAndRemoval() {
+        val base = ApplicationProvider.getApplicationContext<Context>()
+        val dir = java.io.File(base.cacheDir, "manifest-test-" + java.util.UUID.randomUUID()).apply { mkdirs() }
+        val context = object : android.content.ContextWrapper(base) {
+            override fun getFilesDir(): java.io.File = dir
+        }
+        try {
+            val file = java.io.File(dir, "playlists.json")
+            file.writeText("""[17,{"extra":"legacy"},{"id":"keep","title":"Keep"},{"id":"remove"},null]""")
+            val storage = com.codex.soundclouddownload.backend.StorageManager
+            storage.savePlaylistManifest(context, com.codex.soundclouddownload.backend.SavedPlaylist("new", "New"))
+            storage.removePlaylistManifestEntry(context, "remove")
+            val entries = org.json.JSONArray(file.readText())
+            assertEquals(5, entries.length())
+            assertEquals(17, entries.getInt(0))
+            assertEquals("legacy", entries.getJSONObject(1).getString("extra"))
+            assertEquals("keep", entries.getJSONObject(2).getString("id"))
+            assertEquals(true, entries.isNull(3))
+            assertEquals("new", entries.getJSONObject(4).getString("id"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun staleScanCannotOverwriteOrRecreatePlaylist() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext<Context>(), SoundoDatabase::class.java,

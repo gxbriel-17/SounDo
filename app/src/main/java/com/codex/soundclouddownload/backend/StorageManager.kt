@@ -223,13 +223,7 @@ object StorageManager {
         val atomic = android.util.AtomicFile(file)
         val text = atomic.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
         return try {
-            JSONArray(text).also { entries ->
-                for (i in 0 until entries.length()) {
-                    if (entries.optJSONObject(i)?.optString("id").isNullOrBlank()) {
-                        throw org.json.JSONException("Invalid playlist entry")
-                    }
-                }
-            }
+            JSONArray(text)
         } catch (error: org.json.JSONException) {
             // Keep the original bytes for recovery before allowing a new manifest.
             val backup = File(file.parentFile, file.name + ".corrupt-" + java.util.UUID.randomUUID())
@@ -260,8 +254,8 @@ object StorageManager {
         val remaining = JSONArray()
         var removed = false
         for (i in 0 until entries.length()) {
-            val entry = entries.getJSONObject(i)
-            if (entry.optString("id") == playlistId) removed = true else remaining.put(entry)
+            val entry = entries.opt(i)
+            if (entries.optJSONObject(i)?.optString("id") == playlistId) removed = true else remaining.put(entry)
         }
         if (removed) writePlaylistManifestEntries(file, remaining)
     }
@@ -272,8 +266,8 @@ object StorageManager {
         val existing = readPlaylistManifestEntries(file)
         val all = JSONArray()
         for (i in 0 until existing.length()) {
-            val entry = existing.getJSONObject(i)
-            if (entry.optString("id") != playlist.id) all.put(entry)
+            val entry = existing.opt(i)
+            if (existing.optJSONObject(i)?.optString("id") != playlist.id) all.put(entry)
         }
         all.put(JSONObject().apply {
             put("id", playlist.id)
