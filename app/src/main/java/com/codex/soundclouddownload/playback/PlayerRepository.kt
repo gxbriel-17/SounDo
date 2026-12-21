@@ -52,7 +52,7 @@ object PlayerRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val persistenceRequests = QueuePersistenceMailbox<QueuePersistenceRequest> { request ->
         request.writeCursor && !request.writeQueue && !request.writeModes &&
-            request.metadataPatch == null && request.artworkPatch == null && request.pruneUri == null &&
+            request.metadataPatch == null && request.artworkPatches.isEmpty() && request.pruneUri == null &&
             request.completion == null
     }
     private val persistenceProcessor = QueuePersistenceProcessor<QueuePersistenceRequest>(
@@ -114,14 +114,13 @@ object PlayerRepository {
         val requestedNextQueueIndex: Int? = null,
         val writeModes: Boolean = false,
         val metadataPatch: QueueMetadataPatch? = null,
-        val artworkPatch: QueueArtworkPatch? = null,
+        val artworkPatches: Map<String, String> = emptyMap(),
         val pruneUri: String? = null,
         val barrier: Boolean = false,
         val completion: CompletableDeferred<Boolean>? = null,
     )
 
     private data class QueueMetadataPatch(val trackId: String, val title: String, val artist: String)
-    private data class QueueArtworkPatch(val trackId: String, val artworkUri: String)
 
     @OptIn(UnstableApi::class)
     fun connect(context: Context) {
@@ -471,32 +470,35 @@ object PlayerRepository {
         )
     }
 
-    fun updateTrackArtwork(context: Context, trackId: String, artworkUri: Uri) {
-        invalidateQueueRestore()
-        if (queue.none { it.id == trackId }) {
+    fun updateTrackArtwork(context: Context, trackId: String, artworkUri: Uri) =
+        updateTrackArtworks(context, mapOf(trackId to artworkUri))
+
+    /** Apply a batch with one queue traversal and one queue persistence operation. */
+    fun updateTrackArtworks(context: Context, artworks: Map<String, Uri>) {
+        if (artworks.isEmpty()) return
+        val (updatedQueue, changedIndices) = projectQueueArtwork(queue, artworks)
+        if (changedIndices.isEmpty()) {
+            // The persisted queue may contain tracks not present in the live queue.
             enqueuePersistence(
                 QueuePersistenceRequest(
                     context = context.applicationContext,
-                    artworkPatch = QueueArtworkPatch(trackId, artworkUri.toString()),
+                    artworkPatches = artworks.mapValues { it.value.toString() },
                 ),
             )
             return
         }
-        if (queue.none { it.id == trackId && it.artworkUri != artworkUri }) return
-        queue = queue.map { if (it.id == trackId) it.copy(artworkUri = artworkUri) else it }
-        originalQueue = originalQueue.map { if (it.id == trackId) it.copy(artworkUri = artworkUri) else it }
+        invalidateQueueRestore()
+        queue = updatedQueue
+        originalQueue = originalQueue.map { track ->
+            artworks[track.id]?.let { track.copy(artworkUri = it) } ?: track
+        }
         controller?.let { player ->
-            queue.forEachIndexed { index, track ->
-                if (track.id == trackId) player.replaceMediaItem(index, toMediaItem(track, appContextRef))
-            }
+            changedIndices.forEach { index -> player.replaceMediaItem(index, toMediaItem(queue[index], appContextRef)) }
             updateState(player)
             persistQueue(null, player.currentMediaItemIndex, player.currentPosition, force = true, queueContentsChanged = true)
         } ?: persistQueue(
-            context,
-            lastPersistedIndex.coerceAtLeast(0),
-            _state.value.positionMs,
-            force = true,
-            queueContentsChanged = true,
+            context, lastPersistedIndex.coerceAtLeast(0), _state.value.positionMs,
+            force = true, queueContentsChanged = true,
         )
     }
 
@@ -1111,7 +1113,7 @@ object PlayerRepository {
             editor.putInt(KEY_PLAY_NEXT_INDEX, request.requestedNextQueueIndex ?: -1)
             changed = true
         }
-        if (request.metadataPatch != null || request.artworkPatch != null || request.pruneUri != null) {
+        if (request.metadataPatch != null || request.artworkPatches.isNotEmpty() || request.pruneUri != null) {
             val saved = runCatching { JSONArray(prefs.getString(KEY_QUEUE, "[]") ?: "[]") }
                 .getOrElse {
                     AppLogger.e(TAG, "PLAYER_QUEUE_PATCH_READ_FAILED: ${it.message}", it)
@@ -1161,9 +1163,9 @@ object PlayerRepository {
                     item.put("artist", patch.artist)
                     patched = true
                 }
-                request.artworkPatch?.takeIf { item.optString("id") == it.trackId }?.let { patch ->
-                    if (item.optString("artworkUri") != patch.artworkUri) {
-                        item.put("artworkUri", patch.artworkUri)
+                request.artworkPatches[item.optString("id")]?.let { artworkUri ->
+                    if (item.optString("artworkUri") != artworkUri) {
+                        item.put("artworkUri", artworkUri)
                         patched = true
                     }
                 }
