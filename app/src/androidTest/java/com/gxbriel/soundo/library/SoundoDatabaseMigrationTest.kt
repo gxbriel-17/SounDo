@@ -20,6 +20,22 @@ class SoundoDatabaseMigrationTest {
         FrameworkSQLiteOpenHelperFactory(),
     )
 
+    @Test fun migration11To12PreservesLinksAndAllowsRepeatedTracks() {
+        val name = "migration_occurrences_${System.nanoTime()}"
+        helper.createDatabase(name, 11).apply {
+            execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('p', 'a', 4)")
+            execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('p', 'b', 9)")
+            close()
+        }
+        helper.runMigrationsAndValidate(name, 12, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+            db.execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('p', 'a', 2)")
+            db.query("SELECT trackId FROM playlist_tracks WHERE playlistId = 'p' ORDER BY position").use { cursor ->
+                val links = mutableListOf<String>()
+                while (cursor.moveToNext()) links.add(cursor.getString(0))
+                assertEquals(listOf("a", "b", "a"), links)
+            }
+        }
+    }
     @Test
     fun migratesVersionOneLibraryToLatestWithoutLosingRowsOrPlaylistOrder() {
         val dbName = "migration_v1_to_v10_${System.nanoTime()}"
