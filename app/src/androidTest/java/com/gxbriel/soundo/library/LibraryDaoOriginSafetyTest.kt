@@ -29,6 +29,16 @@ class LibraryDaoOriginSafetyTest {
         database.close()
     }
 
+    @Test fun repeatedTracksKeepSeparatePositionsAndRemoveOneOccurrence() = runBlocking {
+        dao.upsertPlaylistTracks(listOf(
+            PlaylistTrackEntity("repeat", "a", 0),
+            PlaylistTrackEntity("repeat", "b", 1),
+            PlaylistTrackEntity("repeat", "a", 2),
+        ))
+        assertEquals(listOf("a", "b", "a"), dao.playlistTrackIds("repeat"))
+        dao.removePlaylistOccurrence("repeat", "a", 2)
+        assertEquals(listOf("a", "b"), dao.playlistTrackIds("repeat"))
+    }
     @Test fun appendPositionAfterMiddleRemovalUsesHighestPosition() = runBlocking {
         dao.insertPlaylistTrack(PlaylistTrackEntity("order", "a", 0))
         dao.insertPlaylistTrack(PlaylistTrackEntity("order", "b", 1))

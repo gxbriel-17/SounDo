@@ -234,6 +234,9 @@ interface LibraryDao {
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String)
 
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND position = (SELECT position FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position LIMIT 1 OFFSET :index) AND trackId = :trackId")
+    suspend fun removePlaylistOccurrence(playlistId: String, trackId: String, index: Int)
+
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
     suspend fun clearPlaylistTracks(playlistId: String)
 

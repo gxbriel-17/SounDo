@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistDownloadSessionEntity::class,
         PlaylistDownloadTaskEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class SoundoDatabase : RoomDatabase() {
@@ -277,6 +277,17 @@ abstract class SoundoDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE tracks ADD COLUMN metadataOverridden INTEGER NOT NULL DEFAULT 0")
             }
         }
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE playlist_tracks_new (playlistId TEXT NOT NULL, trackId TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(playlistId, position))")
+                db.execSQL("""INSERT INTO playlist_tracks_new (playlistId, trackId, position)
+                    SELECT p.playlistId, p.trackId, (SELECT COUNT(*) FROM playlist_tracks q
+                    WHERE q.playlistId = p.playlistId AND (q.position < p.position OR (q.position = p.position AND q.trackId < p.trackId)))
+                    FROM playlist_tracks p""")
+                db.execSQL("DROP TABLE playlist_tracks")
+                db.execSQL("ALTER TABLE playlist_tracks_new RENAME TO playlist_tracks")
+            }
+        }
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -288,6 +299,7 @@ abstract class SoundoDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
+            MIGRATION_11_12,
         )
     }
 }

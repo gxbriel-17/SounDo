@@ -3297,15 +3297,16 @@ private fun LibraryScreen(
                 PlayerRepository.playQueue(context, playlistTracks.map { it.toPlayableTrack() }, shuffle = shuffle)
                 onOpenPlayer()
             },
-            onPlayTrack = { track ->
-                PlayerRepository.playTrack(context, track.toPlayableTrack(), playlistTracks.map { it.toPlayableTrack() })
+            onPlayTrack = { index ->
+                PlayerRepository.playQueueItemAt(context, playlistTracks.map { it.toPlayableTrack() }, index)
             },
-            onRemoveTrack = { track ->
+            onRemoveTrack = { index ->
+                val track = playlistTracks.getOrNull(index) ?: return@PlaylistDetailScreen
                 scope.launch {
                     if (pl.id == FAVORITES_PLAYLIST_ID) {
                         LibraryRepository.toggleFavorite(context, track.id)
                     } else {
-                        LibraryRepository.removeTrackFromPlaylist(context, pl.id, track.id)
+                        LibraryRepository.removePlaylistOccurrence(context, pl.id, track.id, index)
                     }
                     playlistTracks = LibraryRepository.playlistTracks(context, pl.id)
                 }
@@ -4570,8 +4571,8 @@ private fun PlaylistDetailScreen(
     tracks: List<TrackEntity>,
     onBack: () -> Unit,
     onPlayAll: (Boolean) -> Unit,
-    onPlayTrack: (TrackEntity) -> Unit = {},
-    onRemoveTrack: ((TrackEntity) -> Unit)? = null,
+    onPlayTrack: (Int) -> Unit = {},
+    onRemoveTrack: ((Int) -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)? = null,
 ) {
     val currentTrackFlow = remember { PlayerRepository.currentTrackState }
@@ -4634,12 +4635,12 @@ private fun PlaylistDetailScreen(
                 onPlayAll = onPlayAll,
             )
         }
-        items(tracks, key = { it.id }, contentType = { "track_row" }) { track ->
+        itemsIndexed(tracks, key = { index, track -> "$index:${track.id}" }, contentType = { _, _ -> "track_row" }) { index, track ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(SoundoRadius.medium))
-                    .clickable { onPlayTrack(track) },
+                    .clickable { onPlayTrack(index) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(modifier = Modifier.weight(1f)) {
@@ -4651,7 +4652,7 @@ private fun PlaylistDetailScreen(
                     )
                 }
                 if (onRemoveTrack != null) {
-                    IconButton(onClick = { onRemoveTrack(track) }, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = { onRemoveTrack(index) }, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.remove_action),
