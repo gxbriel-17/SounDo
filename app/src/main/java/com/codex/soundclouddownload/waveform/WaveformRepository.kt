@@ -240,7 +240,7 @@ internal class WaveformSessionCache(
     private val fetcher: suspend (String, Int) -> FloatArray?,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
-    private data class Request(val deferred: Deferred<FloatArray?>, var waiters: Int)
+    private data class Request(val token: Any, val deferred: Deferred<FloatArray?>, var waiters: Int)
 
     private val mutex = Mutex()
     private val entries = LinkedHashMap<String, FloatArray>(16, 0.75f, true)
@@ -255,8 +255,17 @@ internal class WaveformSessionCache(
                 existing.waiters += 1
                 existing to null
             } else {
+                val token = Any()
                 val created = Request(
-                    scope.async { fetcher(url, peakCount)?.also { put(key, it) } },
+                    token,
+                    scope.async {
+                        val peaks = fetcher(url, peakCount)
+                        currentCoroutineContext().ensureActive()
+                        if (peaks != null) mutex.withLock {
+                            if (requests[key]?.token === token) putEntry(key, peaks)
+                        }
+                        peaks
+                    },
                     waiters = 1,
                 )
                 requests[key] = created
@@ -287,10 +296,13 @@ internal class WaveformSessionCache(
     fun peek(key: String): FloatArray? = synchronized(entries) { entries[key]?.copyOf() }
 
     suspend fun put(key: String, peaks: FloatArray) = mutex.withLock {
-        synchronized(entries) {
-            entries[key] = peaks.copyOf()
-            while (entries.size > maxEntries) entries.remove(entries.keys.first())
-        }
+        currentCoroutineContext().ensureActive()
+        putEntry(key, peaks)
+    }
+
+    private fun putEntry(key: String, peaks: FloatArray) = synchronized(entries) {
+        entries[key] = peaks.copyOf()
+        while (entries.size > maxEntries) entries.remove(entries.keys.first())
     }
 
     suspend fun clear() = mutex.withLock {
