@@ -3195,26 +3195,26 @@ private fun LibraryScreen(
             null
         }
     }
-    val backgroundProjection by androidx.compose.runtime.produceState(
-        initialValue = LibraryTrackProjection(emptyList(), emptyList()),
-        libraryTrackModels,
-        query,
-        tab,
-        sortOrder,
+    val projectionRequest = remember(libraryTrackModels, query, tab, sortOrder, librarySource) { Any() }
+    val backgroundProjection by androidx.compose.runtime.produceState<Pair<Any?, LibraryTrackProjection>>(
+        initialValue = null to LibraryTrackProjection(emptyList(), emptyList()),
+        projectionRequest,
     ) {
         if (tab != LibraryTab.Tracks || smallProjection != null) return@produceState
-        value = withContext(Dispatchers.Default) {
+        val result = withContext(Dispatchers.Default) {
             trace("SounDo:LibraryFilterSort") {
                 val tracks = filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
                 projectLibraryTracks(tracks)
             }
         }
+        value = projectionRequest to result
     }
-    // Keep the visible rows and playback queue from the same published generation.
+    // A retained produceState value may belong to the previous filter or source.
     val projection = if (tab != LibraryTab.Tracks) {
         LibraryTrackProjection(emptyList(), emptyList())
     } else {
-        smallProjection ?: backgroundProjection
+        smallProjection ?: backgroundProjection.takeIf { it.first === projectionRequest }?.second
+            ?: LibraryTrackProjection(emptyList(), emptyList())
     }
     val filteredTracks = projection.tracks
     val playableTracks = projection.playable
