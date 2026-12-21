@@ -619,47 +619,56 @@ object SoundCloudNativeDownloader {
             val segmentContext = currentCoroutineContext()
             suspend fun readSegment(): ByteArray {
                 val sampleStart = if (choice != null) sampleNanoTime() else 0L
-                targetClient.newCall(segRequest).execute().use { segResp ->
-                    if (segResp.code != 200) throw HttpStatusIOException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
-                    val segBody = segResp.body ?: throw IOException("Empty segment body")
-                    val expectedBytes = segBody.contentLength()
-                    val segStream = segBody.byteStream()
-                    val out = ByteArrayOutputStream(if (expectedBytes > 0L && expectedBytes < 4 * 1024 * 1024) expectedBytes.toInt() else 128 * 1024)
-                    val buffer = ByteArray(32 * 1024)
-                    var segmentRead = 0L
-                    var complete = false
-                    try {
-                        var segBytes: Int
-                        while (segStream.read(buffer).also { segBytes = it } != -1) {
-                            currentCoroutineContext().ensureActive()
-                            if (isInitSegment && firstInitByteLogged.compareAndSet(false, true)) {
-                                AppLogger.i(TAG, "SC_MEDIA_FIRST_INIT_BYTE latencyMs=${System.currentTimeMillis() - connectStart}")
-                            } else if (!isInitSegment && firstMediaByteLogged.compareAndSet(false, true)) {
-                                AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=${System.currentTimeMillis() - connectStart} isHls=true")
+                val call = targetClient.newCall(segRequest)
+                @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+                val cancellation = segmentContext[kotlinx.coroutines.Job]?.invokeOnCompletion(
+                    onCancelling = true, invokeImmediately = true,
+                ) { cause -> if (cause != null) call.cancel() }
+                try {
+                    call.execute().use { segResp ->
+                        if (segResp.code != 200) throw HttpStatusIOException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
+                        val segBody = segResp.body ?: throw IOException("Empty segment body")
+                        val expectedBytes = segBody.contentLength()
+                        val segStream = segBody.byteStream()
+                        val out = ByteArrayOutputStream(if (expectedBytes > 0L && expectedBytes < 4 * 1024 * 1024) expectedBytes.toInt() else 128 * 1024)
+                        val buffer = ByteArray(32 * 1024)
+                        var segmentRead = 0L
+                        var complete = false
+                        try {
+                            var segBytes: Int
+                            while (segStream.read(buffer).also { segBytes = it } != -1) {
+                                currentCoroutineContext().ensureActive()
+                                if (isInitSegment && firstInitByteLogged.compareAndSet(false, true)) {
+                                    AppLogger.i(TAG, "SC_MEDIA_FIRST_INIT_BYTE latencyMs=${System.currentTimeMillis() - connectStart}")
+                                } else if (!isInitSegment && firstMediaByteLogged.compareAndSet(false, true)) {
+                                    AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=${System.currentTimeMillis() - connectStart} isHls=true")
+                                }
+                                out.write(buffer, 0, segBytes)
+                                segmentRead += segBytes
+                                onBytes(segBytes.toLong())
                             }
-                            out.write(buffer, 0, segBytes)
-                            segmentRead += segBytes
-                            onBytes(segBytes.toLong())
+                            if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
+                                throw IOException("Incomplete HLS segment $index")
+                            }
+                            complete = true
+                        } finally {
+                            if (!complete && segmentRead > 0L) onBytes(-segmentRead)
                         }
-                        if (segmentRead <= 0L || (expectedBytes >= 0L && segmentRead != expectedBytes)) {
-                            throw IOException("Incomplete HLS segment $index")
+                        val route = if (useProxy) { "PROXY" } else { "DIRECT" }
+                        val finalUrl = segResp.request.url
+                        if (choice != null && finalUrl.host.equals(segHost, ignoreCase = true) &&
+                            finalUrl.isHttps && finalUrl.port == 443 && finalUrl.username.isEmpty() && finalUrl.password.isEmpty()
+                        ) {
+                            val comparison = mediaRouteSpeed.completed(choice, segmentRead, sampleNanoTime() - sampleStart)
+                            if (comparison != null) AppLogger.i(TAG, "SC_MEDIA_ROUTE_COMPARE host=$segHost directBps=${comparison.directBytesPerSec} proxyBps=${comparison.proxyBytesPerSec} winner=${if (comparison.proxyWins) "PROXY" else "DIRECT"}")
                         }
-                        complete = true
-                    } finally {
-                        if (!complete && segmentRead > 0L) onBytes(-segmentRead)
+                        if (segmentRoutes.add("$segHost:$route")) {
+                            AppLogger.i(TAG, "SC_MEDIA_SEGMENT_ROUTE host=$segHost route=$route")
+                        }
+                        return out.toByteArray()
                     }
-                    val route = if (useProxy) { "PROXY" } else { "DIRECT" }
-                    val finalUrl = segResp.request.url
-                    if (choice != null && finalUrl.host.equals(segHost, ignoreCase = true) &&
-                        finalUrl.isHttps && finalUrl.port == 443 && finalUrl.username.isEmpty() && finalUrl.password.isEmpty()
-                    ) {
-                        val comparison = mediaRouteSpeed.completed(choice, segmentRead, sampleNanoTime() - sampleStart)
-                        if (comparison != null) AppLogger.i(TAG, "SC_MEDIA_ROUTE_COMPARE host=$segHost directBps=${comparison.directBytesPerSec} proxyBps=${comparison.proxyBytesPerSec} winner=${if (comparison.proxyWins) "PROXY" else "DIRECT"}")
-                    }
-                    if (segmentRoutes.add("$segHost:$route")) {
-                        AppLogger.i(TAG, "SC_MEDIA_SEGMENT_ROUTE host=$segHost route=$route")
-                    }
-                    return out.toByteArray()
+                } finally {
+                    cancellation?.dispose()
                 }
             }
             try {
