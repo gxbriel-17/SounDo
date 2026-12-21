@@ -52,6 +52,16 @@ internal object LocalAudioIndexRepository {
     suspend fun getPage(context: Context, limit: Int, offset: Int) =
         SoundoDatabase.get(context).libraryDao().getDeviceAudioPage(limit.coerceIn(1, 250), offset.coerceAtLeast(0))
 
+    suspend fun getSortedPage(context: Context, sort: String, limit: Int, offset: Int) =
+        SoundoDatabase.get(context).libraryDao().getSortedDeviceAudioPage(
+            sort, limit.coerceIn(1, BATCH_SIZE), offset.coerceAtLeast(0),
+        )
+
+    /** Search every published page under the same scan lock, including non-ASCII case matching. */
+    suspend fun getMatching(context: Context, query: String): List<DeviceAudioEntity> = scanMutex.withLock {
+        matchingDeviceAudio(SoundoDatabase.get(context).libraryDao(), query, BATCH_SIZE)
+    }
+
     suspend fun getCount(context: Context): Int = SoundoDatabase.get(context).libraryDao().getDeviceAudioCount()
 
     suspend fun scanAndStore(context: Context): DeviceAudioScanResult = scanMutex.withLock {
@@ -197,4 +207,26 @@ internal object LocalAudioIndexRepository {
         if (index >= 0 && !isNull(index)) getString(index) else null
     private fun android.database.Cursor.longOrZero(index: Int): Long =
         if (index >= 0 && !isNull(index)) getLong(index) else 0L
+}
+
+internal suspend fun matchingDeviceAudio(
+    dao: LibraryDao,
+    query: String,
+    pageSize: Int,
+): List<DeviceAudioEntity> {
+    require(pageSize in 1..250)
+    val matches = mutableListOf<DeviceAudioEntity>()
+    var offset = 0
+    while (true) {
+        coroutineContext.ensureActive()
+        val page = dao.getDeviceAudioPage(pageSize, offset)
+        matches += page.filter {
+            if (query.isBlank()) return@filter true
+            val track = it.toTrackUiModel()
+            track.title.contains(query, ignoreCase = true) || track.artist.contains(query, ignoreCase = true)
+        }
+        if (page.size < pageSize) break
+        offset += page.size
+    }
+    return matches
 }

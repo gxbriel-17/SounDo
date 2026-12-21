@@ -33,6 +33,18 @@ interface LibraryDao {
     @Query("SELECT * FROM device_audio_index ORDER BY title ASC, contentUri ASC LIMIT :limit OFFSET :offset")
     suspend fun getDeviceAudioPage(limit: Int, offset: Int): List<DeviceAudioEntity>
 
+    @Query("""
+        SELECT * FROM device_audio_index ORDER BY
+        CASE WHEN :sort = 'DATE_DESC' THEN CASE WHEN dateModifiedSeconds > 0 THEN dateModifiedSeconds * 1000 ELSE indexedAtMs END END DESC,
+        CASE WHEN :sort = 'DATE_ASC' THEN CASE WHEN dateModifiedSeconds > 0 THEN dateModifiedSeconds * 1000 ELSE indexedAtMs END END ASC,
+        CASE WHEN :sort = 'TITLE_ASC' THEN title END COLLATE NOCASE ASC,
+        CASE WHEN :sort = 'ARTIST_ASC' THEN artist END COLLATE NOCASE ASC,
+        CASE WHEN :sort = 'DURATION_DESC' THEN durationMs END DESC,
+        contentUri ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getSortedDeviceAudioPage(sort: String, limit: Int, offset: Int): List<DeviceAudioEntity>
+
     @Query("SELECT COUNT(*) FROM device_audio_index")
     suspend fun getDeviceAudioCount(): Int
 
