@@ -119,6 +119,63 @@ class PlayerSeekGestureRegressionTest {
     }
 
     @Test
+    fun longTimelineTapsAndAccessibilitySeekToTheirOwnPositions() = runBlocking {
+        compose.mainClock.autoAdvance = false
+        advanceAnimations()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val durationMs = 120_000L
+        val audio = createMarkedWav(File(context.cacheDir, "seek-long-markers.wav"), durationMs)
+        val track = PlayableTrack(
+            id = "seek-long-markers",
+            title = "Long seek fixture",
+            artist = "SounDo test audio",
+            uri = Uri.fromFile(audio),
+            durationMs = durationMs,
+            bytes = audio.length(),
+        )
+        try {
+            compose.runOnIdle { PlayerRepository.playQueue(context, listOf(track)) }
+            compose.waitUntil(15_000L) {
+                val progress = PlayerRepository.playerProgressState.value
+                progress.mediaId == track.id && progress.isSeekable && progress.durationMs >= 119_000L
+            }
+            advanceAnimations()
+            compose.onNodeWithTag("mini_player").assertIsDisplayed().performClick()
+            advanceAnimations()
+            compose.waitUntil(15_000L) {
+                compose.onAllNodesWithTag("player_waveform", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            val waveform = compose.onNodeWithTag("player_waveform", useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed()
+            val width = waveform.fetchSemanticsNode().size.width.toFloat()
+            for (target in listOf(60_000L, 100_000L, 10_000L, 40_000L, 115_000L)) {
+                Log.i("PlayerSeekAudioMarkers", "long_waveform_targetMs=$target durationMs=$durationMs")
+                waveform.performTouchInput {
+                    click(Offset(width * target.toFloat() / durationMs, centerY))
+                }
+                compose.waitUntil(5_000L) {
+                    val progress = PlayerRepository.playerProgressState.value
+                    progress.mediaId == track.id && progress.isSeekable &&
+                        progress.positionMs in (target - 500L)..(target + 900L)
+                }
+                val actual = PlayerRepository.playerProgressState.value.positionMs
+                assertTrue("Expected $target ms, got $actual ms", kotlin.math.abs(actual - target) <= 1_000L)
+                delay(1_200L)
+            }
+            compose.onNodeWithTag("player_seek").performSemanticsAction(SemanticsActions.SetProgress) { action ->
+                action(60_000f / durationMs.toFloat())
+            }
+            compose.waitUntil(5_000L) {
+                PlayerRepository.playerProgressState.value.positionMs in 59_500L..60_900L
+            }
+        } finally {
+            compose.runOnIdle { PlayerRepository.clearQueue(context) }
+            audio.delete()
+        }
+    }
+
+    @Test
     fun waveformCancelAndTrackSwitchMidDragDoNotSeekStaleItem() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val audio = createMarkedWav(File(context.cacheDir, "seek-cancel-markers.wav"))
@@ -202,9 +259,9 @@ class PlayerSeekGestureRegressionTest {
         compose.waitForIdle()
     }
 
-    private fun createMarkedWav(file: File): File {
+    private fun createMarkedWav(file: File, durationMs: Long = DURATION_MS): File {
         val bytesPerSecond = SAMPLE_RATE * CHANNELS * BITS_PER_SAMPLE / 8
-        val dataBytes = bytesPerSecond * (DURATION_MS / 1_000L).toInt()
+        val dataBytes = bytesPerSecond * (durationMs / 1_000L).toInt()
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray()).putInt(dataBytes + 36).put("WAVEfmt ".toByteArray())
             .putInt(16).putShort(1.toShort()).putShort(CHANNELS.toShort()).putInt(SAMPLE_RATE)
@@ -225,6 +282,8 @@ class PlayerSeekGestureRegressionTest {
                         2 -> 660.0 // 00:20 marker
                         3 -> 880.0 // 00:30 marker
                         4 -> 1_100.0 // 00:40 marker
+                        6 -> 1_540.0 // 01:00 marker
+                        10 -> 1_980.0 // 01:40 marker
                         else -> 1_320.0
                     }
                     val phase = 2.0 * PI * markerFrequency * absoluteSample / SAMPLE_RATE
