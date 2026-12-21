@@ -6,6 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Trace
+import com.gxbriel.soundo.library.SoundoDatabase
+import com.gxbriel.soundo.library.TrackEntity
+import com.gxbriel.soundo.library.TrackOrigin
 import com.gxbriel.soundo.playback.PlayableTrack
 import com.gxbriel.soundo.playback.PlayerRepository
 import java.io.File
@@ -17,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 /** Benchmark-only synthetic playback control. It never queries MediaStore or shared storage. */
@@ -31,6 +35,8 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
                     ACTION_PREPARE_PLAYER_BENCHMARK -> prepareBenchmark(appContext)
                     ACTION_START_PLAYER_FIXTURE -> startFixture(appContext)
                     ACTION_CLEAR_PLAYER_FIXTURE -> clearFixture(appContext)
+                    ACTION_PREPARE_LIBRARY_FIXTURE -> withContext(Dispatchers.IO) { prepareLibrary(appContext) }
+                    ACTION_CLEAR_LIBRARY_FIXTURE -> withContext(Dispatchers.IO) { clearLibrary(appContext) }
                     ACTION_BEGIN_PLAYER_WINDOW -> beginPlayerWindow()
                     ACTION_END_PLAYER_WINDOW -> endPlayerWindow()
                     else -> error("Unknown benchmark player action")
@@ -84,6 +90,56 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
             .commit()
     }
 
+    private suspend fun prepareLibrary(context: Context) {
+        check(context.packageName == BENCHMARK_PACKAGE)
+        val dao = SoundoDatabase.get(context).libraryDao()
+        check(dao.getTracks().all { it.id.startsWith(LIBRARY_ID_PREFIX) }) {
+            "Refusing to modify a non-fixture library"
+        }
+        val directory = File(context.cacheDir, LIBRARY_DIRECTORY).apply { mkdirs() }
+        val tracks = (0 until LIBRARY_TRACK_COUNT).map { index ->
+            val audio = File(directory, "track-$index.wav")
+            if (!audio.exists()) writeSilentWav(audio, 2_000L)
+            val artwork = File(directory, "art-${index % 8}.png")
+            if (!artwork.exists()) {
+                val bitmap = android.graphics.Bitmap.createBitmap(256, 256, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bitmap)
+                canvas.drawColor(android.graphics.Color.HSVToColor(floatArrayOf((index % 8) * 45f, 0.7f, 0.8f)))
+                artwork.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bitmap.recycle()
+            }
+            TrackEntity(
+                id = "$LIBRARY_ID_PREFIX$index",
+                soundcloudId = null,
+                title = "SounDo scroll fixture %02d".format(index),
+                artist = "SounDo benchmark",
+                artworkUrl = null,
+                localArtworkUri = Uri.fromFile(artwork).toString(),
+                fileUri = Uri.fromFile(audio).toString(),
+                displayName = audio.name,
+                relativePath = null,
+                bytes = audio.length(),
+                durationMs = 2_000L,
+                sourceUrl = null,
+                downloadState = "DOWNLOADED",
+                origin = TrackOrigin.UNKNOWN,
+                createdAt = 1_000L + index,
+                updatedAt = 1_000L + index,
+            )
+        }
+        dao.upsertTracks(tracks)
+    }
+
+    private suspend fun clearLibrary(context: Context) {
+        check(context.packageName == BENCHMARK_PACKAGE)
+        val dao = SoundoDatabase.get(context).libraryDao()
+        for (index in 0 until LIBRARY_TRACK_COUNT) dao.deleteTrack("$LIBRARY_ID_PREFIX$index")
+        val directory = File(context.cacheDir, LIBRARY_DIRECTORY)
+        for (index in 0 until LIBRARY_TRACK_COUNT) File(directory, "track-$index.wav").delete()
+        for (index in 0 until 8) File(directory, "art-$index.png").delete()
+        directory.delete()
+    }
+
     private fun beginPlayerWindow() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !traceWindowActive) {
             Trace.beginAsyncSection(TRACE_NAME, TRACE_COOKIE)
@@ -98,9 +154,11 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun createSilentWav(directory: File): File {
-        val file = File(directory, FIXTURE_FILE_NAME)
-        val dataBytes = SAMPLE_RATE * CHANNELS * BITS_PER_SAMPLE / 8 * (FIXTURE_DURATION_MS / 1000).toInt()
+    private fun createSilentWav(directory: File): File =
+        File(directory, FIXTURE_FILE_NAME).also { writeSilentWav(it, FIXTURE_DURATION_MS) }
+
+    private fun writeSilentWav(file: File, durationMs: Long) {
+        val dataBytes = SAMPLE_RATE * CHANNELS * BITS_PER_SAMPLE / 8 * (durationMs / 1000).toInt()
         val header = ByteBuffer.allocate(WAV_HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray())
             .putInt(dataBytes + 36)
@@ -125,10 +183,15 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
                 remaining -= count
             }
         }
-        return file
     }
 
     companion object {
+        private const val BENCHMARK_PACKAGE = "com.gxbriel.soundo.benchmark"
+        private const val LIBRARY_DIRECTORY = "benchmark-scroll-fixture"
+        private const val LIBRARY_ID_PREFIX = "soundo-benchmark-scroll-"
+        private const val LIBRARY_TRACK_COUNT = 40
+        const val ACTION_PREPARE_LIBRARY_FIXTURE = "com.gxbriel.soundo.benchmark.action.PREPARE_LIBRARY_FIXTURE"
+        const val ACTION_CLEAR_LIBRARY_FIXTURE = "com.gxbriel.soundo.benchmark.action.CLEAR_LIBRARY_FIXTURE"
         const val ACTION_PREPARE_PLAYER_BENCHMARK = "com.gxbriel.soundo.benchmark.action.PREPARE_PLAYER_BENCHMARK"
         const val ACTION_START_PLAYER_FIXTURE = "com.gxbriel.soundo.benchmark.action.START_PLAYER_FIXTURE"
         const val ACTION_CLEAR_PLAYER_FIXTURE = "com.gxbriel.soundo.benchmark.action.CLEAR_PLAYER_FIXTURE"
