@@ -146,19 +146,18 @@ object LibraryRepository {
     }
 
     suspend fun toggleFavorite(context: Context, trackId: String): Boolean = withContext(Dispatchers.IO) {
-        val dao = dao(context)
-        val current = dao.playlistTrackIds(FAVORITES_PLAYLIST_ID)
-        val isFav = current.contains(trackId)
-        if (isFav) {
-            dao.removeTrackFromPlaylist(FAVORITES_PLAYLIST_ID, trackId)
-            AppLogger.i(TAG, "FAVORITE_REMOVED trackId=$trackId")
-            false
-        } else {
-            ensureFavoritesPlaylist(context)
-            val pos = current.size
-            dao.insertPlaylistTrack(PlaylistTrackEntity(playlistId = FAVORITES_PLAYLIST_ID, trackId = trackId, position = pos))
-            AppLogger.i(TAG, "FAVORITE_ADDED trackId=$trackId")
-            true
+        val db = SoundoDatabase.get(context)
+        val dao = db.libraryDao()
+        db.withTransaction {
+            val isFav = dao.playlistTrackIds(FAVORITES_PLAYLIST_ID).contains(trackId)
+            if (isFav) {
+                dao.removeTrackFromPlaylist(FAVORITES_PLAYLIST_ID, trackId)
+                false
+            } else {
+                ensureFavoritesPlaylist(context)
+                dao.insertPlaylistTrack(PlaylistTrackEntity(FAVORITES_PLAYLIST_ID, trackId, dao.nextPlaylistPosition(FAVORITES_PLAYLIST_ID)))
+                true
+            }
         }
     }
 
@@ -216,15 +215,17 @@ object LibraryRepository {
     }
 
     suspend fun addTrackToPlaylist(context: Context, playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
-        val dao = dao(context)
-        val existing = dao.playlistTrackIds(playlistId)
-        if (!existing.contains(trackId)) {
-            dao.insertPlaylistTrack(PlaylistTrackEntity(playlistId = playlistId, trackId = trackId, position = existing.size))
-            val pl = dao.getPlaylists().firstOrNull { it.id == playlistId }
-            if (pl != null) {
-                dao.upsertPlaylist(pl.copy(trackCount = existing.size + 1, updatedAtMs = System.currentTimeMillis()))
+        val db = SoundoDatabase.get(context)
+        val dao = db.libraryDao()
+        db.withTransaction {
+            val existing = dao.playlistTrackIds(playlistId)
+            if (!existing.contains(trackId)) {
+                dao.insertPlaylistTrack(PlaylistTrackEntity(playlistId, trackId, dao.nextPlaylistPosition(playlistId)))
+                val pl = dao.getPlaylists().firstOrNull { it.id == playlistId }
+                if (pl != null) {
+                    dao.upsertPlaylist(pl.copy(trackCount = existing.size + 1, updatedAtMs = System.currentTimeMillis()))
+                }
             }
-            AppLogger.i(TAG, "PLAYLIST_TRACK_ADDED playlistId=$playlistId trackId=$trackId")
         }
     }
 
