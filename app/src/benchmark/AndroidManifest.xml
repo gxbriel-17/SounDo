@@ -5,6 +5,8 @@
             android:name=".benchmark.BenchmarkPlayerReceiver"
             android:exported="true">
             <intent-filter>
+                <action android:name="com.gxbriel.soundo.benchmark.action.PREPARE_LIBRARY_FIXTURE" />
+                <action android:name="com.gxbriel.soundo.benchmark.action.CLEAR_LIBRARY_FIXTURE" />
                 <action android:name="com.gxbriel.soundo.benchmark.action.PREPARE_PLAYER_BENCHMARK" />
                 <action android:name="com.gxbriel.soundo.benchmark.action.START_PLAYER_FIXTURE" />
                 <action android:name="com.gxbriel.soundo.benchmark.action.CLEAR_PLAYER_FIXTURE" />
