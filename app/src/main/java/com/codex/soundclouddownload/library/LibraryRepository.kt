@@ -411,10 +411,7 @@ object LibraryRepository {
         // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
         // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
         // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
-        val match = dao(context).getTracks()
-            .asSequence()
-            .filter { it.downloadState == "DOWNLOADED" }
-            .firstOrNull { it.sourceUrl == source }
+        val match = dao(context).downloadedBySource(source).firstOrNull()
         if (match != null) {
             verifiedDuplicate(context, match, expectedDurationMs)?.let { verified ->
                 return@withContext verified
@@ -463,10 +460,9 @@ object LibraryRepository {
         // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
         // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
         // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
-        val tracks = dao(context).getTracks()
-            .asSequence()
-            .filter { it.downloadState == "DOWNLOADED" }
-            .toList()
+        val libraryDao = dao(context)
+        val exact = libraryDao.downloadedByIdentity(sourceCandidates.toList(), soundcloudId)
+        val tracks = exact
         // Inspect only identity candidates, never every URI in the library.
         // A Room DOWNLOADED flag alone cannot distinguish a cached preview from a full track.
         val candidates = (
@@ -481,6 +477,14 @@ object LibraryRepository {
             }
         }
 
+        if (durationMs > 0L) {
+            val fallback = libraryDao.getTracks().asSequence()
+                .filter { it.downloadState == "DOWNLOADED" && identityKey(it.title, it.artist) == metadataIdentity }
+                .filterNot { candidate -> exact.any { it.id == candidate.id } }
+            for (candidate in fallback) {
+                verifiedDuplicate(context, candidate, durationMs)?.let { return it }
+            }
+        }
         // 2. Room Miss: Direct MediaStore Inspection fallback (for clean reinstall / Room cleared)
         val mediaStoreCandidateName = desiredFileName ?: if (artist.isNotBlank()) "$artist - $title" else title
         val mediaStoreMatch = StorageManager.findExistingAudioInMediaStore(
