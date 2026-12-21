@@ -74,8 +74,12 @@ class LibraryScrollMacrobenchmark {
             )
             intent.putExtra("com.gxbriel.soundo.benchmark.extra.DISABLE_AURORA", true)
             startActivityAndWait(intent)
-            check(device.wait(Until.hasObject(By.res(PACKAGE, "nav_tab_1")), TIMEOUT_MS))
-            device.findObject(By.res(PACKAGE, "nav_tab_1")).click()
+            val libraryTab = device.wait(Until.findObject(By.res("nav_tab_1")), TIMEOUT_MS)
+                ?: device.findObject(By.desc("Библиотека"))
+                ?: device.findObject(By.text("Библиотека"))
+                ?: device.findObject(By.desc("Library"))
+                ?: device.findObject(By.text("Library"))
+            checkNotNull(libraryTab) { "Library navigation tab not found" }.click()
             check(device.wait(Until.hasObject(By.textContains(FIXTURE_LABEL)), TIMEOUT_MS)) {
                 "Synthetic library rows did not appear"
             }
