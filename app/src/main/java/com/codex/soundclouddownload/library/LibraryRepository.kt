@@ -346,7 +346,7 @@ object LibraryRepository {
     suspend fun deleteAllDownloadedAudio(context: Context): DeleteAllAudioResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val libraryDao = dao(appContext)
-        val allTracks = libraryDao.getTracks().filter { TrackOrigin.canDeleteFile(it.origin) }
+        val allTracks = libraryDao.tracksByOrigin(TrackOrigin.SOUNDO_DOWNLOAD)
 
         // Delete once, then remove the matching index row only after file deletion succeeds.
         // Device/SAF and legacy rows are preserved by the managed-origin policy.

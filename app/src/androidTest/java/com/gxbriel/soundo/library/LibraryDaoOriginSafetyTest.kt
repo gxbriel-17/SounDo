@@ -156,6 +156,17 @@ class LibraryDaoOriginSafetyTest {
         assertEquals(TrackOrigin.UNKNOWN, saved.origin)
         assertEquals(TrackOrigin.UNKNOWN, dao.getTracks().single().origin)
     }
+
+    @Test fun originLookupIncludesOnlyManagedTracksRegardlessOfDownloadState() = runBlocking {
+        dao.upsertTracks(listOf(
+            track("managed-old", TrackOrigin.SOUNDO_DOWNLOAD).copy(createdAt = 1L),
+            track("managed-new", TrackOrigin.SOUNDO_DOWNLOAD).copy(createdAt = 2L, downloadState = "NOT_DOWNLOADED"),
+            track("device", TrackOrigin.DEVICE_AUDIO),
+            track("unknown", TrackOrigin.UNKNOWN),
+            track("saf", TrackOrigin.SAF_REFERENCE),
+        ))
+        assertEquals(listOf("managed-new", "managed-old"), dao.tracksByOrigin(TrackOrigin.SOUNDO_DOWNLOAD).map { it.id })
+    }
     private fun track(
         id: String,
         origin: String,
