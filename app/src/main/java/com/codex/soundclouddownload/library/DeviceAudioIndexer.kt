@@ -22,6 +22,28 @@ internal data class DeviceAudioScanResult(
     val failureReason: String? = null,
 )
 
+/** Keep queried metadata in sync with cursor reads without requesting unsupported columns. */
+@Suppress("DEPRECATION")
+internal fun deviceAudioProjection(sdkInt: Int): Array<String> = buildList {
+    add(MediaStore.Audio.Media._ID)
+    add(MediaStore.Audio.Media.TITLE)
+    add(MediaStore.Audio.Media.ARTIST)
+    add(MediaStore.Audio.Media.ALBUM)
+    add(MediaStore.Audio.Media.ALBUM_ID)
+    add(MediaStore.MediaColumns.DISPLAY_NAME)
+    add(MediaStore.Audio.Media.DURATION)
+    add(MediaStore.Audio.Media.SIZE)
+    add(MediaStore.Audio.Media.MIME_TYPE)
+    add(MediaStore.Audio.Media.DATE_MODIFIED)
+    if (sdkInt >= Build.VERSION_CODES.Q) {
+        add(MediaStore.MediaColumns.RELATIVE_PATH)
+        add(MediaStore.MediaColumns.VOLUME_NAME)
+    } else {
+        add(MediaStore.Audio.Media.DATA)
+    }
+    if (sdkInt >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.GENERATION_MODIFIED)
+}.toTypedArray()
+
 /** A bounded, permission-gated MediaStore scan. Only complete snapshots are published. */
 internal object LocalAudioIndexRepository {
     private const val BATCH_SIZE = 250
@@ -84,18 +106,7 @@ internal object LocalAudioIndexRepository {
         } else {
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
-        val projection = buildList {
-            add(MediaStore.Audio.Media._ID)
-            add(MediaStore.Audio.Media.TITLE)
-            add(MediaStore.Audio.Media.ARTIST)
-            add(MediaStore.Audio.Media.ALBUM)
-            add(MediaStore.Audio.Media.DURATION)
-            add(MediaStore.Audio.Media.SIZE)
-            add(MediaStore.Audio.Media.MIME_TYPE)
-            add(MediaStore.Audio.Media.DATE_MODIFIED)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(MediaStore.MediaColumns.VOLUME_NAME)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.GENERATION_MODIFIED)
-        }.toTypedArray()
+        val projection = deviceAudioProjection(Build.VERSION.SDK_INT)
         val selection = buildList {
             add("${MediaStore.Audio.Media.IS_MUSIC} != 0")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add("${MediaStore.Audio.Media.IS_PENDING} = 0")
