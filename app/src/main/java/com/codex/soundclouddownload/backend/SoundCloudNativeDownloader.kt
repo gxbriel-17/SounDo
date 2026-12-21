@@ -104,7 +104,7 @@ object SoundCloudNativeDownloader {
         try {
 
         val candidates = listOf(transcoding) + if (options.audioFormatId == null) {
-            SoundCloudTranscodingSelector.alternatives(track.media, transcoding, expectedDurationMs).take(1)
+            SoundCloudTranscodingSelector.alternatives(track.media, transcoding, expectedDurationMs).take(2)
         } else emptyList()
         var resolveElapsed = 0L
         var isHls = false
@@ -115,7 +115,7 @@ object SoundCloudNativeDownloader {
                 val resolveStart = System.currentTimeMillis()
                 val finalStreamUrl = SoundCloudNativeResolver.resolveStreamUrl(context, candidate, track.trackAuth, proxyUrl, priority)
                 resolveElapsed += System.currentTimeMillis() - resolveStart
-                isHls = candidate.format.protocol.equals("hls", ignoreCase = true) || finalStreamUrl.contains(".m3u8")
+                isHls = SoundCloudTranscodingSelector.isHls(candidate) || finalStreamUrl.contains(".m3u8")
 
         AppLogger.i(TAG, "SC_MEDIA_DOWNLOAD_START isHls=$isHls host=${DownloadDiagnostics.safeHost(metadata.normalizedUrl)}")
         onProgress(
@@ -148,7 +148,7 @@ object SoundCloudNativeDownloader {
                 transcoding = candidate
                 break
             } catch (e: IOException) {
-                if (index == candidates.lastIndex || !HlsSegmentRetry.isTransient(e)) throw e
+                if (index == candidates.lastIndex || !HlsSegmentRetry.canUseAlternate(e)) throw e
                 AppLogger.w(TAG, "SC_NATIVE_ALTERNATE_STREAM failure=${e.javaClass.simpleName}")
             }
         }
@@ -315,7 +315,7 @@ object SoundCloudNativeDownloader {
             .build()
 
         val manifestStartMs = System.currentTimeMillis()
-        val (playlistContent, manifestTtfbMs, isDirectManifest) = executeWithDirectFastPath(
+        val (manifest, manifestTtfbMs, isDirectManifest) = executeWithDirectFastPath(
             url = playlistUrl,
             directClient = directClient,
             proxyClient = proxyClient,
@@ -325,9 +325,12 @@ object SoundCloudNativeDownloader {
             client.newCall(playlistRequest).execute().use { response ->
                 val ttfb = System.currentTimeMillis() - ttfbStart
                 if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS playlist fetch failed: HTTP ${response.code}")
-                Triple(response.body?.string().orEmpty(), ttfb, direct)
+                Triple(response.body?.string().orEmpty() to response.request.url, ttfb, direct)
             }
         }
+        val (playlistContent, manifestUrl) = manifest
+        fun resolveReference(raw: String): okhttp3.HttpUrl =
+            manifestUrl.resolve(raw) ?: throw IOException("Invalid HLS reference")
         val manifestTotalMs = System.currentTimeMillis() - manifestStartMs
         AppLogger.i(
             TAG,
@@ -336,9 +339,9 @@ object SoundCloudNativeDownloader {
 
         // Only concatenate simple, complete VOD media playlists. Never log manifest URLs.
         val manifestProblem = HlsManifestPolicy.unsupportedReason(playlistContent)
-        if (manifestProblem != null) {
+        if (manifestProblem != null && manifestProblem != "AES128_IDENTITY") {
             AppLogger.w(TAG, "SC_HLS_MANIFEST_REJECTED reason=$manifestProblem")
-            throw IOException("Unsupported or incomplete HLS media playlist: $manifestProblem")
+            throw HlsUnsupportedManifestException(manifestProblem)
         }
 
         // 2. Extract the fMP4 initialization segment, media segment URLs, and total segment duration.
@@ -347,7 +350,6 @@ object SoundCloudNativeDownloader {
         var initSegmentUrl: String? = null
         val segmentUrls = mutableListOf<String>()
         var totalExtinfSeconds = 0.0
-        val baseUri = playlistUrl.substringBeforeLast('/') + "/"
 
         playlistContent.lines().forEach { line ->
             val trimmed = line.trim()
@@ -358,22 +360,50 @@ object SoundCloudNativeDownloader {
             if (trimmed.startsWith("#EXT-X-MAP:")) {
                 val raw = Regex("URI=\"([^\"]+)\"").find(trimmed)?.groupValues?.getOrNull(1)
                 if (!raw.isNullOrBlank()) {
-                    initSegmentUrl = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else baseUri + raw
+                    initSegmentUrl = resolveReference(raw).toString()
                 }
             }
             if (trimmed.isNotBlank() && !trimmed.startsWith("#")) {
-                val fullUrl = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-                    trimmed
-                } else {
-                    baseUri + trimmed
-                }
-                segmentUrls.add(fullUrl)
+                segmentUrls.add(resolveReference(trimmed).toString())
             }
         }
 
         if (segmentUrls.isEmpty() || !totalExtinfSeconds.isFinite() || totalExtinfSeconds <= 0.0 ||
             playlistContent.lineSequence().count { it.trim().startsWith("#EXTINF:") } != segmentUrls.size) {
             throw IOException("No segments found in HLS playlist")
+        }
+
+        val encryption = HlsIdentityEncryption.parse(playlistContent)
+        if (encryption.media.size != segmentUrls.size) throw IOException("Invalid HLS key alignment")
+        val keyBytes = mutableMapOf<String, ByteArray>()
+        for (spec in listOfNotNull(encryption.init) + encryption.media.filterNotNull()) {
+            if (keyBytes.containsKey(spec.uri)) continue
+            val keyUrl = try {
+                resolveReference(spec.uri)
+            } catch (_: IOException) {
+                throw HlsUnsupportedManifestException("KEY_URI")
+            }
+            if (!SoundCloudCdnHosts.allowsDirectFastPath(keyUrl.toString()) ||
+                keyUrl.username.isNotEmpty() || keyUrl.password.isNotEmpty() || keyUrl.port != 443)
+                throw HlsUnsupportedManifestException("KEY_HOST")
+            val request = Request.Builder().url(keyUrl).header("User-Agent", USER_AGENT)
+                .header("Referer", "https://soundcloud.com/").build()
+            keyBytes[spec.uri] = executeWithDirectFastPath(
+                url = keyUrl.toString(), directClient = directClient, proxyClient = proxyClient, forceProxy = preferConfigured
+            ) { client, _ ->
+                client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+                    .newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS key fetch failed")
+                    val source = response.body?.source() ?: throw HlsUnsupportedManifestException("KEY_BODY")
+                    val key = try {
+                        source.readByteArray(16)
+                    } catch (_: java.io.EOFException) {
+                        throw HlsUnsupportedManifestException("KEY_LENGTH")
+                    }
+                    if (!source.exhausted()) throw HlsUnsupportedManifestException("KEY_LENGTH")
+                    key
+                }
+            }
         }
 
         val parsedDurationMs = (totalExtinfSeconds * 1000.0).toLong()
@@ -458,12 +488,16 @@ object SoundCloudNativeDownloader {
                                     if (delta > 0) emitProgress()
                                 },
                             )
+                            val spec = if (hasInit && index == 0) encryption.init
+                                else encryption.media[index - if (hasInit) 1 else 0]
+                            val clearBytes = if (spec == null) bytes else
+                                HlsIdentityEncryption.decrypt(bytes, keyBytes.getValue(spec.uri), spec)
                             segmentDurationsMs.add(System.currentTimeMillis() - segStartMs)
                             if (!hasInit || index != 0) completedBytes.addAndGet(bytes.size.toLong())
                             val mediaDone = if (hasInit && index == 0) completedMediaSegments.get()
                                 else completedMediaSegments.incrementAndGet()
                             writeLock.withLock {
-                                segmentBuffers[index] = bytes
+                                segmentBuffers[index] = clearBytes
                                 while (true) {
                                     val cursor = nextWriteIndex.get()
                                     if (cursor >= urls.size) break

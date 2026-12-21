@@ -7,9 +7,14 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 
 internal class HlsHttpException(val status: Int) : IOException("HLS segment HTTP $status")
+internal class HlsUnsupportedManifestException(val reason: String) :
+    IOException("Unsupported or incomplete HLS media playlist: $reason")
 
 /** Retry one transient segment failure without restarting the entire track. */
 internal object HlsSegmentRetry {
+    fun canUseAlternate(failure: IOException): Boolean =
+        failure is HlsUnsupportedManifestException || isTransient(failure)
+
     fun shouldUseHttp1(failure: IOException): Boolean =
         failure is SocketTimeoutException || failure is EOFException || failure is SocketException ||
             failure.javaClass.simpleName == "StreamResetException"

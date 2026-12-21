@@ -28,6 +28,59 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class SoundCloudNativeDownloaderTest {
 
+    @Test fun `untrusted key hosts are never requested`() = runBlocking {
+        val calls = AtomicInteger()
+        val client = clientWithHandler { url ->
+            calls.incrementAndGet()
+            textResponse(url, 200, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"http://127.0.0.1/key\"\n" +
+                "#EXTINF:1,\na.m4s\n#EXT-X-ENDLIST")
+        }
+        var rejected = false
+        try {
+            SoundCloudNativeDownloader.downloadHlsStream(null, "https://test.sndcdn.com/playlist.m3u8",
+                File(tempDir, "rejected.m4a"), "rejected", {}, directClientOverride = client)
+        } catch (e: HlsUnsupportedManifestException) {
+            rejected = e.reason == "KEY_HOST"
+        }
+        assertTrue(rejected)
+        assertEquals(1, calls.get())
+    }
+
+    @Test fun `identity encrypted segments are decrypted in order`() = runBlocking {
+        val key = ByteArray(16) { it.toByte() }
+        val manifest = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:42\n" +
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"/keys/key\"\n" +
+            "#EXTINF:1,\n../a.m4s\n#EXTINF:1,\nb.m4s\n#EXT-X-ENDLIST"
+        val client = clientWithHandler { url ->
+            when {
+                url.endsWith("playlist.m3u8") -> textResponse(url, 200, manifest)
+                url == "https://encrypted.sndcdn.com/keys/key" -> bytesResponse(url, 200, key)
+                else -> {
+                    assertTrue(url == "https://encrypted.sndcdn.com/a.m4s" || url == "https://encrypted.sndcdn.com/nested/b.m4s")
+                    val sequence = if (url.endsWith("a.m4s")) 42L else 43L
+                    val spec = HlsIdentityEncryption.SegmentKey("key", null, sequence)
+                    val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+                    cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"),
+                        javax.crypto.spec.IvParameterSpec(spec.iv()))
+                    bytesResponse(url, 200, cipher.doFinal("SEG-$sequence;".toByteArray()))
+                }
+            }
+        }
+        val output = File(tempDir, "encrypted.m4a")
+        val duration = SoundCloudNativeDownloader.downloadHlsStream(null, "https://encrypted.sndcdn.com/nested/playlist.m3u8",
+            output, "encrypted", {}, directClientOverride = client)
+        assertEquals(2000L, duration)
+        assertEquals("SEG-42;SEG-43;", output.readText())
+    }
+
+    @Test fun `unsupported manifest permits an alternate but forbidden requests do not`() {
+        val unsupported = HlsUnsupportedManifestException("ENCRYPTED")
+        assertFalse(HlsSegmentRetry.isTransient(unsupported))
+        assertTrue(HlsSegmentRetry.canUseAlternate(unsupported))
+        assertFalse(HlsSegmentRetry.canUseAlternate(HlsHttpException(403)))
+        assertFalse(HlsSegmentRetry.canUseAlternate(HlsHttpException(429)))
+    }
+
     @Test fun `a transient proxy failure retries only its segment`() = runBlocking {
         val calls = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
         val manifest = buildManifest(4, withInit = false)
