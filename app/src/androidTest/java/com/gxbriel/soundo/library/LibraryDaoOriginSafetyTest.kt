@@ -114,6 +114,21 @@ class LibraryDaoOriginSafetyTest {
         assertEquals(TrackOrigin.SOUNDO_DOWNLOAD, stored.origin)
     }
 
+    @Test fun scanDoesNotRecreateTrackDeletedAfterSnapshot() = runBlocking {
+        val original = track("managed", TrackOrigin.SOUNDO_DOWNLOAD)
+        dao.upsertTrack(original)
+        val snapshotIds = setOf(original.id)
+        dao.deleteTrack(original.id)
+        dao.reconcileStorageScan(
+            tracks = listOf(original),
+            trackIds = listOf(original.id),
+            scanStartedAtMs = 100L,
+            scanComplete = true,
+            existingTrackIdsAtScanStart = snapshotIds,
+        )
+        assertTrue(dao.getTracks().isEmpty())
+    }
+
     @Test fun staleArtworkCannotOverwriteOrRecreateTrack() = runBlocking {
         val original = track("managed", TrackOrigin.SOUNDO_DOWNLOAD)
         dao.upsertTrack(original)
