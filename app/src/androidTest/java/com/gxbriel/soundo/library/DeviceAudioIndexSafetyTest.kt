@@ -49,6 +49,24 @@ class DeviceAudioIndexSafetyTest {
         assertEquals(listOf("download"), dao.getTracks().map { it.id })
     }
 
+    @Test fun sortedPagesCoverTheWholePublishedIndex() = runBlocking {
+        dao.upsertDeviceAudio(listOf(
+            audio("content://media/a", "Alpha").copy(artist = "Z", durationMs = 20, dateModifiedSeconds = 3),
+            audio("content://media/b", "Beta").copy(artist = "A", durationMs = 30, dateModifiedSeconds = 1),
+            audio("content://media/c", "Gamma").copy(artist = "M", durationMs = 10, dateModifiedSeconds = 2),
+        ))
+        for ((sort, expected) in mapOf(
+            "DATE_DESC" to listOf("Alpha", "Gamma", "Beta"),
+            "DATE_ASC" to listOf("Beta", "Gamma", "Alpha"),
+            "TITLE_ASC" to listOf("Alpha", "Beta", "Gamma"),
+            "ARTIST_ASC" to listOf("Beta", "Gamma", "Alpha"),
+            "DURATION_DESC" to listOf("Beta", "Alpha", "Gamma"),
+        )) {
+            val pages = (0..2).flatMap { dao.getSortedDeviceAudioPage(sort, 1, it) }
+            assertEquals(expected, pages.map { it.title })
+        }
+    }
+
     @Test fun deviceAudioUiModelKeepsStableIdentityAndUsableMetadata() {
         val deviceTrack = audio("content://media/external_primary/audio/media/42", "Fixture")
             .copy(artist = "<unknown>", artworkUri = "content://media/external/audio/albumart/7")

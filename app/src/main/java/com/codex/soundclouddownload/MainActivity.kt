@@ -3041,6 +3041,7 @@ private fun LibraryScreen(
     var deviceAudioItems by remember(context) { mutableStateOf<List<DeviceAudioEntity>>(emptyList()) }
     var deviceAudioCount by remember(context) { mutableIntStateOf(0) }
     var deviceAudioScanTrigger by remember { mutableIntStateOf(0) }
+    var deviceAudioRevision by remember { mutableIntStateOf(0) }
     var isDeviceAudioScanning by remember { mutableStateOf(false) }
     var isLoadingMoreDeviceAudio by remember { mutableStateOf(false) }
     var deviceAudioError by remember { mutableStateOf<String?>(null) }
@@ -3109,11 +3110,6 @@ private fun LibraryScreen(
             isDeviceAudioScanning = false
             return@LaunchedEffect
         }
-        val cached = withContext(Dispatchers.IO) {
-            LocalAudioIndexRepository.getCount(context) to LocalAudioIndexRepository.getPage(context, 250, 0)
-        }
-        deviceAudioCount = cached.first
-        deviceAudioItems = cached.second
         isDeviceAudioScanning = true
         try {
             val result = withContext(Dispatchers.IO) {
@@ -3121,14 +3117,26 @@ private fun LibraryScreen(
             }
             deviceAudioError = result.failureReason
             if (result.isComplete) {
-                deviceAudioCount = result.indexedCount
-                deviceAudioItems = withContext(Dispatchers.IO) {
-                    LocalAudioIndexRepository.getPage(context, 250, 0)
-                }
+                deviceAudioRevision++
             }
         } finally {
             isDeviceAudioScanning = false
         }
+    }
+
+    LaunchedEffect(deviceAudioEnabled, audioAccessGranted, deviceAudioRevision, query, sortOrder) {
+        if (!deviceAudioEnabled || !audioAccessGranted) return@LaunchedEffect
+        val search = query.takeIf { it.isNotBlank() }
+        if (search != null) kotlinx.coroutines.delay(200)
+        val result = withContext(Dispatchers.IO) {
+            LocalAudioIndexRepository.getCount(context) to if (search == null) {
+                LocalAudioIndexRepository.getSortedPage(context, sortOrder.name, 250, 0)
+            } else {
+                LocalAudioIndexRepository.getMatching(context, search)
+            }
+        }
+        deviceAudioCount = result.first
+        deviceAudioItems = result.second
     }
 
     val deviceTrackModels by androidx.compose.runtime.produceState(
@@ -3276,6 +3284,38 @@ private fun LibraryScreen(
     }
 
     val playableTracksRef = rememberUpdatedState(playableTracks)
+
+    fun withCompleteLibraryQueue(action: (List<PlayableTrack>) -> Unit) {
+        if (tab != LibraryTab.Tracks || selectedPlaylist != null || selectedArtistName != null ||
+            librarySource == LibrarySource.Downloads ||
+            !audioAccessGranted || query.isNotBlank() || deviceAudioItems.size >= deviceAudioCount
+        ) {
+            action(playableTracksRef.value)
+            return
+        }
+        val downloads = trackModels.filter { it.origin != TrackOrigin.DEVICE_AUDIO }
+        val source = librarySource
+        val sort = sortOrder
+        scope.launch {
+            val queue = withContext(Dispatchers.IO) {
+                val devices = LocalAudioIndexRepository.getMatching(context, "")
+                val byUri = downloads.associateBy { it.fileUri }
+                val byKey = downloads.mapNotNull { track -> track.storageKey?.let { it to track } }.toMap()
+                val models = devices.map { device ->
+                    val model = device.toTrackUiModel()
+                    byUri[device.contentUri] ?: model.mediaStoreAliasUri?.let(byUri::get)
+                        ?: model.storageKey?.let(byKey::get) ?: model
+                }
+                val combined = if (source == LibrarySource.All) {
+                    val uris = downloads.mapTo(HashSet()) { it.fileUri }
+                    val keys = downloads.mapNotNullTo(HashSet()) { it.storageKey }
+                    downloads + models.filterNot { it.fileUri in uris || it.storageKey?.let(keys::contains) == true }
+                } else models
+                filterAndSortLibraryTracks(combined, "", sort).map { it.toPlayableTrack() }
+            }
+            action(queue)
+        }
+    }
 
     val onLongPressTrackAction: (TrackUiModel) -> Unit = remember {
         { track ->
@@ -3489,8 +3529,7 @@ private fun LibraryScreen(
         selectedTrackIds = emptySet()
     }
 
-    val onPlayTrackAction: (TrackUiModel) -> Unit = remember(context, playableTracksRef) {
-        { track ->
+    val onPlayTrackAction: (TrackUiModel) -> Unit = { track ->
             if (selectedTrackIds.isNotEmpty()) {
                 selectedTrackIds = if (selectedTrackIds.contains(track.id)) {
                     selectedTrackIds - track.id
@@ -3501,10 +3540,11 @@ private fun LibraryScreen(
                 if (PlayerRepository.currentTrackState.value.trackId == track.id) {
                     PlayerRepository.playPause()
                 } else {
-                    PlayerRepository.playTrack(context, track.toPlayableTrack(), playableTracksRef.value)
+                    withCompleteLibraryQueue { queue ->
+                        PlayerRepository.playTrack(context, track.toPlayableTrack(), queue)
+                    }
                 }
             }
-        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -3679,7 +3719,9 @@ private fun LibraryScreen(
                                     if (filteredTracks.isNotEmpty()) {
                                         Surface(
                                             onClick = {
-                                                PlayerRepository.playQueue(context, playableTracksRef.value, shuffle = true)
+                                                withCompleteLibraryQueue { queue ->
+                                                    PlayerRepository.playQueue(context, queue, shuffle = true)
+                                                }
                                             },
                                             shape = RoundedCornerShape(50),
                                             color = SoundoColors.surfaceStrong,
@@ -3828,8 +3870,8 @@ private fun LibraryScreen(
                             }
                         }
                         if (
-                            librarySource == LibrarySource.Device && audioAccessGranted &&
-                            deviceAudioItems.size < deviceAudioCount
+                            librarySource != LibrarySource.Downloads && audioAccessGranted &&
+                            query.isBlank() && deviceAudioItems.size < deviceAudioCount
                         ) {
                             item(key = "device_audio_load_more", contentType = "device_audio_load_more") {
                                 TextButton(
@@ -3838,11 +3880,21 @@ private fun LibraryScreen(
                                         if (isLoadingMoreDeviceAudio) return@TextButton
                                         scope.launch {
                                             isLoadingMoreDeviceAudio = true
-                                            val nextPage = withContext(Dispatchers.IO) {
-                                                LocalAudioIndexRepository.getPage(context, 250, deviceAudioItems.size)
+                                            val offset = deviceAudioItems.size
+                                            val sort = sortOrder
+                                            val revision = deviceAudioRevision
+                                            try {
+                                                val nextPage = withContext(Dispatchers.IO) {
+                                                    LocalAudioIndexRepository.getSortedPage(context, sort.name, 250, offset)
+                                                }
+                                                if (sortOrder == sort && deviceAudioRevision == revision &&
+                                                    query.isBlank() && deviceAudioItems.size == offset && audioAccessGranted
+                                                ) {
+                                                    deviceAudioItems = deviceAudioItems + nextPage
+                                                }
+                                            } finally {
+                                                isLoadingMoreDeviceAudio = false
                                             }
-                                            deviceAudioItems = deviceAudioItems + nextPage
-                                            isLoadingMoreDeviceAudio = false
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
@@ -4076,8 +4128,10 @@ private fun LibraryScreen(
                 leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
                 onClick = {
                     selectedTrackForMenu = null
-                    PlayerRepository.playTrack(context, track.toPlayableTrack(), playableTracksRef.value)
-                    onOpenPlayer()
+                    withCompleteLibraryQueue { queue ->
+                        PlayerRepository.playTrack(context, track.toPlayableTrack(), queue)
+                        onOpenPlayer()
+                    }
                 },
             )
             DropdownMenuItem(
