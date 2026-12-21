@@ -46,6 +46,7 @@ object SoundCloudNativeDownloader {
     private val sharedConnectionPool = ConnectionPool(28, 2, TimeUnit.MINUTES)
     private val mediaClientCache = ConcurrentHashMap<String, OkHttpClient>()
     private val directCdnRoutes = SoundCloudCdnRoutePolicy()
+    private val mediaRouteSpeed = HlsMediaRouteSpeedPolicy()
     private val segmentBudget = Semaphore(8)
     private val directFastClient: OkHttpClient by lazy {
         buildMediaHttpClient(null).newBuilder()
@@ -56,6 +57,7 @@ object SoundCloudNativeDownloader {
 
     fun clearDirectRouteCooldowns() {
         directCdnRoutes.clear()
+        mediaRouteSpeed.clear()
     }
 
     internal fun isDirectHostBlocked(host: String): Boolean =
@@ -70,7 +72,9 @@ object SoundCloudNativeDownloader {
         onProgress: (DownloadProgress) -> Unit
     ): DownloadResult = withContext(Dispatchers.IO) {
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-        directCdnRoutes.networkChanged(connectivity?.activeNetwork?.toString())
+        val networkIdentity = connectivity?.activeNetwork?.toString()
+        directCdnRoutes.networkChanged(networkIdentity)
+        mediaRouteSpeed.networkChanged(networkIdentity)
         val downloadStartMs = System.currentTimeMillis()
         onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.PREPARING, percent = 0, statusText = "Подготовка аудиопотока..."))
 
@@ -301,6 +305,7 @@ object SoundCloudNativeDownloader {
         proxyClientOverride: OkHttpClient? = null,
         parallelismOverride: Int = HLS_SEGMENT_CONCURRENCY,
         preferConfigured: Boolean = false,
+        sampleNanoTime: () -> Long = System::nanoTime,
     ): Long {
         val parallelism = parallelismOverride.coerceIn(1, 8)
         val directClient = directClientOverride ?: if (proxyUrl.isNullOrBlank()) buildMediaHttpClient(null) else directFastClient
@@ -444,6 +449,7 @@ object SoundCloudNativeDownloader {
                             val bytes = fetchHlsSegmentWithRetry(
                                 directClient = directClient,
                                 proxyClient = proxyClient,
+                                sampleNanoTime = sampleNanoTime,
                                 segmentRoutes = segmentRoutes,
                                 preferConfigured = preferConfigured,
                                 segUrl = segUrl,
@@ -535,6 +541,7 @@ object SoundCloudNativeDownloader {
     private suspend fun fetchHlsSegmentWithRetry(
         directClient: OkHttpClient,
         proxyClient: OkHttpClient?,
+        sampleNanoTime: () -> Long,
         segmentRoutes: MutableSet<String>,
         preferConfigured: Boolean,
         segUrl: String,
@@ -548,11 +555,20 @@ object SoundCloudNativeDownloader {
     ): ByteArray {
         val segHost = DownloadDiagnostics.safeHost(segUrl)
         var lastError: IOException? = null
+        var retryDirect = false
         // A late transient failure should retry only this segment. Replaying the
         // whole track discards already transferred media on slow connections.
         repeat(3) { attempt ->
             currentCoroutineContext().ensureActive()
-            val useProxy = proxyClient != null && (preferConfigured || !directCdnRoutes.shouldTryDirect(segUrl, true) || attempt > 0)
+            val directAllowed = proxyClient != null && !preferConfigured && directCdnRoutes.shouldTryDirect(segUrl, true)
+            val trustedRequest = runCatching { java.net.URI(segUrl) }.getOrNull()?.let {
+                it.userInfo == null && (it.port == -1 || it.port == 443)
+            } == true
+            val choice = if (attempt == 0 && !isInitSegment && directAllowed && trustedRequest && proxyClient != null) {
+                mediaRouteSpeed.choose(segHost, proxyClient)
+            } else null
+            val useProxy = proxyClient != null && (!directAllowed || (attempt > 0 && !retryDirect) || choice?.useProxy == true)
+            retryDirect = false
             val baseClient = if (useProxy) proxyClient!! else directClient
             val targetClient = if (attempt > 0 && lastError?.let(HlsSegmentRetry::shouldUseHttp1) == true) {
                 baseClient.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()
@@ -565,6 +581,7 @@ object SoundCloudNativeDownloader {
             val attemptStart = System.currentTimeMillis()
             val segmentContext = currentCoroutineContext()
             suspend fun readSegment(): ByteArray {
+                val sampleStart = if (choice != null) sampleNanoTime() else 0L
                 targetClient.newCall(segRequest).execute().use { segResp ->
                     if (segResp.code != 200) throw HttpStatusIOException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
                     val segBody = segResp.body ?: throw IOException("Empty segment body")
@@ -599,12 +616,12 @@ object SoundCloudNativeDownloader {
                         if (!complete && segmentRead > 0L) onBytes(-segmentRead)
                     }
                     val route = if (useProxy) "PROXY" else "DIRECT"
-                    val elapsed = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1)
-                    if (!useProxy && proxyClient != null && !isInitSegment && elapsed >= 4_000 &&
-                        segmentRead * 1000 / elapsed < 64 * 1024
+                    val finalUrl = segResp.request.url
+                    if (choice != null && finalUrl.host.equals(segHost, ignoreCase = true) &&
+                        finalUrl.isHttps && finalUrl.port == 443 && finalUrl.username.isEmpty() && finalUrl.password.isEmpty()
                     ) {
-                        directCdnRoutes.recordFailure(segUrl)
-                        AppLogger.i(TAG, "SC_MEDIA_SLOW_DIRECT host=$segHost bytes=$segmentRead elapsedMs=$elapsed")
+                        val comparison = mediaRouteSpeed.completed(choice, segmentRead, sampleNanoTime() - sampleStart)
+                        if (comparison != null) AppLogger.i(TAG, "SC_MEDIA_ROUTE_COMPARE host=$segHost directBps=${comparison.directBytesPerSec} proxyBps=${comparison.proxyBytesPerSec} winner=${if (comparison.proxyWins) "PROXY" else "DIRECT"}")
                     }
                     if (segmentRoutes.add("$segHost:$route")) {
                         AppLogger.i(TAG, "SC_MEDIA_SEGMENT_ROUTE host=$segHost route=$route")
@@ -626,6 +643,10 @@ object SoundCloudNativeDownloader {
                 lastError = e
                 if (e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException) throw e
                 if ((useProxy || proxyClient == null) && !HlsSegmentRetry.isTransient(e)) throw e
+                if (choice?.useProxy == true && segmentContext[kotlinx.coroutines.Job]?.isActive != false) {
+                    mediaRouteSpeed.proxyTransportFailed(choice)
+                    retryDirect = directCdnRoutes.shouldTryDirect(segUrl, true)
+                }
                 if (e is DirectRouteDeferred) return@repeat
                 if (!useProxy && proxyClient != null) {
                     val directFailMs = System.currentTimeMillis() - attemptStart
@@ -636,6 +657,8 @@ object SoundCloudNativeDownloader {
                     AppLogger.w(TAG, "Retrying HLS segment $index after ${e.javaClass.simpleName}")
                     if (useProxy || proxyClient == null) delay(250)
                 }
+            } finally {
+                if (choice != null) mediaRouteSpeed.release(choice)
             }
         }
         throw lastError ?: IOException("Failed to download HLS segment $index")
