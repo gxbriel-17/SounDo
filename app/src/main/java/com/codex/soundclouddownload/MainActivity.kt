@@ -1965,6 +1965,7 @@ private fun DownloadScreen(
                                     DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl),
                                 )
                             } catch (t: Throwable) {
+                                if (t is kotlinx.coroutines.CancellationException) throw t
                                 error = t.userMessage(context, R.string.metadata_error_fallback)
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Resolve search item failed: ${t.message}", t)
@@ -2035,7 +2036,8 @@ private fun DownloadScreen(
                                 SoundoHaptics.success(view)
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_saved_file, res.displayName), android.widget.Toast.LENGTH_SHORT).show()
                             } catch (t: Throwable) {
-                                if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
+                                if (t is kotlinx.coroutines.CancellationException) throw t
+                                SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Quick download search item failed: ${t.message}", t)
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_failed_detail, t.userMessage(context)), android.widget.Toast.LENGTH_SHORT).show()
                             } finally {
@@ -2083,6 +2085,7 @@ private fun DownloadScreen(
                                 )
                                 AppLogger.i("UI", "PLAYLIST_UI_COMPLETE saved=${result.succeeded} failed=${result.failed}")
                             } catch (t: Throwable) {
+                                if (t is kotlinx.coroutines.CancellationException) throw t
                                 error = t.userMessage(context, R.string.download_track_error_fallback)
                                 AppLogger.e("UI", "Playlist download failed: ${t.message}", t)
                             } finally {
@@ -2213,6 +2216,7 @@ private fun DownloadScreen(
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
                                 activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                             } catch (t: Throwable) {
+                                if (t is kotlinx.coroutines.CancellationException) throw t
                                 error = t.userMessage(context, R.string.download_track_error_fallback)
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Download failed: ${t.message}", t)

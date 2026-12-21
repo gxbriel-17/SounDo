@@ -13,7 +13,6 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,27 +37,9 @@ class PlayerProgressMacrobenchmark {
     private val device: UiDevice
         get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
 
-    private var originalStayAwakeSetting: String? = null
-
-    @Before
-    fun keepDisplayAwakeDuringBenchmark() {
-        originalStayAwakeSetting = device.executeShellCommand(
-            "settings get global stay_on_while_plugged_in",
-        ).trim()
-        device.executeShellCommand("settings put global stay_on_while_plugged_in 3")
-    }
-
     @After
     fun clearBenchmarkFixture() {
         runCatching { sendAction(ACTION_CLEAR_FIXTURE) }
-        runCatching {
-            val setting = originalStayAwakeSetting
-            if (setting.isNullOrBlank() || setting == "null") {
-                device.executeShellCommand("settings delete global stay_on_while_plugged_in")
-            } else {
-                device.executeShellCommand("settings put global stay_on_while_plugged_in $setting")
-            }
-        }
     }
 
     @Test
@@ -85,7 +66,7 @@ class PlayerProgressMacrobenchmark {
     fun fullToMiniPlayerTransition() = measurePlayerScenario(startExpanded = true) {
         checkNotNull(findCollapseButton()) { "Expanded player collapse button missing" }.click()
         SystemClock.sleep(TRANSITION_WINDOW_MS)
-        val collapsed = device.wait(Until.gone(By.desc("Свернуть плеер")), UI_TIMEOUT_MS) &&
+        val collapsed = device.wait(Until.gone(By.desc("РЎРІРµСЂРЅСѓС‚СЊ РїР»РµРµСЂ")), UI_TIMEOUT_MS) &&
             device.wait(Until.gone(By.desc("Collapse player")), UI_TIMEOUT_MS)
         check(collapsed) { "Expanded player remained visible after collapse" }
         check(device.findObject(By.text(BenchmarkFixtureLabels.TITLE)) != null) {
