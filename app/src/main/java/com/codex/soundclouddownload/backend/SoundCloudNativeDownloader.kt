@@ -682,6 +682,7 @@ object SoundCloudNativeDownloader {
             } catch (e: HttpStatusIOException) {
                 throw e
             } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
                 lastError = e
                 if (e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException) throw e
                 if ((useProxy || proxyClient == null) && !HlsSegmentRetry.isTransient(e)) throw e

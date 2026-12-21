@@ -182,9 +182,11 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTrackIfMissing(track: TrackEntity): Long
     @Transaction
-    suspend fun rememberDownloadedTrack(track: TrackEntity): TrackEntity {
+    suspend fun rememberDownloadedTrack(track: TrackEntity, createdByThisSave: Boolean): TrackEntity {
         val existing = getTrackByFileUri(track.fileUri)
-        val merged = if (existing == null) track else track.copy(
+        val origin = if (createdByThisSave) TrackOrigin.SOUNDO_DOWNLOAD else existing?.origin ?: TrackOrigin.UNKNOWN
+        val merged = if (existing == null) track.copy(origin = origin) else track.copy(
+            origin = origin,
             id = existing.id,
             createdAt = existing.createdAt,
             metadataOverridden = existing.metadataOverridden,

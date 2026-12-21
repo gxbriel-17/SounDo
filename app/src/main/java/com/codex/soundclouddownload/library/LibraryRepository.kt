@@ -654,8 +654,7 @@ object LibraryRepository {
                     else existingTrack?.origin ?: TrackOrigin.UNKNOWN,
                 createdAt = existingTrack?.createdAt ?: System.currentTimeMillis(),
             )
-            dao(appContext).upsertTrack(track)
-            val savedTrack = track
+            val savedTrack = dao(appContext).rememberDownloadedTrack(track, result.createdByThisSave)
             publishArtwork(appContext, listOf(savedTrack))
             AppLogger.i(TAG, "ROOM_INSERT_COMPLETE source=download trackId=${track.id} title=\"${track.title}\" durationMs=${track.durationMs}")
             AppLogger.i(TAG, "ROOM_INSERT_SUCCESS source=download trackId=${track.id} title=\"${track.title}\"")
