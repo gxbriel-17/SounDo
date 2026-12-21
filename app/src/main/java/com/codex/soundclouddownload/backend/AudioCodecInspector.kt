@@ -148,7 +148,7 @@ object AudioCodecInspector {
             var maxSeenSampleTimeUs = 0L
             val info = MediaCodec.BufferInfo()
             val startMs = SystemClock.elapsedRealtime()
-            val decodeDeadlineMs = startMs + 20_000L
+            val decodeDeadlineMs = startMs + 3_000L
 
             while (!outputEnded) {
                 if (shouldCancel()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
