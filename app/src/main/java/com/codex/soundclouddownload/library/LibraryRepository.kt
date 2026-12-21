@@ -297,20 +297,19 @@ object LibraryRepository {
     fun observeDownloads(context: Context): Flow<List<DownloadHistoryEntity>> =
         dao(context).observeDownloads()
 
-    suspend fun deleteDownloadedTrack(context: Context, trackId: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteDownloadedTrack(context: Context, trackId: String): Uri? = withContext(Dispatchers.IO) {
         val libraryDao = dao(context)
-        val track = libraryDao.getTrackById(trackId)
-        if (track != null && TrackOrigin.canDeleteFile(track.origin)) {
-            val deleted = StorageManager.deleteSavedAudio(context, Uri.parse(track.fileUri))
-            if (deleted) {
-                libraryDao.deleteTrack(trackId)
-                deleteCachedArtworkIfUnreferenced(context, track.localArtworkUri, track.fileUri)
-                AppLogger.i(TAG, "LIBRARY_TRACK_DELETE trackId=$trackId title=\"${track.title}\"")
-            } else {
-                libraryDao.updateTrackDownloadState(trackId, "NOT_DOWNLOADED", System.currentTimeMillis())
-                AppLogger.w(TAG, "LIBRARY_TRACK_DELETE_FAILED trackId=$trackId title=\"${track.title}\"")
-            }
+        val track = libraryDao.getTrackById(trackId) ?: return@withContext null
+        if (!TrackOrigin.canDeleteFile(track.origin)) return@withContext null
+        val uri = Uri.parse(track.fileUri)
+        if (!StorageManager.deleteSavedAudio(context, uri)) {
+            AppLogger.w(TAG, "LIBRARY_TRACK_DELETE_FAILED trackId=$trackId")
+            return@withContext null
         }
+        libraryDao.deleteTrack(trackId)
+        deleteCachedArtworkIfUnreferenced(context, track.localArtworkUri, track.fileUri)
+        AppLogger.i(TAG, "LIBRARY_TRACK_DELETE trackId=$trackId")
+        uri
     }
 
     private suspend fun deleteCachedArtworkIfUnreferenced(
