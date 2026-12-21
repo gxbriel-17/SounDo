@@ -14,6 +14,7 @@ internal object SoundCloudCdnHosts {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
         return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.rawUserInfo == null && (uri.port == -1 || uri.port == 443) &&
             (host.endsWith(".sndcdn.com") || host.endsWith(".media-streaming.soundcloud.cloud"))
     }
 }
@@ -68,5 +69,23 @@ internal class SoundCloudCdnRoutePolicy(
             if ((healthyUntil[host] ?: Long.MIN_VALUE) > nowMs()) null else attempt()
         }
         return probed ?: attempt()
+    }
+}
+
+/** Follow direct CDN redirects only after validating every destination. */
+internal class DirectCdnRedirectInterceptor : okhttp3.Interceptor {
+    override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+        var request = chain.request()
+        repeat(6) {
+            val response = chain.proceed(request)
+            if (response.code !in 300..399) return response
+            val target = response.header("Location")?.let { request.url.resolve(it) }
+            response.close()
+            if (target == null || !SoundCloudCdnHosts.allowsDirectFastPath(target.toString())) {
+                throw IOException("Untrusted direct CDN redirect")
+            }
+            request = request.newBuilder().url(target).build()
+        }
+        throw IOException("Too many direct CDN redirects")
     }
 }

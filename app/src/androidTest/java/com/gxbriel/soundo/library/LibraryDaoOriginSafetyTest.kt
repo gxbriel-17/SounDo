@@ -140,6 +140,22 @@ class LibraryDaoOriginSafetyTest {
         assertTrue(dao.getTracks().isEmpty())
     }
 
+    @Test fun rememberingExistingDownloadPreservesUserMetadata() = runBlocking {
+        val original = track("managed", TrackOrigin.SOUNDO_DOWNLOAD)
+        dao.upsertTrack(original)
+        dao.updateTrackMetadata(original.id, "User title", "User artist", 20L)
+        val saved = dao.rememberDownloadedTrack(original.copy(title = "Old title", updatedAt = 30L), createdByThisSave = false)
+        assertEquals("User title", saved.title)
+        assertEquals("User artist", saved.artist)
+        assertTrue(dao.getTracks().single().metadataOverridden)
+    }
+    @Test fun staleDownloadCannotRestoreManagedOwnership() = runBlocking {
+        val stale = track("ownership", TrackOrigin.SOUNDO_DOWNLOAD)
+        dao.upsertTrack(stale.copy(origin = TrackOrigin.UNKNOWN))
+        val saved = dao.rememberDownloadedTrack(stale, createdByThisSave = false)
+        assertEquals(TrackOrigin.UNKNOWN, saved.origin)
+        assertEquals(TrackOrigin.UNKNOWN, dao.getTracks().single().origin)
+    }
     private fun track(
         id: String,
         origin: String,

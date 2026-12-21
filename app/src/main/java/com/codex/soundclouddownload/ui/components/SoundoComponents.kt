@@ -1855,11 +1855,11 @@ object LibraryJankCounters {
     fun onTrackRowComposed(rowKey: String) {
         if (!enabled) return
         val total = trackRowCompositions.incrementAndGet()
-        val rowTotal = countKey(rowCounts, rowKey)
+        val rowTotal = countKey(rowCounts, rowKey.hashCode().toString())
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i(
                 "UI",
-                "RECOMPOSITION_COUNT scope=TrackRow total=$total rowCount=$rowTotal uniqueRows=${rowCounts.size} rowKey=${rowKey.take(96)}",
+                "RECOMPOSITION_COUNT scope=TrackRow total=$total rowCount=$rowTotal uniqueRows=${rowCounts.size} rowHash=${rowKey.hashCode()}",
             )
         }
     }
@@ -1867,12 +1867,12 @@ object LibraryJankCounters {
     fun onArtworkRequestCreated(url: String?) {
         if (!enabled) return
         val total = asyncImageRequestBuilds.incrementAndGet()
-        val urlKey = url.orEmpty()
+        val urlKey = url.orEmpty().hashCode().toString()
         val urlTotal = countKey(requestCounts, urlKey)
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i(
                 "UI",
-                "ASYNC_IMAGE_REQUEST_COUNT total=$total urlCount=$urlTotal uniqueUrls=${requestCounts.size} url=\"${urlKey.take(96)}\"",
+                "ASYNC_IMAGE_REQUEST_COUNT total=$total urlCount=$urlTotal uniqueUrls=${requestCounts.size} urlHash=${urlKey}",
             )
         }
     }
@@ -1883,7 +1883,7 @@ object LibraryJankCounters {
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i(
                 "UI",
-                "ASYNC_IMAGE_LOADING_COUNT total=$total url=\"${url.orEmpty().take(96)}\"",
+                "ASYNC_IMAGE_LOADING_COUNT total=$total urlHash=${url.orEmpty().hashCode()}",
             )
         }
     }
@@ -1894,7 +1894,7 @@ object LibraryJankCounters {
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i(
                 "UI",
-                "ASYNC_IMAGE_SUCCESS_COUNT total=$total url=\"${url.orEmpty().take(96)}\"",
+                "ASYNC_IMAGE_SUCCESS_COUNT total=$total urlHash=${url.orEmpty().hashCode()}",
             )
         }
     }
@@ -1905,7 +1905,7 @@ object LibraryJankCounters {
         if (BuildConfig.DEBUG && (total <= 3 || total % 10 == 0)) {
             AppLogger.i(
                 "UI",
-                "ASYNC_IMAGE_ERROR_COUNT total=$total url=\"${url.orEmpty().take(96)}\"",
+                "ASYNC_IMAGE_ERROR_COUNT total=$total urlHash=${url.orEmpty().hashCode()}",
             )
         }
     }

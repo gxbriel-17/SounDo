@@ -20,6 +20,44 @@ class SoundoDatabaseMigrationTest {
         FrameworkSQLiteOpenHelperFactory(),
     )
 
+    @Test fun allMigrationsReachCurrentSchema() {
+        val name = "migration_all_" + System.nanoTime()
+        helper.createDatabase(name, 1).apply {
+            execSQL(trackInsert("legacy", "content://media/legacy", "Legacy"))
+            execSQL(playlistInsert("playlist"))
+            execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('playlist', 'legacy', 0)")
+            close()
+        }
+        helper.runMigrationsAndValidate(name, 13, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+            db.query("SELECT title FROM tracks WHERE id = 'legacy'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("Legacy", it.getString(0))
+            }
+            db.query("SELECT trackId FROM playlist_tracks WHERE playlistId = 'playlist'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("legacy", it.getString(0))
+            }
+        }
+    }
+    @Test fun migration12To13AddsLookupIndexesWithoutChangingRows() {
+        val name = "lookup_indexes_" + System.nanoTime()
+        helper.createDatabase(name, 12).apply {
+            execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('p', 'a', 0)")
+            execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('p', 'a', 1)")
+            close()
+        }
+        helper.runMigrationsAndValidate(name, 13, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+            db.query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = 'p' AND trackId = 'a'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(2, it.getInt(0))
+            }
+            for (index in listOf("index_tracks_sourceUrl", "index_tracks_soundcloudId", "index_playlist_tracks_playlistId_trackId")) {
+                db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = '$index'").use {
+                    assertTrue("Missing $index", it.moveToFirst())
+                }
+            }
+        }
+    }
     @Test fun migration11To12PreservesLinksAndAllowsRepeatedTracks() {
         val name = "migration_occurrences_${System.nanoTime()}"
         helper.createDatabase(name, 11).apply {

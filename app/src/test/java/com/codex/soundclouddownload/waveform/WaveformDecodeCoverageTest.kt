@@ -13,5 +13,7 @@ class WaveformDecodeCoverageTest {
     @Test fun rejectsEmptyAndTruncatedAudio() {
         assertFalse(WaveformDecodeCoverage.isComplete(200_000, 0, 11_025))
         assertFalse(WaveformDecodeCoverage.isComplete(10_000_000, 22_050, 11_025))
+        assertFalse(WaveformDecodeCoverage.isComplete(20_000, 1, 11_025))
+        assertFalse(WaveformDecodeCoverage.isComplete(200_000, 1_000, 11_025))
     }
 }

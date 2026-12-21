@@ -28,6 +28,68 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class SoundCloudNativeDownloaderTest {
 
+    @Test fun `direct CDN redirects cannot leave trusted hosts`() {
+        val visited = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .followRedirects(false)
+            .addInterceptor(DirectCdnRedirectInterceptor())
+            .addInterceptor { chain ->
+                val request = chain.request()
+                visited += request.url.toString()
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(302)
+                    .message("Found").header("Location", "https://127.0.0.1/private")
+                    .body("".toResponseBody()).build()
+            }.build()
+        val failure = runCatching {
+            client.newCall(okhttp3.Request.Builder().url("https://test.sndcdn.com/a").build()).execute().close()
+        }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(listOf("https://test.sndcdn.com/a"), visited)
+    }
+
+    @Test fun `cancelling stalled segment closes socket promptly`() = runBlocking {
+        val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val headersSent = java.util.concurrent.CountDownLatch(1)
+        val serverJob = launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n".toByteArray())
+                        flush()
+                    }
+                    headersSent.countDown()
+                    while (socket.getInputStream().read() != -1) Unit
+                }
+            }
+        }
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            if (request.url.encodedPath.endsWith(".m3u8")) {
+                textResponse(request.url.toString(), 200, "#EXTM3U\n#EXTINF:1,\na.m4s\n#EXT-X-ENDLIST")
+            } else {
+                chain.proceed(request.newBuilder().url("http://127.0.0.1:${server.localPort}/segment").build())
+            }
+        }.build()
+        val download = launch(kotlinx.coroutines.Dispatchers.IO) {
+            SoundCloudNativeDownloader.downloadHlsStream(null, "https://test.sndcdn.com/playlist.m3u8",
+                File(tempDir, "cancelled.m4a"), "cancelled", {}, directClientOverride = client)
+        }
+        try {
+            assertTrue(headersSent.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            download.cancel()
+            kotlinx.coroutines.withTimeout(3000) { download.join() }
+        } finally {
+            server.close()
+            download.cancel()
+            serverJob.cancel()
+        }
+    }
+
     @Test fun `untrusted key hosts are never requested`() = runBlocking {
         val calls = AtomicInteger()
         val client = clientWithHandler { url ->

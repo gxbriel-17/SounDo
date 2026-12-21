@@ -218,26 +218,68 @@ object StorageManager {
         }
     }
 
+    private fun readPlaylistManifestEntries(file: File): JSONArray {
+        if (!file.exists()) return JSONArray()
+        val atomic = android.util.AtomicFile(file)
+        val text = atomic.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+        return try {
+            JSONArray(text)
+        } catch (error: org.json.JSONException) {
+            // Keep the original bytes for recovery before allowing a new manifest.
+            val backup = File(file.parentFile, file.name + ".corrupt-" + java.util.UUID.randomUUID())
+            if (!file.renameTo(backup)) throw java.io.IOException("Cannot preserve invalid playlist manifest", error)
+            AppLogger.w(TAG, "Invalid playlist manifest preserved as a recovery backup")
+            JSONArray()
+        }
+    }
+
+    private fun writePlaylistManifestEntries(file: File, entries: JSONArray) {
+        file.parentFile?.mkdirs()
+        val atomic = android.util.AtomicFile(file)
+        val stream = atomic.startWrite()
+        try {
+            stream.write(entries.toString().toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(stream)
+        } catch (error: Throwable) {
+            atomic.failWrite(stream)
+            throw error
+        }
+    }
+
+    /** Remove only the requested manifest entry, retaining unknown fields of all others. */
+    @Synchronized
+    fun removePlaylistManifestEntry(context: Context, playlistId: String) {
+        val file = playlistManifestFile(context)
+        val entries = readPlaylistManifestEntries(file)
+        val remaining = JSONArray()
+        var removed = false
+        for (i in 0 until entries.length()) {
+            val entry = entries.opt(i)
+            if (entries.optJSONObject(i)?.optString("id") == playlistId) removed = true else remaining.put(entry)
+        }
+        if (removed) writePlaylistManifestEntries(file, remaining)
+    }
+
+    @Synchronized
     fun savePlaylistManifest(context: Context, playlist: SavedPlaylist) {
         val file = playlistManifestFile(context)
-        val existing = listSavedPlaylists(context).filterNot { it.id == playlist.id }
-        val all = existing + playlist
-        val json = JSONArray().apply {
-            all.forEach { item ->
-                put(JSONObject().apply {
-                    put("id", item.id)
-                    put("title", item.title)
-                    put("coverUrl", item.coverUrl)
-                    put("trackCount", item.trackCount)
-                    put("succeeded", item.succeeded)
-                    put("failed", item.failed)
-                    put("updatedAtMs", item.updatedAtMs)
-                    put("previewTracks", JSONArray(item.previewTracks))
-                })
-            }
+        val existing = readPlaylistManifestEntries(file)
+        val all = JSONArray()
+        for (i in 0 until existing.length()) {
+            val entry = existing.opt(i)
+            if (existing.optJSONObject(i)?.optString("id") != playlist.id) all.put(entry)
         }
-        file.parentFile?.mkdirs()
-        file.writeText(json.toString(), Charsets.UTF_8)
+        all.put(JSONObject().apply {
+            put("id", playlist.id)
+            put("title", playlist.title)
+            put("coverUrl", playlist.coverUrl)
+            put("trackCount", playlist.trackCount)
+            put("succeeded", playlist.succeeded)
+            put("failed", playlist.failed)
+            put("updatedAtMs", playlist.updatedAtMs)
+            put("previewTracks", JSONArray(playlist.previewTracks))
+        })
+        writePlaylistManifestEntries(file, all)
     }
 
     fun listSavedPlaylists(context: Context): List<SavedPlaylist> {

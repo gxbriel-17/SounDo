@@ -175,7 +175,11 @@ internal object LocalWaveformGenerator {
                 }
             }
 
-            if (!outputEnded) return@withContext null
+            if (!outputEnded || !WaveformDecodeCoverage.isComplete(
+                    durationUs, accumulator.validFrameCount, sampleRate,
+                ) || accumulator.maxCoveredPtsUs + 1_000_000L / sampleRate <
+                durationUs - WaveformDecodeCoverage.toleranceUs(durationUs)
+            ) return@withContext null
             val profile = accumulator.toProfile((durationUs / 1_000L).coerceAtLeast(1L))
             val totalDecodeMs = SystemClock.elapsedRealtime() - decodeStartedAtMs
             android.util.Log.i(
