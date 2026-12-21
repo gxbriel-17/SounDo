@@ -5396,33 +5396,29 @@ private fun UnifiedPlayerHost(
                             IntOffset(curX.roundToInt(), curY.roundToInt())
                         }
                         .layout { measurable, _ ->
-                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                            }
-                            val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-                            val curSizePx = (smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac)
-                                .roundToInt()
-                                .coerceAtLeast(1)
-                            val placeable = measurable.measure(Constraints.fixed(curSizePx, curSizePx))
-                            layout(curSizePx, curSizePx) {
-                                placeable.placeRelative(0, 0)
-                            }
+                            val size = expandedSizePx.roundToInt().coerceAtLeast(1)
+                            val placeable = measurable.measure(Constraints.fixed(size, size))
+                            layout(size, size) { placeable.placeRelative(0, 0) }
                         }
                         .graphicsLayer {
                             val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                 ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                             }
                             val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-
+                            val size = smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac
+                            val scale = (size / expandedSizePx).coerceAtLeast(0.01f)
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                            scaleX = scale
+                            scaleY = scale
                             val radiusDp = lerp(SoundoRadius.small, SoundoRadius.artwork, expandedFrac)
-                            shape = RoundedCornerShape(radiusDp)
+                            shape = RoundedCornerShape(radiusDp / scale)
                             clip = true
-                            shadowElevation = 8.dp.toPx() * expandedFrac
+                            shadowElevation = 8.dp.toPx() * expandedFrac / scale
                         }
                         .background(artworkPlaceholderBrush),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Keep a themed placeholder visible for missing or failed artwork, including offline.
+                    // Keep a themed placeholder visible for missing or offline artwork.
                     Box(
                         Modifier.fillMaxSize(0.46f)
                             .background(SoundoColors.primary.copy(alpha = 0.08f), CircleShape)
