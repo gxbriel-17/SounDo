@@ -12,6 +12,25 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ScannedPlaylistSafetyTest {
+    @Test fun removingManifestEntryPreservesOtherPlaylists() {
+        val base = ApplicationProvider.getApplicationContext<Context>()
+        val dir = java.io.File(base.cacheDir, "manifest-test-" + java.util.UUID.randomUUID()).apply { mkdirs() }
+        val context = object : android.content.ContextWrapper(base) {
+            override fun getFilesDir(): java.io.File = dir
+        }
+        try {
+            val storage = com.gxbriel.soundo.backend.StorageManager
+            storage.savePlaylistManifest(context, com.gxbriel.soundo.backend.SavedPlaylist("first", "First"))
+            storage.savePlaylistManifest(context, com.gxbriel.soundo.backend.SavedPlaylist("second", "Second"))
+            storage.removePlaylistManifestEntry(context, "first")
+            assertEquals(listOf("second"), storage.listSavedPlaylists(context).map { it.id })
+            storage.removePlaylistManifestEntry(context, "missing")
+            assertEquals(listOf("second"), storage.listSavedPlaylists(context).map { it.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun staleScanCannotOverwriteOrRecreatePlaylist() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext<Context>(), SoundoDatabase::class.java,

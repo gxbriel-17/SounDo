@@ -52,6 +52,9 @@ object SoundCloudNativeDownloader {
         buildMediaHttpClient(null).newBuilder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(DirectCdnRedirectInterceptor())
             .build()
     }
 

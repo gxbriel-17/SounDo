@@ -28,6 +28,25 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class SoundCloudNativeDownloaderTest {
 
+    @Test fun `direct CDN redirects cannot leave trusted hosts`() {
+        val visited = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .followRedirects(false)
+            .addInterceptor(DirectCdnRedirectInterceptor())
+            .addInterceptor { chain ->
+                val request = chain.request()
+                visited += request.url.toString()
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(302)
+                    .message("Found").header("Location", "https://127.0.0.1/private")
+                    .body("".toResponseBody()).build()
+            }.build()
+        val failure = runCatching {
+            client.newCall(okhttp3.Request.Builder().url("https://test.sndcdn.com/a").build()).execute().close()
+        }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(listOf("https://test.sndcdn.com/a"), visited)
+    }
+
     @Test fun `cancelling stalled segment closes socket promptly`() = runBlocking {
         val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
         val headersSent = java.util.concurrent.CountDownLatch(1)

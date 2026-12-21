@@ -218,6 +218,30 @@ object StorageManager {
         }
     }
 
+    /** Remove only the requested manifest entry, retaining unknown fields of all others. */
+    fun removePlaylistManifestEntry(context: Context, playlistId: String) {
+        val file = playlistManifestFile(context)
+        if (!file.exists()) return
+        val atomic = android.util.AtomicFile(file)
+        val original = atomic.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val entries = JSONArray(original)
+        val remaining = JSONArray()
+        var removed = false
+        for (i in 0 until entries.length()) {
+            val entry = entries.getJSONObject(i)
+            if (entry.optString("id") == playlistId) removed = true else remaining.put(entry)
+        }
+        if (!removed) return
+        val stream = atomic.startWrite()
+        try {
+            stream.write(remaining.toString().toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(stream)
+        } catch (error: Throwable) {
+            atomic.failWrite(stream)
+            throw error
+        }
+    }
+
     fun savePlaylistManifest(context: Context, playlist: SavedPlaylist) {
         val file = playlistManifestFile(context)
         val existing = listSavedPlaylists(context).filterNot { it.id == playlist.id }

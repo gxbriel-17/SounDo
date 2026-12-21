@@ -24,6 +24,7 @@ import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.SoundoNetworkDispatcher
 import com.gxbriel.soundo.playback.PlayableTrack
 import com.gxbriel.soundo.playback.PlayerRepository
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,6 +55,7 @@ enum class LibrarySyncState {
 }
 
 object LibraryRepository {
+    private val playlistManifestMutex = kotlinx.coroutines.sync.Mutex()
     private const val TAG = "LibraryRepository"
     private const val SYNC_COOLDOWN_MS = 60_000L
     private const val SYNC_PREFS = "library_media_sync"
@@ -210,9 +212,13 @@ object LibraryRepository {
     suspend fun deletePlaylist(context: Context, playlistId: String) = withContext(Dispatchers.IO) {
         val db = SoundoDatabase.get(context)
         val dao = db.libraryDao()
-        db.withTransaction {
-            dao.clearPlaylistTracks(playlistId)
-            dao.deletePlaylist(playlistId)
+        playlistManifestMutex.withLock {
+            // Remove the durable import source before deleting Room rows.
+            StorageManager.removePlaylistManifestEntry(context, playlistId)
+            db.withTransaction {
+                dao.clearPlaylistTracks(playlistId)
+                dao.deletePlaylist(playlistId)
+            }
         }
         AppLogger.i(TAG, "PLAYLIST_DELETED id=$playlistId")
     }
@@ -732,7 +738,6 @@ object LibraryRepository {
                 return@withContext result
             }
             val files = scan.files
-            val playlists = StorageManager.listSavedPlaylists(context)
             val tracks: List<TrackEntity> = files.map { saved: SavedAudioFile ->
                 val base = saved.toTrackEntity(localArtworkUri = null)
                 val existing = existingById[base.id]
@@ -793,22 +798,26 @@ object LibraryRepository {
                 existingTrackIdsAtScanStart = existingById.keys,
             )
 
-            for (playlist in playlists) {
-                val relationCount = libraryDao.playlistTrackCount(playlist.id)
-                val existing = playlistsAtScanStart[playlist.id]
-                val entity = playlist.copy(succeeded = maxOf(playlist.succeeded, relationCount)).toEntity(localCoverUri = existing?.localCoverUri)
-                if (existing == null) {
-                    libraryDao.insertPlaylistIfMissing(entity)
-                } else if (existing.title != entity.title || existing.trackCount != entity.trackCount ||
-                    existing.succeeded != entity.succeeded || existing.failed != entity.failed ||
-                    existing.coverUrl != entity.coverUrl || existing.previewTracksJson != entity.previewTracksJson
-                ) {
-                    // A scan must never recreate a deleted playlist or overwrite a newer edit.
-                    libraryDao.updateScannedPlaylist(
-                        entity.id, entity.title, entity.coverUrl, entity.trackCount, entity.succeeded,
-                        entity.failed, entity.previewTracksJson, entity.updatedAtMs, existing.updatedAtMs,
-                    )
+            val playlists = playlistManifestMutex.withLock {
+                val playlists = StorageManager.listSavedPlaylists(context)
+                for (playlist in playlists) {
+                    val relationCount = libraryDao.playlistTrackCount(playlist.id)
+                    val existing = playlistsAtScanStart[playlist.id]
+                    val entity = playlist.copy(succeeded = maxOf(playlist.succeeded, relationCount)).toEntity(localCoverUri = existing?.localCoverUri)
+                    if (existing == null) {
+                        libraryDao.insertPlaylistIfMissing(entity)
+                    } else if (existing.title != entity.title || existing.trackCount != entity.trackCount ||
+                        existing.succeeded != entity.succeeded || existing.failed != entity.failed ||
+                        existing.coverUrl != entity.coverUrl || existing.previewTracksJson != entity.previewTracksJson
+                    ) {
+                        // A scan must never recreate a deleted playlist or overwrite a newer edit.
+                        libraryDao.updateScannedPlaylist(
+                            entity.id, entity.title, entity.coverUrl, entity.trackCount, entity.succeeded,
+                            entity.failed, entity.previewTracksJson, entity.updatedAtMs, existing.updatedAtMs,
+                        )
+                    }
                 }
+                playlists
             }
             val durationCount = tracks.count { t: TrackEntity -> t.durationMs > 0L }
             val artworkCount = tracks.count { t: TrackEntity -> !t.artworkUrl.isNullOrBlank() }

@@ -71,3 +71,21 @@ internal class SoundCloudCdnRoutePolicy(
         return probed ?: attempt()
     }
 }
+
+/** Follow direct CDN redirects only after validating every destination. */
+internal class DirectCdnRedirectInterceptor : okhttp3.Interceptor {
+    override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+        var request = chain.request()
+        repeat(6) {
+            val response = chain.proceed(request)
+            if (response.code !in 300..399) return response
+            val target = response.header("Location")?.let { request.url.resolve(it) }
+            response.close()
+            if (target == null || !SoundCloudCdnHosts.allowsDirectFastPath(target.toString())) {
+                throw IOException("Untrusted direct CDN redirect")
+            }
+            request = request.newBuilder().url(target).build()
+        }
+        throw IOException("Too many direct CDN redirects")
+    }
+}
