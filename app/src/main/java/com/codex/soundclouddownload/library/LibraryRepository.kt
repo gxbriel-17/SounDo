@@ -285,7 +285,7 @@ object LibraryRepository {
 
     suspend fun deleteDownloadedTrack(context: Context, trackId: String) = withContext(Dispatchers.IO) {
         val libraryDao = dao(context)
-        val track = libraryDao.getTracks().firstOrNull { it.id == trackId }
+        val track = libraryDao.getTrackById(trackId)
         if (track != null && TrackOrigin.canDeleteFile(track.origin)) {
             val deleted = StorageManager.deleteSavedAudio(context, Uri.parse(track.fileUri))
             if (deleted) {
