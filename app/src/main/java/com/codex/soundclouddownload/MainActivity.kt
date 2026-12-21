@@ -3273,9 +3273,10 @@ private fun LibraryScreen(
                         selectedTrackIds = selectedTrackIds - ids
                         scope.launch {
                             ids.forEach { id ->
-                                LibraryRepository.deleteDownloadedTrack(context, id)
-                                DownloadScreenState.forgetDeletedTrack(id)
-                                PlayerRepository.forgetUnavailableTrack(Uri.parse(id))
+                                LibraryRepository.deleteDownloadedTrack(context, id)?.let { uri ->
+                                    DownloadScreenState.forgetDeletedTrack(uri.toString())
+                                    PlayerRepository.forgetUnavailableTrack(uri)
+                                }
                             }
                         }
                     },
@@ -3438,9 +3439,10 @@ private fun LibraryScreen(
                             val toDelete = track
                             trackToDelete = null
                             scope.launch {
-                                LibraryRepository.deleteDownloadedTrack(context, toDelete.id)
-                                DownloadScreenState.forgetDeletedTrack(toDelete.id)
-                                PlayerRepository.forgetUnavailableTrack(Uri.parse(toDelete.fileUri))
+                                LibraryRepository.deleteDownloadedTrack(context, toDelete.id)?.let { uri ->
+                                    DownloadScreenState.forgetDeletedTrack(uri.toString())
+                                    PlayerRepository.forgetUnavailableTrack(uri)
+                                }
                             }
                         },
                     ) { Text(stringResource(R.string.delete)) }
@@ -4285,9 +4287,10 @@ private fun LibraryScreen(
                         val toDelete = track
                         trackToDelete = null
                         scope.launch {
-                            LibraryRepository.deleteDownloadedTrack(context, toDelete.id)
-                            DownloadScreenState.forgetDeletedTrack(toDelete.id)
-                            PlayerRepository.forgetUnavailableTrack(Uri.parse(toDelete.fileUri))
+                            LibraryRepository.deleteDownloadedTrack(context, toDelete.id)?.let { uri ->
+                                DownloadScreenState.forgetDeletedTrack(uri.toString())
+                                PlayerRepository.forgetUnavailableTrack(uri)
+                            }
                         }
                     },
                 ) { Text(stringResource(R.string.delete)) }
