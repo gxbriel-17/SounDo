@@ -621,12 +621,18 @@ object LibraryRepository {
             val effectiveDuration = result.durationMs.takeIf { it > 0L }
                 ?: extractedDuration.takeIf { it > 0L }
                 ?: 0L
+            val existingTrack = dao(appContext).getTrackByFileUri(result.uri.toString())
             val track = result.toTrackEntity(
                 thumbnailUrl = thumbnailUrl,
                 sourceUrl = sourceUrl,
                 localArtworkUri = localArtworkUri,
             ).copy(
-                durationMs = effectiveDuration
+                durationMs = effectiveDuration,
+                // An existing MediaStore entry must never acquire deletion rights by filename match.
+                // Preserve ownership only when it was previously recorded as managed.
+                origin = if (result.createdByThisSave) TrackOrigin.SOUNDO_DOWNLOAD
+                    else existingTrack?.origin ?: TrackOrigin.UNKNOWN,
+                createdAt = existingTrack?.createdAt ?: System.currentTimeMillis(),
             )
             dao(appContext).upsertTrack(track)
             publishArtwork(appContext, listOf(track))
@@ -866,7 +872,7 @@ object LibraryRepository {
             durationMs = durationMs,
             sourceUrl = sourceUrl,
             downloadState = "DOWNLOADED",
-            origin = TrackOrigin.SOUNDO_DOWNLOAD,
+            origin = if (createdByThisSave) TrackOrigin.SOUNDO_DOWNLOAD else TrackOrigin.UNKNOWN,
             createdAt = now,
             updatedAt = now,
         )
