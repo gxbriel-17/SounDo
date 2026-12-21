@@ -373,34 +373,30 @@ object StorageManager {
         durationMs: Long? = null,
         sourceFileSize: Long? = null,
     ): SavedAudioFile? {
-        val files = listSavedAudioFiles(context)
-        if (files.isEmpty()) return null
+        // A name or size alone cannot prove that a download is complete.
+        if (durationMs == null || durationMs <= 0L) return null
 
         val cleanDesired = normalizeBaseName(sanitizeFileName(desiredFileName), stripCopySuffix = false)
         val desiredCandidate = normalizeBaseName(sanitizeFileName(desiredFileName), stripCopySuffix = true)
-
         val normalizedArtist = normalizeName(artist.orEmpty(), stripCopySuffix = false)
         val normalizedTitle = normalizeName(title.orEmpty(), stripCopySuffix = false)
-
-        return files.firstOrNull { file ->
-            val fileClean = normalizeBaseName(file.displayName, stripCopySuffix = false)
-
-            val fileCandidate = normalizeBaseName(file.displayName, stripCopySuffix = true)
-            val sameName = fileClean == cleanDesired ||
+        val matchesName: (String) -> Boolean = { displayName ->
+            val fileClean = normalizeBaseName(displayName, stripCopySuffix = false)
+            val fileCandidate = normalizeBaseName(displayName, stripCopySuffix = true)
+            fileClean == cleanDesired ||
                 (fileCandidate == desiredCandidate && desiredCandidate.isNotBlank()) ||
                 (normalizedArtist.isNotBlank() && normalizedTitle.isNotBlank() &&
                     metadataMatches(fileCandidate, normalizedArtist, normalizedTitle))
-            if (!sameName) return@firstOrNull false
-
+        }
+        val paths = listOf(SOUNDO_RELATIVE_PATH, SOUNDCLOUD_RELATIVE_PATH, LEGACY_RELATIVE_PATH).distinct()
+        val candidates = paths.flatMap { querySavedAudioFiles(context, it, matchesName) }
+            .distinctBy { it.uri.toString() }
+            .sortedByDescending { it.dateAddedSeconds }
+        return candidates.firstOrNull { file ->
             // Old short previews may have a misleading MediaStore duration.
-            // Require real audio and matching duration when a new validated file is supplied.
-            if (durationMs != null && durationMs > 0L) {
-                val inspected = AudioCodecInspector.inspectAudioUri(context, file.uri)
-                return@firstOrNull DownloadIntegrity.failure(inspected.actualMimeType, inspected.durationMs, durationMs, file.bytes) == null &&
-                    hasDurationMatch(inspected.durationMs, durationMs)
-            }
-            // A name or size alone is not evidence that an existing download is complete.
-            false
+            val inspected = AudioCodecInspector.inspectAudioUri(context, file.uri)
+            DownloadIntegrity.failure(inspected.actualMimeType, inspected.durationMs, durationMs, file.bytes) == null &&
+                hasDurationMatch(inspected.durationMs, durationMs)
         }
     }
 
@@ -453,7 +449,11 @@ object StorageManager {
         return "file:${normalizeBaseName(desiredFileName, stripCopySuffix = true)}"
     }
 
-    private fun querySavedAudioFiles(context: Context, relativePath: String): List<SavedAudioFile> {
+    private fun querySavedAudioFiles(
+        context: Context,
+        relativePath: String,
+        nameFilter: ((String) -> Boolean)? = null,
+    ): List<SavedAudioFile> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
@@ -486,11 +486,13 @@ object StorageManager {
                 val pathColumn = cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
                 buildList {
                     while (cursor.moveToNext()) {
+                        val displayName = cursor.getString(nameColumn).orEmpty()
+                        if (nameFilter != null && !nameFilter(displayName)) continue
                         val id = cursor.getLong(idColumn)
                         add(
                             SavedAudioFile(
                                 uri = Uri.withAppendedPath(collection, id.toString()),
-                                displayName = cursor.getString(nameColumn).orEmpty(),
+                                displayName = displayName,
                                 bytes = cursor.getLong(sizeColumn),
                                 relativePath = if (pathColumn >= 0) cursor.getString(pathColumn) else null,
                                 dateAddedSeconds = cursor.getLong(dateColumn),
