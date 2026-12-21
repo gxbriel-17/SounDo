@@ -49,6 +49,16 @@ class DeviceAudioIndexSafetyTest {
         assertEquals(listOf("download"), dao.getTracks().map { it.id })
     }
 
+    @Test fun searchFindsMatchesBeyondTheFirstPage() = runBlocking {
+        dao.upsertDeviceAudio(listOf(
+            audio("content://media/a", "Alpha"),
+            audio("content://media/b", "Beta"),
+            audio("content://media/c", "Gamma").copy(artist = "Музыкант"),
+        ))
+        assertEquals(listOf("Gamma"), matchingDeviceAudio(dao, "музык", 2).map { it.title })
+        assertEquals(3, matchingDeviceAudio(dao, "", 2).size)
+    }
+
     @Test fun sortedPagesCoverTheWholePublishedIndex() = runBlocking {
         dao.upsertDeviceAudio(listOf(
             audio("content://media/a", "Alpha").copy(artist = "Z", durationMs = 20, dateModifiedSeconds = 3),

@@ -59,21 +59,7 @@ internal object LocalAudioIndexRepository {
 
     /** Search every published page under the same scan lock, including non-ASCII case matching. */
     suspend fun getMatching(context: Context, query: String): List<DeviceAudioEntity> = scanMutex.withLock {
-        val dao = SoundoDatabase.get(context).libraryDao()
-        val matches = mutableListOf<DeviceAudioEntity>()
-        var offset = 0
-        while (true) {
-            coroutineContext.ensureActive()
-            val page = dao.getDeviceAudioPage(BATCH_SIZE, offset)
-            matches += page.filter {
-                if (query.isBlank()) return@filter true
-                val track = it.toTrackUiModel()
-                track.title.contains(query, ignoreCase = true) || track.artist.contains(query, ignoreCase = true)
-            }
-            if (page.size < BATCH_SIZE) break
-            offset += page.size
-        }
-        matches
+        matchingDeviceAudio(SoundoDatabase.get(context).libraryDao(), query, BATCH_SIZE)
     }
 
     suspend fun getCount(context: Context): Int = SoundoDatabase.get(context).libraryDao().getDeviceAudioCount()
@@ -221,4 +207,26 @@ internal object LocalAudioIndexRepository {
         if (index >= 0 && !isNull(index)) getString(index) else null
     private fun android.database.Cursor.longOrZero(index: Int): Long =
         if (index >= 0 && !isNull(index)) getLong(index) else 0L
+}
+
+internal suspend fun matchingDeviceAudio(
+    dao: LibraryDao,
+    query: String,
+    pageSize: Int,
+): List<DeviceAudioEntity> {
+    require(pageSize in 1..250)
+    val matches = mutableListOf<DeviceAudioEntity>()
+    var offset = 0
+    while (true) {
+        coroutineContext.ensureActive()
+        val page = dao.getDeviceAudioPage(pageSize, offset)
+        matches += page.filter {
+            if (query.isBlank()) return@filter true
+            val track = it.toTrackUiModel()
+            track.title.contains(query, ignoreCase = true) || track.artist.contains(query, ignoreCase = true)
+        }
+        if (page.size < pageSize) break
+        offset += page.size
+    }
+    return matches
 }
