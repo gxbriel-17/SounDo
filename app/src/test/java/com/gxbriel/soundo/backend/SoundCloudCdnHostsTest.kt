@@ -42,6 +42,8 @@ class SoundCloudCdnHostsTest {
             "https://soundcloud.com/track",
             "https://cf-hls-media.sndcdn.com.example.org/segment",
             "https://sndcdn.com@example.org/segment",
+            "https://user@cf-hls-media.sndcdn.com/segment",
+            "https://cf-hls-media.sndcdn.com:8443/segment",
             "http://cf-hls-media.sndcdn.com/segment",
             "not a url",
         ).forEach { assertFalse(it, SoundCloudCdnHosts.allowsDirectFastPath(it)) }

@@ -27,3 +27,10 @@ No verified free, production-authorized, truly unlimited **audio-transfer** prov
 ## Evidence scope
 
 Public web documentation (including indexed terms), GitHub connector, root AGENTS.md, project soundo-agent-workflow skill and docs/agents/TOOLCHAIN.md read. No runtime source modifications, live media transfer, Android test, load test, or provider-owner contact. Direct endpoint data and real Russia throughput: NOT VERIFIED. This research is not a release gate or a claim that #198/#199 are complete.
+
+## Follow-up documentation check
+
+- The [Prexzy catalog](https://docs.prexzyapis.com/) lists `/search/soundcloud`, `/search/soundcloud-v2`, `/search/misc-soundcloude`, `/download/soundcloud` and `/download/soundcloudv2`. The documentation viewer could not open the two download endpoints. These are one service, with no independent media-transfer measurement.
+- The [SIPUTZX MCP repository](https://github.com/siputzx/mcp-apisiputzx) and [terms page](https://app.siputzx.my.id/terms) were revisited. The rendered repository overview did not expose a SoundCloud schema and the terms page did not render readable content in the documentation viewer. Current schema and app-specific permission remain unverified.
+- The [BTCH SDK README](https://github.com/hostinger-bot/btch-downloader) documents a SoundCloud URL resolver and an MIT SDK license. That license covers the SDK; it does not establish hosted-service quotas or rights to transfer audio. No independent search, playlist, or sustained audio speed was established.
+- No provider was enabled. An authorized fixture and confirmed service allowance are needed before measuring full media transfer on the target network. The observed 60 KB/s cannot be attributed to a provider from resolver documentation alone.

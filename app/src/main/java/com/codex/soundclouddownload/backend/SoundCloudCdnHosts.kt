@@ -14,6 +14,7 @@ internal object SoundCloudCdnHosts {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
         return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.rawUserInfo == null && (uri.port == -1 || uri.port == 443) &&
             (host.endsWith(".sndcdn.com") || host.endsWith(".media-streaming.soundcloud.cloud"))
     }
 }

@@ -181,6 +181,19 @@ interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTrackIfMissing(track: TrackEntity): Long
+    @Transaction
+    suspend fun rememberDownloadedTrack(track: TrackEntity): TrackEntity {
+        val existing = getTrackByFileUri(track.fileUri)
+        val merged = if (existing == null) track else track.copy(
+            id = existing.id,
+            createdAt = existing.createdAt,
+            metadataOverridden = existing.metadataOverridden,
+            title = if (existing.metadataOverridden) existing.title else track.title,
+            artist = if (existing.metadataOverridden) existing.artist else track.artist,
+        )
+        upsertTrack(merged)
+        return merged
+    }
 
     @Query("UPDATE tracks SET downloadState = :downloadState, updatedAt = :updatedAt WHERE id = :trackId")
     suspend fun updateTrackDownloadState(trackId: String, downloadState: String, updatedAt: Long)
@@ -210,6 +223,22 @@ interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylist(playlist: PlaylistEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPlaylistIfMissing(playlist: PlaylistEntity): Long
+
+    @Query("""
+        UPDATE playlists SET title = :title,
+        localCoverUri = CASE WHEN coverUrl IS :coverUrl THEN localCoverUri ELSE NULL END,
+        coverUrl = :coverUrl, trackCount = :trackCount,
+        succeeded = :succeeded, failed = :failed, previewTracksJson = :previewTracksJson,
+        updatedAtMs = :updatedAtMs
+        WHERE id = :id AND updatedAtMs = :expectedStamp
+    """)
+    suspend fun updateScannedPlaylist(
+        id: String, title: String, coverUrl: String?, trackCount: Int, succeeded: Int,
+        failed: Int, previewTracksJson: String, updatedAtMs: Long, expectedStamp: Long,
+    ): Int
 
     @Query("""SELECT EXISTS(SELECT 1 FROM tracks WHERE localArtworkUri = :artwork OR fileUri = :fileUri)
         OR EXISTS(SELECT 1 FROM playlists WHERE localCoverUri = :artwork)""")

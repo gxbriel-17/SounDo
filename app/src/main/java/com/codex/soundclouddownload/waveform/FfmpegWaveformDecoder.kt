@@ -22,7 +22,9 @@ import java.nio.ByteOrder
 internal object FfmpegWaveformDecoder {
     private const val TAG = "FfmpegWaveformDecoder"
     private const val SAMPLE_RATE = 11_025
-    private const val CHANNELS = 1
+    // Preserve stereo energy when the channels have opposite polarity.
+    private const val CHANNELS = 2
+    private const val FRAME_BYTES = 2 * CHANNELS
 
     private const val DECODE_TIMEOUT_MS = 120_000L
 
@@ -146,7 +148,7 @@ internal object FfmpegWaveformDecoder {
                 val read = stdout.read(byteBuf, carryBytes, byteBuf.size - carryBytes)
                 if (read <= 0) break
                 val available = carryBytes + read
-                val aligned = available and 1.inv() // multiple of 2 bytes (PCM16 mono)
+                val aligned = available - available % FRAME_BYTES
                 if (aligned > 0) {
                     val ptsUs = (totalFrames * 1_000_000L) / SAMPLE_RATE
                     bb.position(0)
@@ -159,11 +161,11 @@ internal object FfmpegWaveformDecoder {
                         channelCount = CHANNELS,
                         pcmEncoding = AudioFormat.ENCODING_PCM_16BIT,
                     )
-                    totalFrames += (aligned / 2).toLong()
+                    totalFrames += (aligned / FRAME_BYTES).toLong()
                 }
                 carryBytes = available - aligned
                 if (carryBytes > 0) {
-                    byteBuf[0] = byteBuf[aligned]
+                    System.arraycopy(byteBuf, aligned, byteBuf, 0, carryBytes)
                 }
             }
 

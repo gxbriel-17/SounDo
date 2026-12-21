@@ -71,7 +71,9 @@ internal object NativeWaveformDecoder {
                     outSampleCounts = sampleCounts,
                 )
             }.getOrDefault(-1L)
-            if (durationMs <= 0L) {
+            if (durationMs <= 0L || (fallbackDurationMs > 0L &&
+                    !WaveformDecodeCoverage.isComplete(fallbackDurationMs * 1_000L, durationMs, 1_000))
+            ) {
                 null
             } else {
                 val elapsedMs = SystemClock.elapsedRealtime() - startMs

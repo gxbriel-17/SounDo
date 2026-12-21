@@ -711,6 +711,7 @@ object LibraryRepository {
                 libraryDao.getTracks()
             }
             val existingById = existingTracks.associateBy { it.id }
+            val playlistsAtScanStart = libraryDao.getPlaylists().associateBy { it.id }
             val scanSnapshot = captureMediaStoreSnapshot(context)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && scanSnapshot == null) {
                 AppLogger.w(TAG, "MEDIASTORE_SYNC_RETRY reason=snapshot_unavailable_before_scan")
@@ -792,18 +793,22 @@ object LibraryRepository {
                 existingTrackIdsAtScanStart = existingById.keys,
             )
 
-            val existingPlaylists = libraryDao.getPlaylists().associateBy { it.id }
-            val playlistEntities = mutableListOf<PlaylistEntity>()
             for (playlist in playlists) {
                 val relationCount = libraryDao.playlistTrackCount(playlist.id)
-                val entity = playlist.copy(succeeded = maxOf(playlist.succeeded, relationCount)).toEntity(localCoverUri = existingPlaylists[playlist.id]?.localCoverUri)
-                val existing = existingPlaylists[entity.id]
-                if (existing == null || existing.title != entity.title || existing.trackCount != entity.trackCount || existing.succeeded != entity.succeeded || existing.failed != entity.failed || existing.localCoverUri != entity.localCoverUri) {
-                    playlistEntities.add(entity)
+                val existing = playlistsAtScanStart[playlist.id]
+                val entity = playlist.copy(succeeded = maxOf(playlist.succeeded, relationCount)).toEntity(localCoverUri = existing?.localCoverUri)
+                if (existing == null) {
+                    libraryDao.insertPlaylistIfMissing(entity)
+                } else if (existing.title != entity.title || existing.trackCount != entity.trackCount ||
+                    existing.succeeded != entity.succeeded || existing.failed != entity.failed ||
+                    existing.coverUrl != entity.coverUrl || existing.previewTracksJson != entity.previewTracksJson
+                ) {
+                    // A scan must never recreate a deleted playlist or overwrite a newer edit.
+                    libraryDao.updateScannedPlaylist(
+                        entity.id, entity.title, entity.coverUrl, entity.trackCount, entity.succeeded,
+                        entity.failed, entity.previewTracksJson, entity.updatedAtMs, existing.updatedAtMs,
+                    )
                 }
-            }
-            if (playlistEntities.isNotEmpty()) {
-                libraryDao.upsertPlaylists(playlistEntities)
             }
             val durationCount = tracks.count { t: TrackEntity -> t.durationMs > 0L }
             val artworkCount = tracks.count { t: TrackEntity -> !t.artworkUrl.isNullOrBlank() }
