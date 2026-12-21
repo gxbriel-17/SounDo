@@ -179,6 +179,11 @@ interface LibraryDao {
     @Query("UPDATE tracks SET title = :title, artist = :artist, metadataOverridden = 1, updatedAt = :updatedAt WHERE id = :trackId")
     suspend fun updateTrackMetadata(trackId: String, title: String, artist: String, updatedAt: Long)
 
+    @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
+    suspend fun playlistById(id: String): PlaylistEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId)")
+    suspend fun hasPlaylistTrack(playlistId: String, trackId: String): Boolean
     @Query("SELECT * FROM playlists ORDER BY updatedAtMs DESC")
     fun observePlaylists(): Flow<List<PlaylistEntity>>
 
