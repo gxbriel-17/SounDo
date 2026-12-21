@@ -111,13 +111,16 @@ interface LibraryDao {
         trackIds: List<String>,
         scanStartedAtMs: Long,
         scanComplete: Boolean,
+        existingTrackIdsAtScanStart: Set<String> = emptySet(),
     ): Int {
         // A failed/partial query is not authoritative. Never let it upsert partial results
         // or interpret a missing row as removed from storage.
         if (!scanComplete) return 0
         val latestUpdateById = getTrackUpdateStamps().associateBy { it.id }
         val safeTracks = tracks.filter { track ->
-            latestUpdateById[track.id]?.updatedAt?.let { it < scanStartedAtMs } ?: true
+            val latest = latestUpdateById[track.id]
+            if (latest == null) track.id !in existingTrackIdsAtScanStart
+            else latest.updatedAt < scanStartedAtMs
         }
         if (safeTracks.isNotEmpty()) upsertTracks(safeTracks)
         if (trackIds.isEmpty()) return deleteTracksNotInEmptyScan(scanStartedAtMs)

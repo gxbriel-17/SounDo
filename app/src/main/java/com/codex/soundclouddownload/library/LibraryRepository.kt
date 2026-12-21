@@ -704,6 +704,11 @@ object LibraryRepository {
         var syncCompleted = false
         var result = StorageSyncPassResult.SKIPPED
         try {
+            val libraryDao = dao(context)
+            val existingTracks = StartupTrace.traceSuspend("SounDo:Library.RoomFirstQuery") {
+                libraryDao.getTracks()
+            }
+            val existingById = existingTracks.associateBy { it.id }
             val scanSnapshot = captureMediaStoreSnapshot(context)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && scanSnapshot == null) {
                 AppLogger.w(TAG, "MEDIASTORE_SYNC_RETRY reason=snapshot_unavailable_before_scan")
@@ -725,11 +730,6 @@ object LibraryRepository {
             }
             val files = scan.files
             val playlists = StorageManager.listSavedPlaylists(context)
-            val libraryDao = dao(context)
-            val existingTracks = StartupTrace.traceSuspend("SounDo:Library.RoomFirstQuery") {
-                libraryDao.getTracks()
-            }
-            val existingById = existingTracks.associateBy { it.id }
             val tracks: List<TrackEntity> = files.map { saved: SavedAudioFile ->
                 val base = saved.toTrackEntity(localArtworkUri = null)
                 val existing = existingById[base.id]
@@ -787,6 +787,7 @@ object LibraryRepository {
                 currentIds.toList(),
                 scanStartedAtMs,
                 scan.isComplete,
+                existingTrackIdsAtScanStart = existingById.keys,
             )
 
             val existingPlaylists = libraryDao.getPlaylists().associateBy { it.id }
