@@ -206,6 +206,9 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylistTrack(item: PlaylistTrackEntity)
 
+    @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun nextPlaylistPosition(playlistId: String): Int
+
     @Query("SELECT COUNT(*) FROM playlist_tracks")
     suspend fun playlistTrackCount(): Int
 

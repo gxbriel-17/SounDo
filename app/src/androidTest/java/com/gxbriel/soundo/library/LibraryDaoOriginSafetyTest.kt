@@ -29,6 +29,15 @@ class LibraryDaoOriginSafetyTest {
         database.close()
     }
 
+    @Test fun appendPositionAfterMiddleRemovalUsesHighestPosition() = runBlocking {
+        dao.insertPlaylistTrack(PlaylistTrackEntity("order", "a", 0))
+        dao.insertPlaylistTrack(PlaylistTrackEntity("order", "b", 1))
+        dao.insertPlaylistTrack(PlaylistTrackEntity("order", "c", 2))
+        dao.removeTrackFromPlaylist("order", "b")
+        assertEquals(3, dao.nextPlaylistPosition("order"))
+        dao.insertPlaylistTrack(PlaylistTrackEntity("order", "d", dao.nextPlaylistPosition("order")))
+        assertEquals(listOf("a", "c", "d"), dao.playlistTrackIds("order"))
+    }
     @Test fun metadataEditMarksExplicitOverride() = runBlocking {
         dao.upsertTrack(track("edited", TrackOrigin.UNKNOWN))
         dao.updateTrackMetadata("edited", "My title", "My artist", 200L)
