@@ -15,6 +15,9 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks ORDER BY createdAt DESC")
     suspend fun getTracks(): List<TrackEntity>
 
+    @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
+    suspend fun getTrackById(id: String): TrackEntity?
+
     @Query("SELECT * FROM tracks WHERE fileUri = :fileUri LIMIT 1")
     suspend fun getTrackByFileUri(fileUri: String): TrackEntity?
 
