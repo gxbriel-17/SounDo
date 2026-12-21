@@ -278,6 +278,8 @@ import com.gxbriel.soundo.library.TrackEntity
 import com.gxbriel.soundo.library.TrackOrigin
 import com.gxbriel.soundo.library.TrackUiModel
 import com.gxbriel.soundo.library.toTrackUiModel
+import com.gxbriel.soundo.library.LibraryTrackProjection
+import com.gxbriel.soundo.library.projectLibraryTracks
 import com.gxbriel.soundo.library.toPlayableTrack
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.NetworkFingerprint
@@ -3141,59 +3143,37 @@ private fun LibraryScreen(
         playlistTracks = LibraryRepository.playlistTracks(context, playlist.id)
     }
 
-    val initiallyFilteredTracks = remember(libraryTrackModels, query, tab, sortOrder) {
+    val smallProjection = remember(libraryTrackModels, query, tab, sortOrder) {
         if (tab == LibraryTab.Tracks && libraryTrackModels.size <= 30) {
-            filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
+            val tracks = filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
+            projectLibraryTracks(tracks)
         } else {
-            emptyList()
+            null
         }
     }
-    val filteredTracks by androidx.compose.runtime.produceState(
-        initialValue = initiallyFilteredTracks,
+    val backgroundProjection by androidx.compose.runtime.produceState(
+        initialValue = LibraryTrackProjection(emptyList(), emptyList()),
         libraryTrackModels,
         query,
         tab,
         sortOrder,
     ) {
-        if (tab != LibraryTab.Tracks) {
-            value = emptyList()
-            return@produceState
-        }
-        if (libraryTrackModels.size <= 30) {
-            value = initiallyFilteredTracks
-            return@produceState
-        }
+        if (tab != LibraryTab.Tracks || smallProjection != null) return@produceState
         value = withContext(Dispatchers.Default) {
             trace("SounDo:LibraryFilterSort") {
-                filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
+                val tracks = filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
+                projectLibraryTracks(tracks)
             }
         }
     }
-
-    val initiallyPlayableTracks = remember(filteredTracks, tab) {
-        if (tab == LibraryTab.Tracks && filteredTracks.size <= 30) {
-            filteredTracks.map { it.toPlayableTrack() }
-        } else {
-            emptyList()
-        }
+    // Keep the visible rows and playback queue from the same published generation.
+    val projection = if (tab != LibraryTab.Tracks) {
+        LibraryTrackProjection(emptyList(), emptyList())
+    } else {
+        smallProjection ?: backgroundProjection
     }
-    val playableTracks by androidx.compose.runtime.produceState(
-        initialValue = initiallyPlayableTracks,
-        filteredTracks,
-        tab,
-    ) {
-        if (tab != LibraryTab.Tracks) {
-            value = emptyList()
-            return@produceState
-        }
-        if (filteredTracks.size <= 30) {
-            value = initiallyPlayableTracks
-            return@produceState
-        }
-        value = withContext(Dispatchers.Default) {
-            filteredTracks.map { it.toPlayableTrack() }
-        }
-    }
+    val filteredTracks = projection.tracks
+    val playableTracks = projection.playable
 
     val favoritesTitle = stringResource(R.string.favorites_title)
     val favoritesPlaylist = remember(favoriteIds.size, favoritesTitle) {
