@@ -5295,13 +5295,8 @@ private fun UnifiedPlayerHost(
                     if (isExpandedOrMoving) {
                         Modifier
                             .fillMaxHeight()
-                            .layout { measurable, constraints ->
-                                val placeable = measurable.measure(constraints)
-                                layout(constraints.maxWidth, placeable.height) {
-                                    placeable.placeRelative(0, offsetY.value.roundToInt())
-                                }
-                            }
                             .graphicsLayer {
+                                translationY = offsetY.value
                                 val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                     ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                                 }
