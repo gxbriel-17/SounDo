@@ -241,6 +241,8 @@ data class DownloadResult(
     val trackId: String?,
     val relativePath: String? = null,
     val durationMs: Long = 0L,
+    /** True only when this save operation created the MediaStore entry. Existing files are not owned by inference. */
+    val createdByThisSave: Boolean = false,
 )
 
 sealed class SaveResult {
@@ -257,6 +259,7 @@ sealed class SaveResult {
             trackId = trackId,
             relativePath = audio.relativePath,
             durationMs = audio.durationMs,
+            createdByThisSave = this is Created,
         )
 }
 

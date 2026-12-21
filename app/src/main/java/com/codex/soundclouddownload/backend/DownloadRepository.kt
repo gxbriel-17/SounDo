@@ -1,5 +1,7 @@
 package com.gxbriel.soundo.backend
 
+import com.gxbriel.soundo.R
+
 import android.content.Context
 import com.gxbriel.soundo.ads.AdManager
 import com.gxbriel.soundo.SettingsRepository
@@ -419,7 +421,6 @@ object DownloadRepository {
         val queue = state.value.playlistQueue ?: return
         if (state.value.isDownloading) return
         scope.launch {
-            DownloadService.beginWork(context, queue.title)
             setDownloading(true)
             setError(null)
             _state.update { it.copy(progress = DownloadProgress(), isPaused = false) }
@@ -433,9 +434,10 @@ object DownloadRepository {
                 PlaylistDownloadOrchestrator.downloadPlaylist(
                     context = context,
                     queue = queue,
-                    onQueueUpdate = { items -> syncPlaylistItems(queue, items) },
+                    onQueueUpdate = { items ->
+                        syncPlaylistItems(queue, items)
+                    },
                     onProgress = { progress ->
-                        DownloadService.updateWork(context, progress.trackId ?: queue.title, progress.statusText.ifBlank { "Загрузка" }, progress.percent)
                         _state.update { current ->
                             val activeTrackId = progress.trackId
                             current.copy(
@@ -459,7 +461,6 @@ object DownloadRepository {
                 AppLogger.e(TAG, "SC_DOWNLOAD_FAILED reason=${error.code} failure=${DownloadDiagnostics.failureSummary(t)}")
             } finally {
                 setDownloading(false)
-                DownloadService.endWork(context)
             }
         }
     }

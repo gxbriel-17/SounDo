@@ -6,8 +6,11 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -21,10 +24,37 @@ internal object FfmpegWaveformDecoder {
     private const val SAMPLE_RATE = 11_025
     private const val CHANNELS = 1
 
+    private const val DECODE_TIMEOUT_MS = 120_000L
+
     suspend fun tryDecode(
         context: Context,
         audioUri: Uri,
         durationUs: Long,
+    ): WaveformRawProfile? = withTimeoutOrNull(DECODE_TIMEOUT_MS) {
+        suspendCancellableCoroutine { continuation ->
+            val cancelled = AtomicBoolean(false)
+            val running = AtomicReference<Process?>(null)
+            continuation.invokeOnCancellation {
+                cancelled.set(true)
+                // Process cleanup can block. Keep it off the cancelling thread.
+                running.get()?.let { process ->
+                    Thread({ runCatching { process.destroy() } }, "SounDo-FFmpeg-stop")
+                        .apply { isDaemon = true; start() }
+                }
+            }
+            Thread({
+                val result = runCatching { decodeBlocking(context, audioUri, durationUs, cancelled, running) }.getOrNull()
+                continuation.resume(result)
+            }, "SounDo-FFmpeg").apply { isDaemon = true; start() }
+        }
+    }
+
+    private fun decodeBlocking(
+        context: Context,
+        audioUri: Uri,
+        durationUs: Long,
+        cancelled: AtomicBoolean,
+        running: AtomicReference<Process?>,
     ): WaveformRawProfile? {
         if (durationUs <= 0L) return null
         val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
@@ -64,6 +94,17 @@ internal object FfmpegWaveformDecoder {
         var feederThread: Thread? = null
         try {
             process = pb.start()
+            running.set(process)
+            if (cancelled.get()) return null
+            val errorStream = process.errorStream
+            Thread({
+                runCatching {
+                    errorStream.use { stream ->
+                        val buffer = ByteArray(1024)
+                        while (stream.read(buffer) >= 0) { /* drain without retaining output */ }
+                    }
+                }
+            }, "SounDo-FFmpeg-stderr").apply { isDaemon = true; start() }
             if (directFile == null) {
                 val inputStream = context.contentResolver.openInputStream(audioUri)
                 if (inputStream == null) {
@@ -101,7 +142,7 @@ internal object FfmpegWaveformDecoder {
             var carryBytes = 0
 
             while (true) {
-                currentCoroutineContext().ensureActive()
+                if (cancelled.get()) return null
                 val read = stdout.read(byteBuf, carryBytes, byteBuf.size - carryBytes)
                 if (read <= 0) break
                 val available = carryBytes + read
@@ -127,9 +168,8 @@ internal object FfmpegWaveformDecoder {
             }
 
             val exitCode = process.waitFor()
-            val errText = runCatching { process.errorStream.bufferedReader().readText().take(200) }.getOrDefault("")
-            if (exitCode != 0 && totalFrames == 0L) {
-                Log.w(TAG, "FFmpeg exit=$exitCode, direct=${directFile != null}, err=$errText")
+            if (exitCode != 0 || !WaveformDecodeCoverage.isComplete(durationUs, totalFrames, SAMPLE_RATE)) {
+                Log.w(TAG, "FFmpeg incomplete: exit=$exitCode, frames=$totalFrames")
                 return null
             }
             val profile = accumulator.toProfile((durationUs / 1_000L).coerceAtLeast(1L)) ?: return null
@@ -141,8 +181,9 @@ internal object FfmpegWaveformDecoder {
             Log.w(TAG, "FFmpeg fallback failed: ${t.javaClass.simpleName}: ${t.message}")
             return null
         } finally {
-            runCatching { feederThread?.interrupt() }
             runCatching { process?.destroy() }
+            runCatching { feederThread?.interrupt() }
+            running.compareAndSet(process, null)
         }
     }
 

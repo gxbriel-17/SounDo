@@ -20,6 +20,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha }}
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend-pro-yc/package-lock.json
+            backend-pro-worker/package-lock.json
+
+      - name: Test Yandex Cloud backend
+        working-directory: backend-pro-yc
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run build:function
+          node --check deploy/index.js
+
+      - name: Test Cloudflare Worker backend
+        working-directory: backend-pro-worker
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run typecheck
+
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 45

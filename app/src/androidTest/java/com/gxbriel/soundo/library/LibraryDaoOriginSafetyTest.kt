@@ -29,6 +29,33 @@ class LibraryDaoOriginSafetyTest {
         database.close()
     }
 
+    @Test fun repeatedTracksKeepSeparatePositionsAndRemoveOneOccurrence() = runBlocking {
+        dao.upsertPlaylistTracks(listOf(
+            PlaylistTrackEntity("repeat", "a", 0),
+            PlaylistTrackEntity("repeat", "b", 1),
+            PlaylistTrackEntity("repeat", "a", 2),
+        ))
+        assertEquals(listOf("a", "b", "a"), dao.playlistTrackIds("repeat"))
+        dao.removePlaylistOccurrence("repeat", "a", 2)
+        assertEquals(listOf("a", "b"), dao.playlistTrackIds("repeat"))
+    }
+    @Test fun appendPositionAfterMiddleRemovalUsesHighestPosition() = runBlocking {
+        dao.insertPlaylistTrack(PlaylistTrackEntity("order", "a", 0))
+        dao.insertPlaylistTrack(PlaylistTrackEntity("order", "b", 1))
+        dao.insertPlaylistTrack(PlaylistTrackEntity("order", "c", 2))
+        dao.removeTrackFromPlaylist("order", "b")
+        assertEquals(3, dao.nextPlaylistPosition("order"))
+        dao.insertPlaylistTrack(PlaylistTrackEntity("order", "d", dao.nextPlaylistPosition("order")))
+        assertEquals(listOf("a", "c", "d"), dao.playlistTrackIds("order"))
+    }
+    @Test fun metadataEditMarksExplicitOverride() = runBlocking {
+        dao.upsertTrack(track("edited", TrackOrigin.UNKNOWN))
+        dao.updateTrackMetadata("edited", "My title", "My artist", 200L)
+        val stored = dao.getTracks().single()
+        assertEquals("My title", stored.title)
+        assertEquals("My artist", stored.artist)
+        assertTrue(stored.metadataOverridden)
+    }
     @Test fun incompleteScanDoesNotUpsertPartialRowsOrDeleteExistingRows() = runBlocking {
         dao.upsertTracks(
             listOf(
@@ -85,6 +112,32 @@ class LibraryDaoOriginSafetyTest {
         val stored = dao.getTracks().single()
         assertEquals("Managed managed", stored.title)
         assertEquals(TrackOrigin.SOUNDO_DOWNLOAD, stored.origin)
+    }
+
+    @Test fun scanDoesNotRecreateTrackDeletedAfterSnapshot() = runBlocking {
+        val original = track("managed", TrackOrigin.SOUNDO_DOWNLOAD)
+        dao.upsertTrack(original)
+        val snapshotIds = setOf(original.id)
+        dao.deleteTrack(original.id)
+        dao.reconcileStorageScan(
+            tracks = listOf(original),
+            trackIds = listOf(original.id),
+            scanStartedAtMs = 100L,
+            scanComplete = true,
+            existingTrackIdsAtScanStart = snapshotIds,
+        )
+        assertTrue(dao.getTracks().isEmpty())
+    }
+
+    @Test fun staleArtworkCannotOverwriteOrRecreateTrack() = runBlocking {
+        val original = track("managed", TrackOrigin.SOUNDO_DOWNLOAD)
+        dao.upsertTrack(original)
+        dao.upsertTrack(original.copy(title = "Edited", updatedAt = 20L))
+        assertEquals(0, dao.updateSyncedTrackArtwork(original.id, original.fileUri, original.artworkUrl, null, original.updatedAt, "file:///cover"))
+        assertEquals("Edited", dao.getTracks().single().title)
+        dao.deleteTracksByIdsBeforeScan(listOf(original.id), 100L)
+        assertEquals(0, dao.updateSyncedTrackArtwork(original.id, original.fileUri, original.artworkUrl, null, 20L, "file:///cover"))
+        assertTrue(dao.getTracks().isEmpty())
     }
 
     private fun track(

@@ -15,14 +15,35 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks ORDER BY createdAt DESC")
     suspend fun getTracks(): List<TrackEntity>
 
+    @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
+    suspend fun getTrackById(id: String): TrackEntity?
+
     @Query("SELECT * FROM tracks WHERE fileUri = :fileUri LIMIT 1")
     suspend fun getTrackByFileUri(fileUri: String): TrackEntity?
+
+    @Query("SELECT * FROM tracks WHERE downloadState = \"DOWNLOADED\" AND sourceUrl = :source ORDER BY createdAt DESC")
+    suspend fun downloadedBySource(source: String): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks WHERE downloadState = \"DOWNLOADED\" AND (sourceUrl IN (:sources) OR (:soundcloudId IS NOT NULL AND soundcloudId = :soundcloudId)) ORDER BY createdAt DESC")
+    suspend fun downloadedByIdentity(sources: List<String>, soundcloudId: String?): List<TrackEntity>
 
     @Query("SELECT id, updatedAt, origin FROM tracks")
     suspend fun getTrackUpdateStamps(): List<TrackUpdateStamp>
 
     @Query("SELECT * FROM device_audio_index ORDER BY title ASC, contentUri ASC LIMIT :limit OFFSET :offset")
     suspend fun getDeviceAudioPage(limit: Int, offset: Int): List<DeviceAudioEntity>
+
+    @Query("""
+        SELECT * FROM device_audio_index ORDER BY
+        CASE WHEN :sort = 'DATE_DESC' THEN CASE WHEN dateModifiedSeconds > 0 THEN dateModifiedSeconds * 1000 ELSE indexedAtMs END END DESC,
+        CASE WHEN :sort = 'DATE_ASC' THEN CASE WHEN dateModifiedSeconds > 0 THEN dateModifiedSeconds * 1000 ELSE indexedAtMs END END ASC,
+        CASE WHEN :sort = 'TITLE_ASC' THEN title END COLLATE NOCASE ASC,
+        CASE WHEN :sort = 'ARTIST_ASC' THEN artist END COLLATE NOCASE ASC,
+        CASE WHEN :sort = 'DURATION_DESC' THEN durationMs END DESC,
+        contentUri ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getSortedDeviceAudioPage(sort: String, limit: Int, offset: Int): List<DeviceAudioEntity>
 
     @Query("SELECT COUNT(*) FROM device_audio_index")
     suspend fun getDeviceAudioCount(): Int
@@ -84,6 +105,12 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
+    @Query("UPDATE tracks SET localArtworkUri = :artwork WHERE id = :id AND fileUri = :fileUri AND artworkUrl IS :source AND localArtworkUri IS :previous AND updatedAt = :stamp")
+    suspend fun updateSyncedTrackArtwork(id: String, fileUri: String, source: String?, previous: String?, stamp: Long, artwork: String): Int
+
+    @Query("UPDATE playlists SET localCoverUri = :artwork WHERE id = :id AND coverUrl IS :source AND localCoverUri IS :previous AND updatedAtMs = :stamp")
+    suspend fun updateSyncedPlaylistArtwork(id: String, source: String?, previous: String?, stamp: Long, artwork: String): Int
+
     @Query("DELETE FROM tracks WHERE id IN (:ids) AND origin = 'SOUNDO_DOWNLOAD' AND updatedAt < :scanStartedAtMs")
     suspend fun deleteTracksByIdsBeforeScan(ids: List<String>, scanStartedAtMs: Long): Int
 
@@ -96,13 +123,16 @@ interface LibraryDao {
         trackIds: List<String>,
         scanStartedAtMs: Long,
         scanComplete: Boolean,
+        existingTrackIdsAtScanStart: Set<String> = emptySet(),
     ): Int {
         // A failed/partial query is not authoritative. Never let it upsert partial results
         // or interpret a missing row as removed from storage.
         if (!scanComplete) return 0
         val latestUpdateById = getTrackUpdateStamps().associateBy { it.id }
         val safeTracks = tracks.filter { track ->
-            latestUpdateById[track.id]?.updatedAt?.let { it < scanStartedAtMs } ?: true
+            val latest = latestUpdateById[track.id]
+            if (latest == null) track.id !in existingTrackIdsAtScanStart
+            else latest.updatedAt < scanStartedAtMs
         }
         if (safeTracks.isNotEmpty()) upsertTracks(safeTracks)
         if (trackIds.isEmpty()) return deleteTracksNotInEmptyScan(scanStartedAtMs)
@@ -158,9 +188,14 @@ interface LibraryDao {
     @Query("UPDATE tracks SET downloadState = :downloadState, updatedAt = :updatedAt WHERE fileUri = :fileUri")
     suspend fun updateTrackDownloadStateByUri(fileUri: String, downloadState: String, updatedAt: Long)
 
-    @Query("UPDATE tracks SET title = :title, artist = :artist, updatedAt = :updatedAt WHERE id = :trackId")
+    @Query("UPDATE tracks SET title = :title, artist = :artist, metadataOverridden = 1, updatedAt = :updatedAt WHERE id = :trackId")
     suspend fun updateTrackMetadata(trackId: String, title: String, artist: String, updatedAt: Long)
 
+    @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
+    suspend fun playlistById(id: String): PlaylistEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId)")
+    suspend fun hasPlaylistTrack(playlistId: String, trackId: String): Boolean
     @Query("SELECT * FROM playlists ORDER BY updatedAtMs DESC")
     fun observePlaylists(): Flow<List<PlaylistEntity>>
 
@@ -176,6 +211,15 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylist(playlist: PlaylistEntity)
 
+    @Query("""SELECT EXISTS(SELECT 1 FROM tracks WHERE localArtworkUri = :artwork OR fileUri = :fileUri)
+        OR EXISTS(SELECT 1 FROM playlists WHERE localCoverUri = :artwork)""")
+    suspend fun isArtworkReferenced(artwork: String, fileUri: String): Boolean
+    @Query("SELECT localCoverUri FROM playlists WHERE id = :id AND coverUrl IS :url")
+    suspend fun matchingPlaylistCover(id: String, url: String?): String?
+
+    @Query("UPDATE playlists SET localCoverUri = :uri WHERE id = :id AND coverUrl = :url AND updatedAtMs = :stamp")
+    suspend fun updateDownloadedPlaylistCover(id: String, url: String, stamp: Long, uri: String)
+
     @Query("DELETE FROM playlists WHERE id = :playlistId")
     suspend fun deletePlaylist(playlistId: String)
 
@@ -184,6 +228,9 @@ interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylistTrack(item: PlaylistTrackEntity)
+
+    @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun nextPlaylistPosition(playlistId: String): Int
 
     @Query("SELECT COUNT(*) FROM playlist_tracks")
     suspend fun playlistTrackCount(): Int
@@ -209,6 +256,9 @@ interface LibraryDao {
 
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String)
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND position = (SELECT position FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position LIMIT 1 OFFSET :index) AND trackId = :trackId")
+    suspend fun removePlaylistOccurrence(playlistId: String, trackId: String, index: Int)
 
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
     suspend fun clearPlaylistTracks(playlistId: String)

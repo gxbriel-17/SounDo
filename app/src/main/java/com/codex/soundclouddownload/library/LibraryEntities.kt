@@ -31,6 +31,7 @@ data class TrackEntity(
     val origin: String = TrackOrigin.UNKNOWN,
     val createdAt: Long,
     val updatedAt: Long,
+    @androidx.room.ColumnInfo(defaultValue = "0") val metadataOverridden: Boolean = false,
 )
 
 object TrackOrigin {
@@ -215,7 +216,7 @@ data class PlaylistEntity(
     val updatedAtMs: Long,
 )
 
-@Entity(tableName = "playlist_tracks", primaryKeys = ["playlistId", "trackId"])
+@Entity(tableName = "playlist_tracks", primaryKeys = ["playlistId", "position"])
 @Immutable
 data class PlaylistTrackEntity(
     val playlistId: String,

@@ -22,6 +22,7 @@ import kotlin.math.abs
 
 private const val TARGET_PACKAGE = "com.gxbriel.soundo.benchmark"
 private const val UI_TIMEOUT_MS = 5_000L
+private const val APP_READY_TIMEOUT_MS = 20_000L
 private const val ITERATIONS = 5
 
 @RunWith(AndroidJUnit4::class)
@@ -184,7 +185,9 @@ class SoundoMacrobenchmark {
     }
 
     private fun waitForApp() {
-        check(device.wait(Until.hasObject(By.pkg(TARGET_PACKAGE)), UI_TIMEOUT_MS))
+        check(device.wait(Until.hasObject(By.pkg(TARGET_PACKAGE)), APP_READY_TIMEOUT_MS)) {
+            "Benchmark target app $TARGET_PACKAGE did not become visible within ${APP_READY_TIMEOUT_MS}ms"
+        }
     }
 
     private fun findSearchCapsule(): UiObject2? = device.findObject(By.desc("Трек, исполнитель или ссылка"))

@@ -4,6 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 /** Fast C/JNI MP3 waveform decoder backed by dr_mp3 (MIT-0 / Public Domain). */
 internal object NativeWaveformDecoder {
@@ -19,18 +23,37 @@ internal object NativeWaveformDecoder {
     @JvmStatic
     private external fun decodeMp3Fd(
         fd: Int,
+        cancelled: AtomicBoolean,
         fallbackDurationMs: Long,
         outPeaks: FloatArray,
         outSumSq: DoubleArray,
         outSampleCounts: LongArray,
     ): Long
 
-    fun tryDecodeMp3(
+    suspend fun tryDecodeMp3(
         context: Context,
         audioUri: Uri,
         fallbackDurationMs: Long,
+    ): WaveformRawProfile? = withTimeoutOrNull(120_000L) {
+        suspendCancellableCoroutine { continuation ->
+            val cancelled = AtomicBoolean(false)
+            continuation.invokeOnCancellation { cancelled.set(true) }
+            Thread({
+                val result = runCatching {
+                    if (cancelled.get()) null else decodeMp3(context, audioUri, fallbackDurationMs, cancelled)
+                }.getOrNull()
+                continuation.resume(result)
+            }, "SounDo-NativeWaveform").apply { isDaemon = true; start() }
+        }
+    }
+
+    private fun decodeMp3(
+        context: Context,
+        audioUri: Uri,
+        fallbackDurationMs: Long,
+        cancelled: AtomicBoolean,
     ): WaveformRawProfile? {
-        if (!loaded) return null
+        if (!loaded || cancelled.get()) return null
         val startMs = SystemClock.elapsedRealtime()
         val pfd = runCatching { context.contentResolver.openFileDescriptor(audioUri, "r") }.getOrNull()
             ?: return null
@@ -41,6 +64,7 @@ internal object NativeWaveformDecoder {
             val durationMs = runCatching {
                 decodeMp3Fd(
                     fd = descriptor.fd,
+                    cancelled = cancelled,
                     fallbackDurationMs = fallbackDurationMs,
                     outPeaks = peaks,
                     outSumSq = sumSq,

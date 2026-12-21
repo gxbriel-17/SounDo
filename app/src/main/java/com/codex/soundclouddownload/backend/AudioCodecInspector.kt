@@ -120,7 +120,7 @@ object AudioCodecInspector {
         }
     }
 
-    /** Decode every compressed sample to EOS; container duration headers alone can outlive truncated data. */
+    /** Verify decoded PCM and scan compressed samples to EOS; headers alone can outlive truncated data. */
     private fun decodeAudioToEnd(
         setSource: (MediaExtractor) -> Unit,
         expectedMime: String,
@@ -134,11 +134,6 @@ object AudioCodecInspector {
                 extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) == expectedMime
             } ?: return null
             val inputFormat = extractor.getTrackFormat(trackIndex)
-            val declaredDurationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
-                inputFormat.getLong(MediaFormat.KEY_DURATION)
-            } else {
-                0L
-            }
             extractor.selectTrack(trackIndex)
             decoder = MediaCodec.createDecoderByType(expectedMime)
             decoder.configure(inputFormat, null, null, 0)
@@ -154,16 +149,14 @@ object AudioCodecInspector {
             val info = MediaCodec.BufferInfo()
             val startMs = SystemClock.elapsedRealtime()
             val decodeDeadlineMs = startMs + 3_000L
-            val isLongStream = declaredDurationUs > 15L * 60L * 1_000_000L
 
             while (!outputEnded) {
                 if (shouldCancel()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
 
-                // For long mixes/streams (>15 min) or slow devices, once real PCM frames have been
-                // verified, fast-scan remaining compressed packets to EOS so valid 1-2h files do not
-                // time out and get deleted.
+                // Verify real PCM first, then scan every remaining compressed packet to EOS.
+                // This avoids a fixed 20-second decode delay for each playlist item.
                 val nowMs = SystemClock.elapsedRealtime()
-                if ((isLongStream && decodedDurationUs >= 5_000_000L) ||
+                if (decodedDurationUs >= 5_000_000L ||
                     (nowMs >= decodeDeadlineMs && decodedDurationUs > 0L)
                 ) {
                     while (!inputEnded) {
@@ -183,7 +176,8 @@ object AudioCodecInspector {
                 if (nowMs >= startMs + 120_000L) break
 
                 if (!inputEnded) {
-                    val inputIndex = decoder.dequeueInputBuffer(10_000L)
+                    // Feed available input without waiting for output buffers to be released.
+                    val inputIndex = decoder.dequeueInputBuffer(0L)
                     if (inputIndex >= 0) {
                         val inputBuffer = decoder.getInputBuffer(inputIndex) ?: return null
                         inputBuffer.clear()
@@ -202,7 +196,8 @@ object AudioCodecInspector {
                     }
                 }
 
-                when (val outputIndex = decoder.dequeueOutputBuffer(info, 10_000L)) {
+                // Wait briefly for codec progress without adding 10 ms per compressed packet.
+                when (val outputIndex = decoder.dequeueOutputBuffer(info, 1_000L)) {
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val outputFormat = decoder.outputFormat
                         sampleRate = outputFormat.integerOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: sampleRate

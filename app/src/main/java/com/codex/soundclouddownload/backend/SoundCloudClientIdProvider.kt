@@ -3,6 +3,9 @@ package com.gxbriel.soundo.backend
 import android.content.Context
 import com.gxbriel.soundo.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -11,6 +14,8 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONTokener
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -90,10 +95,12 @@ class SoundCloudClientIdProvider(
         }.getOrElse { error ->
             AppLogger.w(TAG, "SC_CLIENT_ID_DISCOVERY_FAILED")
             when {
+                error is kotlinx.coroutines.CancellationException -> throw error
                 cached != null -> {
                     AppLogger.i(TAG, "SC_CLIENT_ID_SOURCE=CACHE")
                     cached.value
                 }
+                error is ClientIdError -> throw error
                 error is IOException -> throw ClientIdError.NetworkUnavailable
                 else -> throw ClientIdError.NoClientIdFound
             }
@@ -198,6 +205,7 @@ private class SoundCloudWebAssetClientIdDiscovery(
 
         val homepage = runCatching { fetcher.fetch(HOME_URL, BASE_HEADERS) }
             .getOrElse { error ->
+                if (error is CancellationException) throw error
                 throw when (error) {
                     is IOException -> ClientIdError.NetworkUnavailable
                     is ClientIdError -> error
@@ -205,23 +213,32 @@ private class SoundCloudWebAssetClientIdDiscovery(
                 }
             }
 
-        val scriptUrls = extractScriptUrls(homepage)
-        val candidates = linkedSetOf<String>()
-        candidates += extractCandidates(homepage)
-
-        for (scriptUrl in scriptUrls) {
-            val script = runCatching { fetcher.fetch(scriptUrl, BASE_HEADERS) }.getOrNull() ?: continue
-            candidates += extractCandidates(script)
-        }
-
-        for (candidate in candidates) {
-            if (!candidate.matches(CLIENT_ID_REGEX)) continue
-            val valid = runCatching { validator.validate(candidate) }.getOrDefault(false)
-            if (valid) {
-                return@withContext candidate
+        val checked = mutableSetOf<String>()
+        suspend fun validateCandidates(candidates: Iterable<String>): String? {
+            for (candidate in candidates) {
+                currentCoroutineContext().ensureActive()
+                if (!candidate.matches(CLIENT_ID_REGEX) || !checked.add(candidate)) continue
+                val valid = runCatching { validator.validate(candidate) }.getOrElse {
+                    if (it is CancellationException) throw it
+                    false
+                }
+                if (valid) return candidate
             }
-            AppLogger.w(TAG, "SC_CLIENT_ID_DISCOVERY_FAILED")
+            return null
         }
+        // SoundCloud exposes the active public client ID in the page hydration data.
+        val pageCandidates = SoundCloudClientIdCandidates.fromHydration(homepage) + extractCandidates(homepage)
+        validateCandidates(pageCandidates)?.let { return@withContext it }
+
+        // Stop fetching bundles as soon as a valid candidate is found.
+        for (scriptUrl in extractScriptUrls(homepage)) {
+            currentCoroutineContext().ensureActive()
+            val script = runCatching { fetcher.fetch(scriptUrl, BASE_HEADERS) }.onFailure {
+                if (it is CancellationException) throw it
+            }.getOrNull() ?: continue
+            validateCandidates(extractCandidates(script))?.let { return@withContext it }
+        }
+        AppLogger.w(TAG, "SC_CLIENT_ID_DISCOVERY_FAILED")
 
         throw ClientIdError.NoClientIdFound
     }
@@ -244,6 +261,22 @@ private class SoundCloudWebAssetClientIdDiscovery(
             }
         }
         return matches
+    }
+}
+
+internal object SoundCloudClientIdCandidates {
+    private val hydrationAssignment = Regex("""window\.__sc_hydration\s*=\s*""")
+
+    fun fromHydration(page: String): Set<String> {
+        val match = hydrationAssignment.find(page) ?: return emptySet()
+        val array = runCatching {
+            JSONTokener(page.substring(match.range.last + 1)).nextValue() as? JSONArray
+        }.getOrNull() ?: return emptySet()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            if (item.optString("hydratable") != "apiClient") return@mapNotNull null
+            item.optJSONObject("data")?.optString("id")?.takeIf { CLIENT_ID_REGEX.matches(it) }
+        }.toSet()
     }
 }
 

@@ -22,6 +22,28 @@ internal data class DeviceAudioScanResult(
     val failureReason: String? = null,
 )
 
+/** Keep queried metadata in sync with cursor reads without requesting unsupported columns. */
+@Suppress("DEPRECATION")
+internal fun deviceAudioProjection(sdkInt: Int): Array<String> = buildList {
+    add(MediaStore.Audio.Media._ID)
+    add(MediaStore.Audio.Media.TITLE)
+    add(MediaStore.Audio.Media.ARTIST)
+    add(MediaStore.Audio.Media.ALBUM)
+    add(MediaStore.Audio.Media.ALBUM_ID)
+    add(MediaStore.MediaColumns.DISPLAY_NAME)
+    add(MediaStore.Audio.Media.DURATION)
+    add(MediaStore.Audio.Media.SIZE)
+    add(MediaStore.Audio.Media.MIME_TYPE)
+    add(MediaStore.Audio.Media.DATE_MODIFIED)
+    if (sdkInt >= Build.VERSION_CODES.Q) {
+        add(MediaStore.MediaColumns.RELATIVE_PATH)
+        add(MediaStore.MediaColumns.VOLUME_NAME)
+    } else {
+        add(MediaStore.Audio.Media.DATA)
+    }
+    if (sdkInt >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.GENERATION_MODIFIED)
+}.toTypedArray()
+
 /** A bounded, permission-gated MediaStore scan. Only complete snapshots are published. */
 internal object LocalAudioIndexRepository {
     private const val BATCH_SIZE = 250
@@ -29,6 +51,16 @@ internal object LocalAudioIndexRepository {
 
     suspend fun getPage(context: Context, limit: Int, offset: Int) =
         SoundoDatabase.get(context).libraryDao().getDeviceAudioPage(limit.coerceIn(1, 250), offset.coerceAtLeast(0))
+
+    suspend fun getSortedPage(context: Context, sort: String, limit: Int, offset: Int) =
+        SoundoDatabase.get(context).libraryDao().getSortedDeviceAudioPage(
+            sort, limit.coerceIn(1, BATCH_SIZE), offset.coerceAtLeast(0),
+        )
+
+    /** Search every published page under the same scan lock, including non-ASCII case matching. */
+    suspend fun getMatching(context: Context, query: String): List<DeviceAudioEntity> = scanMutex.withLock {
+        matchingDeviceAudio(SoundoDatabase.get(context).libraryDao(), query, BATCH_SIZE)
+    }
 
     suspend fun getCount(context: Context): Int = SoundoDatabase.get(context).libraryDao().getDeviceAudioCount()
 
@@ -84,18 +116,7 @@ internal object LocalAudioIndexRepository {
         } else {
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
-        val projection = buildList {
-            add(MediaStore.Audio.Media._ID)
-            add(MediaStore.Audio.Media.TITLE)
-            add(MediaStore.Audio.Media.ARTIST)
-            add(MediaStore.Audio.Media.ALBUM)
-            add(MediaStore.Audio.Media.DURATION)
-            add(MediaStore.Audio.Media.SIZE)
-            add(MediaStore.Audio.Media.MIME_TYPE)
-            add(MediaStore.Audio.Media.DATE_MODIFIED)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(MediaStore.MediaColumns.VOLUME_NAME)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.GENERATION_MODIFIED)
-        }.toTypedArray()
+        val projection = deviceAudioProjection(Build.VERSION.SDK_INT)
         val selection = buildList {
             add("${MediaStore.Audio.Media.IS_MUSIC} != 0")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add("${MediaStore.Audio.Media.IS_PENDING} = 0")
@@ -186,4 +207,26 @@ internal object LocalAudioIndexRepository {
         if (index >= 0 && !isNull(index)) getString(index) else null
     private fun android.database.Cursor.longOrZero(index: Int): Long =
         if (index >= 0 && !isNull(index)) getLong(index) else 0L
+}
+
+internal suspend fun matchingDeviceAudio(
+    dao: LibraryDao,
+    query: String,
+    pageSize: Int,
+): List<DeviceAudioEntity> {
+    require(pageSize in 1..250)
+    val matches = mutableListOf<DeviceAudioEntity>()
+    var offset = 0
+    while (true) {
+        coroutineContext.ensureActive()
+        val page = dao.getDeviceAudioPage(pageSize, offset)
+        matches += page.filter {
+            if (query.isBlank()) return@filter true
+            val track = it.toTrackUiModel()
+            track.title.contains(query, ignoreCase = true) || track.artist.contains(query, ignoreCase = true)
+        }
+        if (page.size < pageSize) break
+        offset += page.size
+    }
+    return matches
 }

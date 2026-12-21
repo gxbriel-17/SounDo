@@ -13,6 +13,15 @@ import java.util.concurrent.atomic.AtomicInteger
 class SoundCloudApiV2GovernorTest {
 
     @Test
+    fun `diagnostic host strips request paths and authorization parameters`() {
+        assertEquals(
+            "api-v2.soundcloud.com",
+            SoundCloudApiV2RequestGovernor.diagnosticHost("https://api-v2.soundcloud.com/media/123?track_authorization=secret"),
+        )
+        assertEquals("unknown", SoundCloudApiV2RequestGovernor.diagnosticHost("secret?token=value"))
+    }
+
+    @Test
     fun `non api-v2 host bypasses rate limiting`() = runBlocking {
         var clock = 1000L
         val governor = SoundCloudApiV2RequestGovernor(

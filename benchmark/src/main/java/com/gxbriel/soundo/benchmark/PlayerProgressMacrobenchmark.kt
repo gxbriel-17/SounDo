@@ -27,6 +27,7 @@ private const val ACTION_BEGIN_WINDOW = "com.gxbriel.soundo.benchmark.action.BEG
 private const val ACTION_END_WINDOW = "com.gxbriel.soundo.benchmark.action.END_PLAYER_WINDOW"
 private const val UI_TIMEOUT_MS = 20_000L
 private const val MEASURED_WINDOW_MS = 15_000L
+private const val TRANSITION_WINDOW_MS = 1_200L
 private const val ITERATIONS = 5
 
 @RunWith(AndroidJUnit4::class)
@@ -61,7 +62,38 @@ class PlayerProgressMacrobenchmark {
     }
 
     @Test
-    fun expandedPlayerProgressUpdatesWithSyntheticLocalAudio() = benchmarkRule.measureRepeated(
+    fun expandedPlayerProgressUpdatesWithSyntheticLocalAudio() = measurePlayerScenario(startExpanded = true) {
+        val beginResult = sendAction(ACTION_BEGIN_WINDOW)
+        check(beginResult.contains("result=1")) { "Could not begin app-process trace window: $beginResult" }
+        try {
+            SystemClock.sleep(MEASURED_WINDOW_MS)
+        } finally {
+            val endResult = sendAction(ACTION_END_WINDOW)
+            check(endResult.contains("result=1")) { "Could not end app-process trace window: $endResult" }
+        }
+    }
+
+    @Test
+    fun miniToFullPlayerTransition() = measurePlayerScenario(startExpanded = false) {
+        clickFixtureTitle()
+        // Include the complete spring and settling frames; the assertion below is not a timing metric.
+        SystemClock.sleep(TRANSITION_WINDOW_MS)
+        check(findCollapseButton() != null) { "Expanded player did not become visible" }
+    }
+
+    @Test
+    fun fullToMiniPlayerTransition() = measurePlayerScenario(startExpanded = true) {
+        checkNotNull(findCollapseButton()) { "Expanded player collapse button missing" }.click()
+        SystemClock.sleep(TRANSITION_WINDOW_MS)
+        val collapsed = device.wait(Until.gone(By.desc("�������� �����")), UI_TIMEOUT_MS) &&
+            device.wait(Until.gone(By.desc("Collapse player")), UI_TIMEOUT_MS)
+        check(collapsed) { "Expanded player remained visible after collapse" }
+        check(device.findObject(By.text(BenchmarkFixtureLabels.TITLE)) != null) {
+            "Mini-player track title missing after collapse"
+        }
+    }
+
+    private fun measurePlayerScenario(startExpanded: Boolean, measure: () -> Unit) = benchmarkRule.measureRepeated(
         packageName = TARGET_PACKAGE,
         metrics = listOf(FrameTimingMetric()),
         compilationMode = CompilationMode.Partial(BaselineProfileMode.Require),
@@ -96,22 +128,30 @@ class PlayerProgressMacrobenchmark {
             check(device.wait(Until.hasObject(By.text(BenchmarkFixtureLabels.TITLE)), UI_TIMEOUT_MS)) {
                 "Synthetic track title was not published by the player"
             }
-            checkNotNull(device.findObject(By.text(BenchmarkFixtureLabels.TITLE)))
-                .click()
-            check(device.wait(Until.hasObject(By.desc("Свернуть плеер")), UI_TIMEOUT_MS)) {
-                "Expanded player did not become visible"
+            if (startExpanded) {
+                clickFixtureTitle()
+                val expandedReady = device.wait(Until.hasObject(By.desc("Свернуть плеер")), UI_TIMEOUT_MS) ||
+                    device.wait(Until.hasObject(By.desc("Collapse player")), UI_TIMEOUT_MS)
+                check(expandedReady) { "Expanded player did not become visible in setup" }
+            }
+            // Settle the starting state outside the measured interval.
+            SystemClock.sleep(TRANSITION_WINDOW_MS)
+            check((findCollapseButton() != null) == startExpanded) {
+                "Unexpected initial player presentation"
             }
         },
     ) {
-        val beginResult = sendAction(ACTION_BEGIN_WINDOW)
-        check(beginResult.contains("result=1")) { "Could not begin app-process trace window: $beginResult" }
-        try {
-            SystemClock.sleep(MEASURED_WINDOW_MS)
-        } finally {
-            val endResult = sendAction(ACTION_END_WINDOW)
-            check(endResult.contains("result=1")) { "Could not end app-process trace window: $endResult" }
-        }
+        measure()
     }
+
+    private fun clickFixtureTitle() {
+        checkNotNull(device.findObject(By.text(BenchmarkFixtureLabels.TITLE))) {
+            "Synthetic track title missing"
+        }.click()
+    }
+
+    private fun findCollapseButton() = device.findObject(By.desc("Свернуть плеер"))
+        ?: device.findObject(By.desc("Collapse player"))
 
     private fun sendAction(action: String): String = device.executeShellCommand(
         "am broadcast --receiver-foreground -n $TARGET_PACKAGE/com.gxbriel.soundo.benchmark.BenchmarkPlayerReceiver -a $action",

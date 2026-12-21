@@ -278,6 +278,8 @@ import com.gxbriel.soundo.library.TrackEntity
 import com.gxbriel.soundo.library.TrackOrigin
 import com.gxbriel.soundo.library.TrackUiModel
 import com.gxbriel.soundo.library.toTrackUiModel
+import com.gxbriel.soundo.library.LibraryTrackProjection
+import com.gxbriel.soundo.library.projectLibraryTracks
 import com.gxbriel.soundo.library.toPlayableTrack
 import com.gxbriel.soundo.network.NetworkRouteManager
 import com.gxbriel.soundo.network.NetworkFingerprint
@@ -589,6 +591,19 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
         DisposableEffect(lifecycleOwner) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
+                    if (lastConfirmationUrl != null) {
+                        proScope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context)
+                                }
+                            } catch (error: kotlinx.coroutines.CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                            }
+                        }
+                    }
                     permissionRequestInFlight = false
                     PermissionCoordinator.syncGrantedPermissions(context)
                     permissionRefresh++
@@ -640,17 +655,29 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                     delay(waitMs)
                     waitMs = (waitMs * 2).coerceAtMost(8_000L)
                 }
+                com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
             }
         }
         val tokenizationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val tokenization = if (result.resultCode == Activity.RESULT_OK && result.data != null) {
                 runCatching { Checkout.createTokenizationResult(result.data!!) }.getOrNull()
             } else null
-            val order = proOrder
-            if (tokenization == null || order == null) {
-                com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+            if (tokenization == null) {
+                if (result.resultCode == Activity.RESULT_CANCELED) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.cancelTokenization()
+                } else {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                }
             } else {
                 proScope.launch {
+                    val order = proOrder ?: withContext(Dispatchers.IO) {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.currentOrder(context)
+                    }
+                    if (order == null) {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                        return@launch
+                    }
+                    proOrder = order
                     val payment = runCatching {
                         withContext(Dispatchers.IO) {
                             com.gxbriel.soundo.pro.ProEntitlementRepository.submitPayment(context, order, tokenization.paymentToken)
@@ -671,6 +698,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                             if (com.gxbriel.soundo.pro.ProEntitlementRepository.isProActive || status?.status == "canceled") return@launch
                             waitMs = (waitMs * 2).coerceAtMost(8_000L)
                         }
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
                     }
                 }
             }
@@ -696,10 +724,30 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                 "yoo_money" -> PaymentMethodType.YOO_MONEY
                 else -> PaymentMethodType.BANK_CARD
             }
-            val activity = context as? Activity ?: return@LaunchedEffect
+            val activity = context as? Activity
+            if (activity == null) {
+                com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                return@LaunchedEffect
+            }
             confirmationRequest = null
             lastConfirmationUrl = request.confirmationUrl
-            val confirmationUrl = request.confirmationUrl ?: return@LaunchedEffect
+            val confirmationUrl = request.confirmationUrl
+            if (confirmationUrl.isNullOrBlank()) {
+                com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                return@LaunchedEffect
+            }
+            if (request.checkoutFlow == "smart") {
+                val uri = Uri.parse(confirmationUrl)
+                val host = uri.host?.lowercase().orEmpty()
+                if (uri.scheme != "https" || !(host == "yoomoney.ru" || host.endsWith(".yoomoney.ru") ||
+                    host == "yookassa.ru" || host.endsWith(".yookassa.ru")) || uri.userInfo != null) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                    return@LaunchedEffect
+                }
+                runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                    .onFailure { com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure() }
+                return@LaunchedEffect
+            }
             val confirmationIntent = runCatching {
                 Checkout.createConfirmationIntent(
                     activity,
@@ -708,8 +756,13 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                     BuildConfig.YOOKASSA_CLIENT_KEY,
                     BuildConfig.YOOKASSA_SHOP_ID,
                 )
-            }.getOrNull() ?: return@LaunchedEffect
-            confirmationLauncher.launch(confirmationIntent)
+            }.getOrNull()
+            if (confirmationIntent == null) {
+                com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                return@LaunchedEffect
+            }
+            runCatching { confirmationLauncher.launch(confirmationIntent) }
+                .onFailure { com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure() }
         }
         var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
         var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
@@ -842,6 +895,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
         Box(modifier = Modifier.fillMaxSize()) {
             SoundoAnimatedAuroraBackground(
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
+                paused = playerPresentation == PlayerPresentationState.EXPANDED,
                 modifier = Modifier.fillMaxSize(),
             )
             Scaffold(
@@ -897,13 +951,7 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
             ) { padding ->
                 val isDownloadActive = remember { derivedStateOf { selectedTab == AppTab.Download } }
                 val isLibraryActive = remember { derivedStateOf { selectedTab == AppTab.Library } }
-                val tabCompositingStrategy = if (BuildConfig.BUILD_TYPE == "benchmark") {
-                    // Experiment: avoid an offscreen buffer per fading tab and measure the
-                    // transition cost on the isolated benchmark variant only.
-                    CompositingStrategy.ModulateAlpha
-                } else {
-                    CompositingStrategy.Auto
-                }
+                val tabCompositingStrategy = CompositingStrategy.ModulateAlpha
                 val openSettings = remember { { showSettings = true } }
                 val openPro = remember { { showProDialog = true } }
                 val openPlayer = remember { { playerPresentation = PlayerPresentationState.EXPANDED } }
@@ -1091,6 +1139,56 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
 
         }
 
+        val startProCheckout: () -> Unit = {
+            com.gxbriel.soundo.pro.ProEntitlementRepository.checkoutDiagnostic("checkout_requested")
+            proScope.launch {
+                val activity = context as? Activity
+                if (activity == null) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                    return@launch
+                }
+                val session = withContext(Dispatchers.IO) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.preparePurchase(context)
+                } ?: return@launch
+                proOrder = session.order
+                recoveryCode = session.recoveryCode
+                if (session.existingResult?.status == "pending") {
+                    session.existingResult.confirmationUrl?.let { confirmationRequest = session.existingResult }
+                    return@launch
+                }
+                if (!com.gxbriel.soundo.pro.ProEntitlementRepository.usesSmartPaymentFor(
+                        serverCheckoutFlow = session.existingResult?.checkoutFlow,
+                    )
+                ) {
+                    val params = com.gxbriel.soundo.pro.ProEntitlementRepository.buildPaymentParameters(
+                        title = context.getString(R.string.pro_title),
+                        subtitle = context.getString(R.string.pro_one_time_caption),
+                    )
+                    runCatching { tokenizationLauncher.launch(Checkout.createTokenizeIntent(activity, params)) }
+                        .onFailure { com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure() }
+                    return@launch
+                }
+                val payment = try {
+                    withContext(Dispatchers.IO) {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.submitSmartPayment(context, session.order)
+                    }
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.checkoutFailureDiagnostic(error)
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                    showProDialog = true
+                    null
+                }
+                if (payment?.confirmationUrl != null) confirmationRequest = payment
+                else if (payment?.status == "succeeded") {
+                    withContext(Dispatchers.IO) {
+                        com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(context)
+                    }
+                }
+            }
+        }
+
         if (showProDialog) {
             com.gxbriel.soundo.ui.components.SoundoProDialog(
                 status = proStatus,
@@ -1104,29 +1202,34 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                         if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) confirmationRequest = result
                     }
                 },
-                onBuyClick = {
+                onRetryPaymentClick = {
+                    com.gxbriel.soundo.pro.ProEntitlementRepository.checkoutDiagnostic("retry_clicked")
                     proScope.launch {
-                        val activity = context as? Activity ?: return@launch
-                        val session = withContext(Dispatchers.IO) {
-                            com.gxbriel.soundo.pro.ProEntitlementRepository.preparePurchase(context)
-                        } ?: return@launch
-                        proOrder = session.order
-                        recoveryCode = session.recoveryCode
-                        if (session.existingResult?.status == "pending") {
-                            session.existingResult.confirmationUrl?.let { confirmationRequest = session.existingResult }
-                            return@launch
+                        lastConfirmationUrl = null
+                        val result = try {
+                            withContext(Dispatchers.IO) {
+                                com.gxbriel.soundo.pro.ProEntitlementRepository.refreshPending(
+                                    context,
+                                    retryUncertainPayment = true,
+                                )
+                            }
+                        } catch (error: kotlinx.coroutines.CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            if (BuildConfig.DEBUG) {
+                                android.util.Log.w("SounDoCheckout", "retry failed: ${error.javaClass.simpleName}")
+                            }
+                            com.gxbriel.soundo.pro.ProEntitlementRepository.reportCheckoutFailure()
+                            null
                         }
-                        val params = PaymentParameters(
-                            amount = Amount(BigDecimal("99.00"), Currency.getInstance("RUB")),
-                            title = context.getString(R.string.pro_title),
-                            subtitle = context.getString(R.string.pro_one_time_caption),
-                            clientApplicationKey = BuildConfig.YOOKASSA_CLIENT_KEY,
-                            shopId = BuildConfig.YOOKASSA_SHOP_ID,
-                            savePaymentMethod = SavePaymentMethod.OFF,
-                        )
-                        tokenizationLauncher.launch(Checkout.createTokenizeIntent(activity, params))
+                        if (com.gxbriel.soundo.pro.canStartNewTokenization(result?.status)) {
+                            startProCheckout()
+                        } else if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
+                            confirmationRequest = result
+                        }
                     }
                 },
+                onBuyClick = startProCheckout,
                 onRestoreClick = { code ->
                     proScope.launch {
                         val result = withContext(Dispatchers.IO) {
@@ -1167,7 +1270,6 @@ private object DownloadScreenState {
     var downloadedResult by mutableStateOf<DownloadResult?>(null)
     var error by mutableStateOf<String?>(null)
     var quickQueueIds by mutableStateOf(setOf<String>())
-    var quickDownloadedIds by mutableStateOf(setOf<String>())
     var activeSingleDownloadKeys by mutableStateOf(setOf<String>())
     var completedSingleDownloads by mutableStateOf<Map<String, DownloadResult>>(emptyMap())
     var pendingSharedUrl by mutableStateOf<String?>(null)
@@ -1204,16 +1306,11 @@ private object DownloadScreenState {
     }
 
     fun forgetDeletedTrack(trackUri: String) {
-        val removedKeys = completedSingleDownloads
-            .filterValues { it.uri.toString() == trackUri }
-            .keys
         completedSingleDownloads = CompletedSingleDownloadCache.withoutIdentity(completedSingleDownloads, trackUri) { it.uri.toString() }
-        quickDownloadedIds = quickDownloadedIds - removedKeys
     }
 
     fun clearCompletedSingleDownloads() {
         completedSingleDownloads = emptyMap()
-        quickDownloadedIds = emptySet()
     }
 
     fun quickDownloadKeys(result: TrackSearchResult): Set<String> =
@@ -1250,14 +1347,13 @@ private fun DownloadScreen(
     var searchResults by DownloadScreenState::searchResults
     var selectedFormat by DownloadScreenState::selectedFormat
     val progressFlow = remember { DownloadScreenState.progress }
-    val progress by progressFlow.collectAsTabActiveState(DownloadProgress())
+    val progressState = progressFlow.collectAsTabActiveState(DownloadProgress())
     var isResolving by DownloadScreenState::isResolving
     var isDownloading by DownloadScreenState::isDownloading
     var isPaused by DownloadScreenState::isPaused
     var downloadedResult by DownloadScreenState::downloadedResult
     var error by DownloadScreenState::error
     var quickQueueIds by DownloadScreenState::quickQueueIds
-    var quickDownloadedIds by DownloadScreenState::quickDownloadedIds
     val favoritesFlow = remember(context) { LibraryRepository.observeFavoriteTrackIds(context) }
     val dismissedTipFlow = remember(context) { SettingsRepository.dismissedNetworkTip(context) }
     val dismissedTipProfileFlow = remember(context) { SettingsRepository.dismissedNetworkTipProfileId(context) }
@@ -1355,7 +1451,6 @@ private fun DownloadScreen(
                         onProgress = { update -> DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id) },
                     )
                     DownloadScreenState.rememberCompletedSingleDownload(initialKeys + keys, result)
-                    if (isQuick) quickDownloadedIds = quickDownloadedIds + initialKeys
                     if (metadata?.id == meta.id) downloadedResult = result
                     LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                     if (duplicate == null) {
@@ -1504,6 +1599,7 @@ private fun DownloadScreen(
         metadata != null ||
         playlistQueue != null ||
         error != null
+    var playlistExpanded by remember(playlistQueue?.sourceUrl) { mutableStateOf(false) }
 
     val resetSearchToIdle: () -> Unit = {
         DownloadScreenState.resolveJob?.cancel()
@@ -1565,9 +1661,12 @@ private fun DownloadScreen(
         val dockedTop = SoundoSpacing.headerTopGap + 60.dp
         // Keep the hero anchor locked while the IME is open, while still
         // adapting to non-IME height changes.
-        val imeBottomPx = WindowInsets.ime.getBottom(density)
+        val imeInsets = WindowInsets.ime
+        val isImeClosed by remember(density) {
+            derivedStateOf { imeInsets.getBottom(density) == 0 }
+        }
         var stableViewportHeight by remember(maxWidth) { mutableStateOf(maxHeight) }
-        if (imeBottomPx == 0 && maxHeight != stableViewportHeight && maxHeight >= stableViewportHeight * 0.85f) {
+        if (isImeClosed && maxHeight != stableViewportHeight && maxHeight >= stableViewportHeight * 0.85f) {
             stableViewportHeight = maxHeight
         }
         val viewportHeight = stableViewportHeight
@@ -1839,8 +1938,8 @@ private fun DownloadScreen(
                 val quickKeys = DownloadScreenState.quickDownloadKeys(result)
                 SearchResultItem(
                     result = result,
-                    isDownloading = quickQueueIds.any(quickKeys::contains),
-                    isDownloaded = quickDownloadedIds.any(quickKeys::contains),
+                    isDownloading = quickKeys.any(quickQueueIds::contains),
+                    isDownloaded = DownloadScreenState.completedSingleDownload(quickKeys) != null,
                     onClick = {
                         scope.launch {
                             isResolving = true
@@ -1866,6 +1965,7 @@ private fun DownloadScreen(
                                     DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl),
                                 )
                             } catch (t: Throwable) {
+                                if (t is kotlinx.coroutines.CancellationException) throw t
                                 error = t.userMessage(context, R.string.metadata_error_fallback)
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Resolve search item failed: ${t.message}", t)
@@ -1875,7 +1975,7 @@ private fun DownloadScreen(
                         }
                     },
                     onDownloadClick = {
-                        if (quickQueueIds.any(quickKeys::contains) || quickDownloadedIds.any(quickKeys::contains) || isDownloading) return@SearchResultItem
+                        if (quickKeys.any(quickQueueIds::contains) || DownloadScreenState.completedSingleDownload(quickKeys) != null || isDownloading) return@SearchResultItem
                         scope.launch {
                             if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
                                     type = PermissionDownloadActionType.QUICK_TRACK,
@@ -1916,7 +2016,6 @@ private fun DownloadScreen(
                                     DownloadScreenState.rememberCompletedSingleDownload(initialKeys + downloadKeys, duplicate)
                                     if (metadata?.id == meta.id) downloadedResult = duplicate
                                     LibraryRepository.rememberSavedAudioAsync(context, duplicate, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
-                                    quickDownloadedIds = quickDownloadedIds + quickKeys
                                     android.widget.Toast.makeText(context, context.getString(R.string.download_already_saved, duplicate.displayName), android.widget.Toast.LENGTH_SHORT).show()
                                     return@launch
                                 }
@@ -1935,10 +2034,10 @@ private fun DownloadScreen(
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
                                 activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                                 SoundoHaptics.success(view)
-                                quickDownloadedIds = quickDownloadedIds + quickKeys
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_saved_file, res.displayName), android.widget.Toast.LENGTH_SHORT).show()
                             } catch (t: Throwable) {
-                                if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
+                                if (t is kotlinx.coroutines.CancellationException) throw t
+                                SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Quick download search item failed: ${t.message}", t)
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_failed_detail, t.userMessage(context)), android.widget.Toast.LENGTH_SHORT).show()
                             } finally {
@@ -1955,9 +2054,11 @@ private fun DownloadScreen(
                 PlaylistPreviewCard(
                     queue = queue,
                     items = playlistItems,
+                    isExpanded = playlistExpanded,
+                    onToggleExpanded = { playlistExpanded = !playlistExpanded },
                     isDownloading = isDownloading,
                     isPaused = isPaused,
-                    progress = progress,
+                    progressProvider = { progressState.value },
                     onDownload = {
                         scope.launch {
                             val playlistUrl = queue.sourceUrl ?: return@launch
@@ -1984,6 +2085,7 @@ private fun DownloadScreen(
                                 )
                                 AppLogger.i("UI", "PLAYLIST_UI_COMPLETE saved=${result.succeeded} failed=${result.failed}")
                             } catch (t: Throwable) {
+                                if (t is kotlinx.coroutines.CancellationException) throw t
                                 error = t.userMessage(context, R.string.download_track_error_fallback)
                                 AppLogger.e("UI", "Playlist download failed: ${t.message}", t)
                             } finally {
@@ -2037,6 +2139,27 @@ private fun DownloadScreen(
                     },
                 )
             }
+            if (playlistExpanded) {
+                items(
+                    count = playlistItems.size,
+                    key = { index -> "playlist-track:${queue.sourceUrl}:${playlistItems[index].position}" },
+                    contentType = { "playlist-track" },
+                ) { index ->
+                    val item = playlistItems[index]
+                    val active = isDownloading && item.downloadState == TrackQueueState.DOWNLOADING
+                    PlaylistTrackRow(
+                        item = item,
+                        isActive = active,
+                        currentPercent = if (active) progressState.value.percent else null,
+                        modifier = Modifier.padding(horizontal = SoundoSpacing.xl),
+                    )
+                }
+                item(key = "playlist-collapse:${queue.sourceUrl}") {
+                    TextButton(onClick = { playlistExpanded = false }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.collapse_list), color = SoundoColors.primary)
+                    }
+                }
+            }
         }
         metadata?.let { meta ->
             item {
@@ -2049,7 +2172,7 @@ private fun DownloadScreen(
                     selectedFormatIndex = selectedFormat.coerceIn(0, meta.formats.lastIndex.coerceAtLeast(0)),
                     onFormatSelect = { selectedFormat = it },
                     isDownloading = isThisMetadataDownloading,
-                    downloadProgress = progress,
+                    downloadProgress = progressState.value,
                     downloadedResult = downloadedResult,
                     onDismiss = { metadata = null },
                     onDownload = {
@@ -2093,6 +2216,7 @@ private fun DownloadScreen(
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
                                 activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                             } catch (t: Throwable) {
+                                if (t is kotlinx.coroutines.CancellationException) throw t
                                 error = t.userMessage(context, R.string.download_track_error_fallback)
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Download failed: ${t.message}", t)
@@ -2264,7 +2388,7 @@ private fun SearchResultItem(
                     )
                     if (result.durationMs != null && result.durationMs > 0) {
                         Text(
-                            text = "В·",
+                            text = "\u00B7",
                             style = SoundoTypography.caption,
                             color = SoundoColors.textMuted,
                         )
@@ -2315,49 +2439,46 @@ private fun SearchResultItem(
 private fun PlaylistPreviewCard(
     queue: PlaylistQueue,
     items: List<TrackQueueItem>,
+    isExpanded: Boolean,
+    onToggleExpanded: () -> Unit,
     isDownloading: Boolean,
     isPaused: Boolean,
-    progress: DownloadProgress,
+    progressProvider: () -> DownloadProgress,
     onDownload: () -> Unit,
     onPauseResume: () -> Unit,
     onSkip: () -> Unit,
     onCancel: () -> Unit,
     onRetryFailed: () -> Unit,
 ) {
-    var isExpanded by remember { mutableStateOf(false) }
+    val progress = progressProvider()
     val totalTracks = queue.trackCount.coerceAtLeast(items.size).coerceAtLeast(1)
-    val completedCount = items.count { it.downloadState == TrackQueueState.COMPLETED }
-    val skippedCount = items.count {
+    val completedCount = remember(items) { items.count { it.downloadState == TrackQueueState.COMPLETED } }
+    val skippedCount = remember(items) { items.count {
         it.downloadState == TrackQueueState.SKIPPED || it.downloadState == TrackQueueState.SKIPPED_EXISTS
-    }
-    val failedCount = items.count { it.downloadState == TrackQueueState.FAILED }
-    val pendingCount = items.count {
+    } }
+    val failedCount = remember(items) { items.count { it.downloadState == TrackQueueState.FAILED } }
+    val pendingCount = remember(items) { items.count {
         it.downloadState != TrackQueueState.COMPLETED &&
             it.downloadState != TrackQueueState.SKIPPED &&
             it.downloadState != TrackQueueState.SKIPPED_EXISTS
-    }
+    } }
     val doneCount = completedCount + skippedCount
     val remainingCount = (totalTracks - doneCount - failedCount).coerceAtLeast(0)
-    val isComplete = !isDownloading && doneCount > 0 && doneCount + failedCount >= totalTracks
+    val isFinished = !isDownloading && doneCount + failedCount >= totalTracks
+    val isComplete = isFinished && failedCount == 0
 
-    val activeItem = items.firstOrNull { it.downloadState == TrackQueueState.DOWNLOADING }
-        ?: items.firstOrNull { progress.trackId != null && (it.url == progress.trackId || it.metadata?.id == progress.trackId) }
-        ?: items.firstOrNull { it.downloadState == TrackQueueState.WAITING || it.downloadState == TrackQueueState.PREFETCHING }
+    val activeItem = remember(items, progress.trackId) {
+        items.firstOrNull { it.downloadState == TrackQueueState.DOWNLOADING }
+            ?: items.firstOrNull { progress.trackId != null && (it.url == progress.trackId || it.metadata?.id == progress.trackId) }
+            ?: items.firstOrNull { it.downloadState == TrackQueueState.WAITING || it.downloadState == TrackQueueState.PREFETCHING }
+    }
 
-    val currentTrackPercent = progress.percent ?: 0
+    val hasKnownTrackPercent = (progress.percent ?: -1) >= 0
+    val currentTrackPercent = (progress.percent ?: 0).coerceIn(0, 100)
     val overallFraction = ((doneCount.toFloat() + (if (isDownloading) (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f) else 0f)) / totalTracks.toFloat()).coerceIn(0f, 1f)
     val overallPercent = (overallFraction * 100).toInt().coerceIn(0, 100)
 
-    val animatedOverallProgress by animateFloatAsState(
-        targetValue = overallFraction,
-        animationSpec = tween(durationMillis = 350, easing = LinearEasing),
-        label = "overallPlaylistProgress",
-    )
-    val animatedTrackProgress by animateFloatAsState(
-        targetValue = (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 200, easing = LinearEasing),
-        label = "currentTrackProgress",
-    )
+    val trackFraction = (currentTrackPercent.toFloat() / 100f).coerceIn(0f, 1f)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -2454,6 +2575,7 @@ private fun PlaylistPreviewCard(
                         Text(
                             text = when {
                                 isComplete -> stringResource(R.string.playlist_downloaded)
+                                isFinished -> stringResource(R.string.playlist_stat_errors, failedCount)
                                 isDownloading && isPaused -> stringResource(R.string.playlist_download_pause)
                                 isDownloading -> stringResource(R.string.playlist_downloading)
                                 else -> stringResource(R.string.playlist_ready)
@@ -2469,7 +2591,7 @@ private fun PlaylistPreviewCard(
                     }
 
                     LinearProgressIndicator(
-                        progress = { animatedOverallProgress },
+                        progress = { overallFraction },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
@@ -2479,18 +2601,18 @@ private fun PlaylistPreviewCard(
                     )
 
                     // Stats summary details
-                    val statsSummary = if (isComplete) {
+                    val statsSummary = if (isFinished) {
                         buildList {
                             if (completedCount > 0) add(stringResource(R.string.playlist_stat_downloaded, completedCount))
                             if (skippedCount > 0) add(stringResource(R.string.playlist_stat_existing, skippedCount))
                             if (failedCount > 0) add(stringResource(R.string.playlist_stat_failed, failedCount))
-                        }.joinToString(" В· ")
+                        }.joinToString(" \u00B7 ")
                     } else {
                         val parts = mutableListOf<String>()
                         parts.add(stringResource(R.string.playlist_stat_done, doneCount, totalTracks))
                         if (remainingCount > 0 && isDownloading) parts.add(stringResource(R.string.playlist_stat_remaining, remainingCount))
                         if (failedCount > 0) parts.add(stringResource(R.string.playlist_stat_errors, failedCount))
-                        parts.joinToString(" В· ")
+                        parts.joinToString(" \u00B7 ")
                     }
 
                     Text(
@@ -2532,11 +2654,13 @@ private fun PlaylistPreviewCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(
-                                text = "$currentTrackPercent%",
-                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
-                                color = SoundoColors.primary,
-                            )
+                            if (hasKnownTrackPercent) {
+                                Text(
+                                    text = "$currentTrackPercent%",
+                                    style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
+                                    color = SoundoColors.primary,
+                                )
+                            }
                         }
 
                         activeItem.artist?.takeIf { it.isNotBlank() }?.let { artist ->
@@ -2549,15 +2673,26 @@ private fun PlaylistPreviewCard(
                             )
                         }
 
-                        LinearProgressIndicator(
-                            progress = { animatedTrackProgress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp)),
-                            color = SoundoColors.primary,
-                            trackColor = SoundoColors.surfaceElevated,
-                        )
+                        if (hasKnownTrackPercent) {
+                            LinearProgressIndicator(
+                                progress = { trackFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = SoundoColors.primary,
+                                trackColor = SoundoColors.surfaceElevated,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = SoundoColors.primary,
+                                trackColor = SoundoColors.surfaceElevated,
+                            )
+                        }
 
                         // Live metrics (bytes, speed, ETA)
                         val speedText = progress.speedBytesPerSec?.takeIf { it > 0L }?.let { stringResource(R.string.transfer_speed, formatBytes(it)) }
@@ -2570,7 +2705,7 @@ private fun PlaylistPreviewCard(
                         val statusText = if (isPaused) stringResource(R.string.download_paused) else stringResource(R.string.download_streaming)
 
                         val liveMetrics = listOfNotNull(sizeText, speedText, etaText, if (sizeText == null && speedText == null) statusText else null)
-                            .joinToString("  В·  ")
+                            .joinToString("  \u00B7  ")
 
                         if (liveMetrics.isNotBlank()) {
                             Text(
@@ -2585,7 +2720,7 @@ private fun PlaylistPreviewCard(
 
             // в”Ђв”Ђ Controls: Download / Pause / Resume / Skip / Cancel / Retry в”Ђв”Ђ
             if (!isDownloading) {
-                if (isComplete) {
+                if (isFinished) {
                     if (failedCount > 0) {
                         SoundoPrimaryButton(
                             text = stringResource(R.string.playlist_retry_failed, failedCount),
@@ -2621,92 +2756,76 @@ private fun PlaylistPreviewCard(
                 ) {
                     Button(
                         onClick = onPauseResume,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(if (isPaused) 1.15f else 0.9f),
                         shape = RoundedCornerShape(SoundoRadius.small),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isPaused) SoundoColors.primary else SoundoColors.surfaceElevated,
                             contentColor = if (isPaused) Color.White else SoundoColors.textPrimary,
                         ),
-                        contentPadding = PaddingValues(horizontal = SoundoSpacing.s, vertical = SoundoSpacing.xs),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = SoundoSpacing.xs),
                     ) {
                         Icon(
                             imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = if (isPaused) stringResource(R.string.resume) else stringResource(R.string.pause),
-                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
                     OutlinedButton(
                         onClick = onSkip,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.15f),
                         shape = RoundedCornerShape(SoundoRadius.small),
-                        contentPadding = PaddingValues(horizontal = SoundoSpacing.s, vertical = SoundoSpacing.xs),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = SoundoSpacing.xs),
                     ) {
-                        Icon(Icons.Rounded.SkipNext, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Rounded.SkipNext, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text(
                             text = stringResource(R.string.skip),
-                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
                     TextButton(
                         onClick = onCancel,
-                        contentPadding = PaddingValues(horizontal = SoundoSpacing.s, vertical = SoundoSpacing.xs),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = SoundoSpacing.xs),
                     ) {
                         Text(
                             text = stringResource(R.string.cancel),
-                            style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
                             color = SoundoColors.error,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
             }
 
             // в”Ђв”Ђ Track List Collapsible в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-            val collapsedLimit = if (isDownloading) 4 else 3
-            val displayItems = if (isExpanded) items else items.take(collapsedLimit)
+            val displayItems = if (isExpanded) emptyList() else items.take(if (isDownloading) 4 else 3)
             Column(verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs)) {
-                if (isExpanded && items.size > collapsedLimit) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp),
-                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
-                    ) {
-                        items(
-                            items = displayItems,
-                            key = { item -> item.url },
-                        ) { item ->
-                            val isActiveTrack = isDownloading && (item.url == activeItem?.url || item.metadata?.id == activeItem?.metadata?.id)
-                            PlaylistTrackRow(
-                                item = item,
-                                isActive = isActiveTrack,
-                                currentPercent = if (isActiveTrack) currentTrackPercent else null,
-                            )
-                        }
-                    }
-                } else {
-                    displayItems.forEach { item ->
-                        val isActiveTrack = isDownloading && (item.url == activeItem?.url || item.metadata?.id == activeItem?.metadata?.id)
-                        PlaylistTrackRow(
-                            item = item,
-                            isActive = isActiveTrack,
-                            currentPercent = if (isActiveTrack) currentTrackPercent else null,
-                        )
-                    }
+                displayItems.forEach { item ->
+                    val isActiveTrack = isDownloading && item.downloadState == TrackQueueState.DOWNLOADING
+                    PlaylistTrackRow(
+                        item = item,
+                        isActive = isActiveTrack,
+                        currentPercent = if (isActiveTrack && hasKnownTrackPercent) currentTrackPercent else null,
+                    )
                 }
                 val hiddenCount = items.size - displayItems.size
                 if (items.size > 3) {
                     TextButton(
-                        onClick = { isExpanded = !isExpanded },
+                        onClick = onToggleExpanded,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
@@ -2922,10 +3041,11 @@ private fun LibraryScreen(
         )
     }
     val deviceAudioPrefs = remember(context) { context.getSharedPreferences("device_audio_index", Context.MODE_PRIVATE) }
-    var deviceAudioEnabled by remember(context) { mutableStateOf(deviceAudioPrefs.getBoolean("enabled", false)) }
+    var deviceAudioEnabled by remember(context) { mutableStateOf(deviceAudioPrefs.getBoolean("enabled", true)) }
     var deviceAudioItems by remember(context) { mutableStateOf<List<DeviceAudioEntity>>(emptyList()) }
     var deviceAudioCount by remember(context) { mutableIntStateOf(0) }
     var deviceAudioScanTrigger by remember { mutableIntStateOf(0) }
+    var deviceAudioRevision by remember { mutableIntStateOf(0) }
     var isDeviceAudioScanning by remember { mutableStateOf(false) }
     var isLoadingMoreDeviceAudio by remember { mutableStateOf(false) }
     var deviceAudioError by remember { mutableStateOf<String?>(null) }
@@ -2960,28 +3080,67 @@ private fun LibraryScreen(
         onRequestAudioAccess()
     }
 
-    LaunchedEffect(deviceAudioEnabled, audioAccessGranted, permissionRefresh, deviceAudioScanTrigger) {
-        if (!deviceAudioEnabled || !audioAccessGranted) return@LaunchedEffect
-        val cached = withContext(Dispatchers.IO) {
-            LocalAudioIndexRepository.getCount(context) to LocalAudioIndexRepository.getPage(context, 250, 0)
+    DisposableEffect(context, deviceAudioEnabled, audioAccessGranted) {
+        if (!deviceAudioEnabled || !audioAccessGranted) {
+            onDispose { }
+        } else {
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            val refresh = Runnable { deviceAudioScanTrigger++ }
+            val observer = object : android.database.ContentObserver(handler) {
+                override fun onChange(selfChange: Boolean) {
+                    handler.removeCallbacks(refresh)
+                    handler.postDelayed(refresh, 750L)
+                }
+            }
+            val registered = try {
+                context.contentResolver.registerContentObserver(
+                    android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer,
+                )
+                true
+            } catch (_: SecurityException) {
+                false
+            }
+            onDispose {
+                handler.removeCallbacks(refresh)
+                if (registered) context.contentResolver.unregisterContentObserver(observer)
+            }
         }
-        deviceAudioCount = cached.first
-        deviceAudioItems = cached.second
-        if (deviceAudioScanTrigger > 0) {
-            isDeviceAudioScanning = true
+    }
+
+    LaunchedEffect(deviceAudioEnabled, audioAccessGranted, permissionRefresh, deviceAudioScanTrigger) {
+        if (!deviceAudioEnabled || !audioAccessGranted) {
+            deviceAudioItems = emptyList()
+            deviceAudioCount = 0
+            isDeviceAudioScanning = false
+            return@LaunchedEffect
+        }
+        isDeviceAudioScanning = true
+        try {
             val result = withContext(Dispatchers.IO) {
                 LocalAudioIndexRepository.scanAndStore(context)
             }
             deviceAudioError = result.failureReason
             if (result.isComplete) {
-                deviceAudioCount = result.indexedCount
-                deviceAudioItems = withContext(Dispatchers.IO) {
-                    LocalAudioIndexRepository.getPage(context, 250, 0)
-                }
+                deviceAudioRevision++
             }
-            deviceAudioScanTrigger = 0
+        } finally {
             isDeviceAudioScanning = false
         }
+    }
+
+    LaunchedEffect(deviceAudioEnabled, audioAccessGranted, deviceAudioRevision, query, sortOrder) {
+        if (!deviceAudioEnabled || !audioAccessGranted) return@LaunchedEffect
+        val search = query.takeIf { it.isNotBlank() }
+        if (search != null) kotlinx.coroutines.delay(200)
+        val result = withContext(Dispatchers.IO) {
+            LocalAudioIndexRepository.getCount(context) to if (search == null) {
+                LocalAudioIndexRepository.getSortedPage(context, sortOrder.name, 250, 0)
+            } else {
+                LocalAudioIndexRepository.getMatching(context, search)
+            }
+        }
+        deviceAudioCount = result.first
+        deviceAudioItems = result.second
     }
 
     val deviceTrackModels by androidx.compose.runtime.produceState(
@@ -3028,59 +3187,37 @@ private fun LibraryScreen(
         playlistTracks = LibraryRepository.playlistTracks(context, playlist.id)
     }
 
-    val initiallyFilteredTracks = remember(libraryTrackModels, query, tab, sortOrder) {
+    val smallProjection = remember(libraryTrackModels, query, tab, sortOrder) {
         if (tab == LibraryTab.Tracks && libraryTrackModels.size <= 30) {
-            filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
+            val tracks = filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
+            projectLibraryTracks(tracks)
         } else {
-            emptyList()
+            null
         }
     }
-    val filteredTracks by androidx.compose.runtime.produceState(
-        initialValue = initiallyFilteredTracks,
+    val backgroundProjection by androidx.compose.runtime.produceState(
+        initialValue = LibraryTrackProjection(emptyList(), emptyList()),
         libraryTrackModels,
         query,
         tab,
         sortOrder,
     ) {
-        if (tab != LibraryTab.Tracks) {
-            value = emptyList()
-            return@produceState
-        }
-        if (libraryTrackModels.size <= 30) {
-            value = initiallyFilteredTracks
-            return@produceState
-        }
+        if (tab != LibraryTab.Tracks || smallProjection != null) return@produceState
         value = withContext(Dispatchers.Default) {
             trace("SounDo:LibraryFilterSort") {
-                filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
+                val tracks = filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
+                projectLibraryTracks(tracks)
             }
         }
     }
-
-    val initiallyPlayableTracks = remember(filteredTracks, tab) {
-        if (tab == LibraryTab.Tracks && filteredTracks.size <= 30) {
-            filteredTracks.map { it.toPlayableTrack() }
-        } else {
-            emptyList()
-        }
+    // Keep the visible rows and playback queue from the same published generation.
+    val projection = if (tab != LibraryTab.Tracks) {
+        LibraryTrackProjection(emptyList(), emptyList())
+    } else {
+        smallProjection ?: backgroundProjection
     }
-    val playableTracks by androidx.compose.runtime.produceState(
-        initialValue = initiallyPlayableTracks,
-        filteredTracks,
-        tab,
-    ) {
-        if (tab != LibraryTab.Tracks) {
-            value = emptyList()
-            return@produceState
-        }
-        if (filteredTracks.size <= 30) {
-            value = initiallyPlayableTracks
-            return@produceState
-        }
-        value = withContext(Dispatchers.Default) {
-            filteredTracks.map { it.toPlayableTrack() }
-        }
-    }
+    val filteredTracks = projection.tracks
+    val playableTracks = projection.playable
 
     val favoritesTitle = stringResource(R.string.favorites_title)
     val favoritesPlaylist = remember(favoriteIds.size, favoritesTitle) {
@@ -3152,6 +3289,38 @@ private fun LibraryScreen(
 
     val playableTracksRef = rememberUpdatedState(playableTracks)
 
+    fun withCompleteLibraryQueue(action: (List<PlayableTrack>) -> Unit) {
+        if (tab != LibraryTab.Tracks || selectedPlaylist != null || selectedArtistName != null ||
+            librarySource == LibrarySource.Downloads ||
+            !audioAccessGranted || query.isNotBlank() || deviceAudioItems.size >= deviceAudioCount
+        ) {
+            action(playableTracksRef.value)
+            return
+        }
+        val downloads = trackModels.filter { it.origin != TrackOrigin.DEVICE_AUDIO }
+        val source = librarySource
+        val sort = sortOrder
+        scope.launch {
+            val queue = withContext(Dispatchers.IO) {
+                val devices = LocalAudioIndexRepository.getMatching(context, "")
+                val byUri = downloads.associateBy { it.fileUri }
+                val byKey = downloads.mapNotNull { track -> track.storageKey?.let { it to track } }.toMap()
+                val models = devices.map { device ->
+                    val model = device.toTrackUiModel()
+                    byUri[device.contentUri] ?: model.mediaStoreAliasUri?.let(byUri::get)
+                        ?: model.storageKey?.let(byKey::get) ?: model
+                }
+                val combined = if (source == LibrarySource.All) {
+                    val uris = downloads.mapTo(HashSet()) { it.fileUri }
+                    val keys = downloads.mapNotNullTo(HashSet()) { it.storageKey }
+                    downloads + models.filterNot { it.fileUri in uris || it.storageKey?.let(keys::contains) == true }
+                } else models
+                filterAndSortLibraryTracks(combined, "", sort).map { it.toPlayableTrack() }
+            }
+            action(queue)
+        }
+    }
+
     val onLongPressTrackAction: (TrackUiModel) -> Unit = remember {
         { track ->
             selectedTrackIds = if (selectedTrackIds.contains(track.id)) {
@@ -3180,9 +3349,10 @@ private fun LibraryScreen(
                         selectedTrackIds = selectedTrackIds - ids
                         scope.launch {
                             ids.forEach { id ->
-                                LibraryRepository.deleteDownloadedTrack(context, id)
-                                DownloadScreenState.forgetDeletedTrack(id)
-                                PlayerRepository.forgetUnavailableTrack(Uri.parse(id))
+                                LibraryRepository.deleteDownloadedTrack(context, id)?.let { uri ->
+                                    DownloadScreenState.forgetDeletedTrack(uri.toString())
+                                    PlayerRepository.forgetUnavailableTrack(uri)
+                                }
                             }
                         }
                     },
@@ -3204,15 +3374,16 @@ private fun LibraryScreen(
                 PlayerRepository.playQueue(context, playlistTracks.map { it.toPlayableTrack() }, shuffle = shuffle)
                 onOpenPlayer()
             },
-            onPlayTrack = { track ->
-                PlayerRepository.playTrack(context, track.toPlayableTrack(), playlistTracks.map { it.toPlayableTrack() })
+            onPlayTrack = { index ->
+                PlayerRepository.playQueueItemAt(context, playlistTracks.map { it.toPlayableTrack() }, index)
             },
-            onRemoveTrack = { track ->
+            onRemoveTrack = { index ->
+                val track = playlistTracks.getOrNull(index) ?: return@PlaylistDetailScreen
                 scope.launch {
                     if (pl.id == FAVORITES_PLAYLIST_ID) {
                         LibraryRepository.toggleFavorite(context, track.id)
                     } else {
-                        LibraryRepository.removeTrackFromPlaylist(context, pl.id, track.id)
+                        LibraryRepository.removePlaylistOccurrence(context, pl.id, track.id, index)
                     }
                     playlistTracks = LibraryRepository.playlistTracks(context, pl.id)
                 }
@@ -3344,9 +3515,10 @@ private fun LibraryScreen(
                             val toDelete = track
                             trackToDelete = null
                             scope.launch {
-                                LibraryRepository.deleteDownloadedTrack(context, toDelete.id)
-                                DownloadScreenState.forgetDeletedTrack(toDelete.id)
-                                PlayerRepository.forgetUnavailableTrack(Uri.parse(toDelete.fileUri))
+                                LibraryRepository.deleteDownloadedTrack(context, toDelete.id)?.let { uri ->
+                                    DownloadScreenState.forgetDeletedTrack(uri.toString())
+                                    PlayerRepository.forgetUnavailableTrack(uri)
+                                }
                             }
                         },
                     ) { Text(stringResource(R.string.delete)) }
@@ -3363,8 +3535,7 @@ private fun LibraryScreen(
         selectedTrackIds = emptySet()
     }
 
-    val onPlayTrackAction: (TrackUiModel) -> Unit = remember(context, playableTracksRef) {
-        { track ->
+    val onPlayTrackAction: (TrackUiModel) -> Unit = { track ->
             if (selectedTrackIds.isNotEmpty()) {
                 selectedTrackIds = if (selectedTrackIds.contains(track.id)) {
                     selectedTrackIds - track.id
@@ -3375,10 +3546,11 @@ private fun LibraryScreen(
                 if (PlayerRepository.currentTrackState.value.trackId == track.id) {
                     PlayerRepository.playPause()
                 } else {
-                    PlayerRepository.playTrack(context, track.toPlayableTrack(), playableTracksRef.value)
+                    withCompleteLibraryQueue { queue ->
+                        PlayerRepository.playTrack(context, track.toPlayableTrack(), queue)
+                    }
                 }
             }
-        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -3553,7 +3725,9 @@ private fun LibraryScreen(
                                     if (filteredTracks.isNotEmpty()) {
                                         Surface(
                                             onClick = {
-                                                PlayerRepository.playQueue(context, playableTracksRef.value, shuffle = true)
+                                                withCompleteLibraryQueue { queue ->
+                                                    PlayerRepository.playQueue(context, queue, shuffle = true)
+                                                }
                                             },
                                             shape = RoundedCornerShape(50),
                                             color = SoundoColors.surfaceStrong,
@@ -3696,16 +3870,14 @@ private fun LibraryScreen(
                                     isSelected = isSelected,
                                     isSelectionMode = selectedTrackIds.isNotEmpty(),
                                     onPlay = onPlayTrackAction,
-                                    onLongPress = {
-                                        if (track.origin != TrackOrigin.DEVICE_AUDIO) onLongPressTrackAction(track)
-                                    },
+                                    onLongPress = if (track.origin != TrackOrigin.DEVICE_AUDIO) onLongPressTrackAction else null,
                                     onMenuClick = onMenuClickTrackAction,
                                 )
                             }
                         }
                         if (
-                            librarySource == LibrarySource.Device && audioAccessGranted &&
-                            deviceAudioItems.size < deviceAudioCount
+                            librarySource != LibrarySource.Downloads && audioAccessGranted &&
+                            query.isBlank() && deviceAudioItems.size < deviceAudioCount
                         ) {
                             item(key = "device_audio_load_more", contentType = "device_audio_load_more") {
                                 TextButton(
@@ -3714,11 +3886,21 @@ private fun LibraryScreen(
                                         if (isLoadingMoreDeviceAudio) return@TextButton
                                         scope.launch {
                                             isLoadingMoreDeviceAudio = true
-                                            val nextPage = withContext(Dispatchers.IO) {
-                                                LocalAudioIndexRepository.getPage(context, 250, deviceAudioItems.size)
+                                            val offset = deviceAudioItems.size
+                                            val sort = sortOrder
+                                            val revision = deviceAudioRevision
+                                            try {
+                                                val nextPage = withContext(Dispatchers.IO) {
+                                                    LocalAudioIndexRepository.getSortedPage(context, sort.name, 250, offset)
+                                                }
+                                                if (sortOrder == sort && deviceAudioRevision == revision &&
+                                                    query.isBlank() && deviceAudioItems.size == offset && audioAccessGranted
+                                                ) {
+                                                    deviceAudioItems = deviceAudioItems + nextPage
+                                                }
+                                            } finally {
+                                                isLoadingMoreDeviceAudio = false
                                             }
-                                            deviceAudioItems = deviceAudioItems + nextPage
-                                            isLoadingMoreDeviceAudio = false
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
@@ -3952,8 +4134,10 @@ private fun LibraryScreen(
                 leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
                 onClick = {
                     selectedTrackForMenu = null
-                    PlayerRepository.playTrack(context, track.toPlayableTrack(), playableTracksRef.value)
-                    onOpenPlayer()
+                    withCompleteLibraryQueue { queue ->
+                        PlayerRepository.playTrack(context, track.toPlayableTrack(), queue)
+                        onOpenPlayer()
+                    }
                 },
             )
             DropdownMenuItem(
@@ -4193,9 +4377,10 @@ private fun LibraryScreen(
                         val toDelete = track
                         trackToDelete = null
                         scope.launch {
-                            LibraryRepository.deleteDownloadedTrack(context, toDelete.id)
-                            DownloadScreenState.forgetDeletedTrack(toDelete.id)
-                            PlayerRepository.forgetUnavailableTrack(Uri.parse(toDelete.fileUri))
+                            LibraryRepository.deleteDownloadedTrack(context, toDelete.id)?.let { uri ->
+                                DownloadScreenState.forgetDeletedTrack(uri.toString())
+                                PlayerRepository.forgetUnavailableTrack(uri)
+                            }
                         }
                     },
                 ) { Text(stringResource(R.string.delete)) }
@@ -4206,6 +4391,8 @@ private fun LibraryScreen(
         )
     }
 }
+
+private val TrackRowShape = RoundedCornerShape(SoundoRadius.small)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -4262,9 +4449,9 @@ private fun LightweightTrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(SoundoRadius.small))
+            .clip(TrackRowShape)
             .background(if (isSelected) SoundoColors.surfaceElevated else SoundoColors.surface)
-            .then(if (isSelected) Modifier.border(1.5.dp, SoundoColors.primary.copy(alpha = 0.8f), RoundedCornerShape(SoundoRadius.small)) else Modifier)
+            .then(if (isSelected) Modifier.border(1.5.dp, SoundoColors.primary.copy(alpha = 0.8f), TrackRowShape) else Modifier)
             .then(clickModifier)
             .padding(horizontal = SoundoSpacing.m, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -4282,7 +4469,7 @@ private fun LightweightTrackRow(
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(SoundoRadius.small))
+                .clip(TrackRowShape)
                 .background(SoundoColors.surfaceElevated),
             contentAlignment = Alignment.Center,
         ) {
@@ -4477,8 +4664,8 @@ private fun PlaylistDetailScreen(
     tracks: List<TrackEntity>,
     onBack: () -> Unit,
     onPlayAll: (Boolean) -> Unit,
-    onPlayTrack: (TrackEntity) -> Unit = {},
-    onRemoveTrack: ((TrackEntity) -> Unit)? = null,
+    onPlayTrack: (Int) -> Unit = {},
+    onRemoveTrack: ((Int) -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)? = null,
 ) {
     val currentTrackFlow = remember { PlayerRepository.currentTrackState }
@@ -4541,12 +4728,12 @@ private fun PlaylistDetailScreen(
                 onPlayAll = onPlayAll,
             )
         }
-        items(tracks, key = { it.id }, contentType = { "track_row" }) { track ->
+        itemsIndexed(tracks, key = { index, track -> "$index:${track.id}" }, contentType = { _, _ -> "track_row" }) { index, track ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(SoundoRadius.medium))
-                    .clickable { onPlayTrack(track) },
+                    .clickable { onPlayTrack(index) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(modifier = Modifier.weight(1f)) {
@@ -4558,7 +4745,7 @@ private fun PlaylistDetailScreen(
                     )
                 }
                 if (onRemoveTrack != null) {
-                    IconButton(onClick = { onRemoveTrack(track) }, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = { onRemoveTrack(index) }, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.remove_action),
@@ -4596,7 +4783,7 @@ private fun DownloadHistoryCard(item: DownloadHistoryEntity) {
     Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(SoundoRadius.medium), color = SoundoColors.surface) {
         Column(modifier = Modifier.padding(SoundoSpacing.l), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(item.title, style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary)
-            Text("${item.status} В· ${item.downloaded}/${item.total}", style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+            Text("${item.status} \u00B7 ${item.downloaded}/${item.total}", style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
             if (!item.failureReason.isNullOrBlank()) {
                 Text(item.failureReason, style = SoundoTypography.meta, color = SoundoColors.error)
             }
@@ -5035,8 +5222,11 @@ private fun UnifiedPlayerHost(
         val horizontalPaddingMaxPx = with(density) { SoundoSpacing.l.toPx() }
         val dragDeltas = remember { kotlinx.coroutines.channels.Channel<Float>(kotlinx.coroutines.channels.Channel.UNLIMITED) }
 
+        var isDragging by remember { mutableStateOf(false) }
+
         LaunchedEffect(expandedTopPx, collapsedTopPx) {
             for (firstDelta in dragDeltas) {
+                isDragging = true
                 var current = offsetY.value
                 var pending = firstDelta
                 while (true) {
@@ -5056,6 +5246,7 @@ private fun UnifiedPlayerHost(
         }
 
         LaunchedEffect(presentationState) {
+            if (isDragging) return@LaunchedEffect
             val target = if (presentationState == PlayerPresentationState.EXPANDED) expandedTopPx else collapsedTopPx
             if (offsetY.targetValue != target) {
                 offsetY.animateTo(
@@ -5066,7 +5257,7 @@ private fun UnifiedPlayerHost(
         }
 
         LaunchedEffect(collapsedTopPx) {
-            if (presentationState == PlayerPresentationState.COLLAPSED && !offsetY.isRunning) {
+            if (presentationState == PlayerPresentationState.COLLAPSED && !isDragging && !offsetY.isRunning) {
                 offsetY.snapTo(collapsedTopPx)
             }
         }
@@ -5104,43 +5295,39 @@ private fun UnifiedPlayerHost(
                     if (isExpandedOrMoving) {
                         Modifier
                             .fillMaxHeight()
-                            .layout { measurable, constraints ->
-                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                                }
-                                val horizontalPadPx = (horizontalPaddingMaxPx * collapsedFrac)
-                                    .roundToInt()
-                                    .coerceAtLeast(0)
-                                val targetWidth = (constraints.maxWidth - horizontalPadPx * 2).coerceAtLeast(0)
-                                val placeable = measurable.measure(
-                                    constraints.copy(minWidth = targetWidth, maxWidth = targetWidth)
-                                )
-                                layout(constraints.maxWidth, placeable.height) {
-                                    placeable.placeRelative(horizontalPadPx, offsetY.value.roundToInt())
-                                }
-                            }
                             .graphicsLayer {
+                                translationY = offsetY.value
                                 val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                     ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                                 }
-                                val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-                                val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
-                                val radiusPx = SoundoRadius.large.toPx()
-                                val bottomRadiusPx = radiusPx * collapsedFrac
-
-                                shape = GenericShape { size, _ ->
-                                    addRoundRect(
-                                        RoundRect(
-                                            rect = Rect(0f, 0f, size.width, visibleH),
-                                            topLeft = CornerRadius(radiusPx),
-                                            topRight = CornerRadius(radiusPx),
-                                            bottomLeft = CornerRadius(bottomRadiusPx),
-                                            bottomRight = CornerRadius(bottomRadiusPx),
-                                        )
+                                if (collapsedFrac <= 0.001f && !offsetY.isRunning) {
+                                    shape = RoundedCornerShape(
+                                        topStart = SoundoRadius.large,
+                                        topEnd = SoundoRadius.large,
                                     )
+                                    clip = true
+                                    shadowElevation = 0f
+                                } else {
+                                    val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
+                                    val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
+                                    val horizInset = horizontalPaddingMaxPx * collapsedFrac
+                                    val radiusPx = SoundoRadius.large.toPx()
+                                    val bottomRadiusPx = radiusPx * collapsedFrac
+
+                                    shape = GenericShape { size, _ ->
+                                        addRoundRect(
+                                            RoundRect(
+                                                rect = Rect(horizInset, 0f, (size.width - horizInset).coerceAtLeast(horizInset + 1f), visibleH),
+                                                topLeft = CornerRadius(radiusPx),
+                                                topRight = CornerRadius(radiusPx),
+                                                bottomLeft = CornerRadius(bottomRadiusPx),
+                                                bottomRight = CornerRadius(bottomRadiusPx),
+                                            )
+                                        )
+                                    }
+                                    clip = true
+                                    shadowElevation = 8.dp.toPx() * (1f - collapsedFrac * 0.3f)
                                 }
-                                clip = true
-                                shadowElevation = 8.dp.toPx() * (1f - collapsedFrac * 0.3f)
                             }
                     } else {
                         Modifier
@@ -5170,10 +5357,15 @@ private fun UnifiedPlayerHost(
                             val targetY = if (shouldExpand) expandedTopPx else collapsedTopPx
                             if (targetState != presentationState) SoundoHaptics.gestureEnd(view)
                             onPresentationChange(targetState)
-                            offsetY.animateTo(
-                                targetValue = targetY,
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
-                            )
+                            try {
+                                offsetY.animateTo(
+                                    targetValue = targetY,
+                                    initialVelocity = velocity,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
+                                )
+                            } finally {
+                                isDragging = false
+                            }
                         }
                     },
                 ),
@@ -5239,13 +5431,14 @@ private fun UnifiedPlayerHost(
                 }
 
                 // Collapsed Player Bar
-                if (!isExpandedOrMoving || presentationState == PlayerPresentationState.COLLAPSED) {
+                if (!isExpandedOrMoving || presentationState == PlayerPresentationState.COLLAPSED || offsetY.isRunning) {
                     CollapsedPlayerBar(
                         playerState = playerState,
                         height = collapsedHeight,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
+                            .padding(horizontal = if (isExpandedOrMoving) SoundoSpacing.l else 0.dp)
                             .graphicsLayer {
                                 val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                     ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
@@ -5283,40 +5476,37 @@ private fun UnifiedPlayerHost(
                                 ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                             }
                             val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-
-                            val curX = smallXPx + (expandedXPx - smallXPx) * expandedFrac
+                            val horizInset = if (isExpandedOrMoving) horizontalPaddingMaxPx * collapsedFrac else 0f
+                            val startX = horizInset + smallXPx
+                            val curX = startX + (expandedXPx - startX) * expandedFrac
                             val curY = smallYPx + (expandedYPx - smallYPx) * expandedFrac
 
                             IntOffset(curX.roundToInt(), curY.roundToInt())
                         }
                         .layout { measurable, _ ->
-                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                            }
-                            val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-                            val curSizePx = (smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac)
-                                .roundToInt()
-                                .coerceAtLeast(1)
-                            val placeable = measurable.measure(Constraints.fixed(curSizePx, curSizePx))
-                            layout(curSizePx, curSizePx) {
-                                placeable.placeRelative(0, 0)
-                            }
+                            val size = expandedSizePx.roundToInt().coerceAtLeast(1)
+                            val placeable = measurable.measure(Constraints.fixed(size, size))
+                            layout(size, size) { placeable.placeRelative(0, 0) }
                         }
                         .graphicsLayer {
                             val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
                                 ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                             }
                             val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-
+                            val size = smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac
+                            val scale = (size / expandedSizePx).coerceAtLeast(0.01f)
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                            scaleX = scale
+                            scaleY = scale
                             val radiusDp = lerp(SoundoRadius.small, SoundoRadius.artwork, expandedFrac)
-                            shape = RoundedCornerShape(radiusDp)
+                            shape = RoundedCornerShape(radiusDp / scale)
                             clip = true
-                            shadowElevation = 8.dp.toPx() * expandedFrac
+                            shadowElevation = 8.dp.toPx() * expandedFrac / scale
                         }
                         .background(artworkPlaceholderBrush),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Keep a themed placeholder visible for missing or failed artwork, including offline.
+                    // Keep a themed placeholder visible for missing or offline artwork.
                     Box(
                         Modifier.fillMaxSize(0.46f)
                             .background(SoundoColors.primary.copy(alpha = 0.08f), CircleShape)
@@ -5338,20 +5528,23 @@ private fun UnifiedPlayerHost(
                 }
 
                 // Mini Player Progress Bar (isolated leaf composable — never triggers UnifiedPlayerHost recomposition)
-                MiniPlayerProgressBar(
-                    fallbackDurationMs = playerState.durationMs,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(y = 70.dp)
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .graphicsLayer {
-                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                            }
-                            alpha = ((collapsedFrac - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                        },
-                )
+                if (!isExpandedOrMoving || presentationState == PlayerPresentationState.COLLAPSED || offsetY.isRunning) {
+                    MiniPlayerProgressBar(
+                        fallbackDurationMs = playerState.durationMs,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(y = 70.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = if (isExpandedOrMoving) SoundoSpacing.l else 0.dp)
+                            .height(2.dp)
+                            .graphicsLayer {
+                                val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                                }
+                                alpha = ((collapsedFrac - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                            },
+                    )
+                }
             }
         }
     }
@@ -5873,9 +6066,12 @@ private fun SettingsSheet(
     var deleteInProgress by remember { mutableStateOf(false) }
     var deleteResultText by remember { mutableStateOf<String?>(null) }
 
-    val networkTestLabel = networkTestAtMs?.let {
-        val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", context.resources.configuration.locales[0]).format(Date(it))
-        stringResource(R.string.settings_network_checked_at, dateStr)
+    val locale = context.resources.configuration.locales[0]
+    val networkTestDateStr = remember(networkTestAtMs, locale) {
+        networkTestAtMs?.let { SimpleDateFormat("dd.MM.yyyy HH:mm", locale).format(Date(it)) }
+    }
+    val networkTestLabel = networkTestDateStr?.let {
+        stringResource(R.string.settings_network_checked_at, it)
     } ?: stringResource(R.string.settings_network_not_configured)
 
     ModalBottomSheet(

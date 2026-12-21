@@ -195,7 +195,7 @@ object SoundCloudProvider {
         }
 
         // 1. Instant in-memory reuse from Search V2
-        SoundCloudTrackRegistry.get(cleanUrl)?.let { cachedTrack ->
+        SoundCloudTrackRegistry.get(cleanUrl)?.takeIf(SoundCloudTrackRegistry::hasStreamDetails)?.let { cachedTrack ->
             val meta = SoundCloudTrackRegistry.toSoundCloudMetadata(cachedTrack)
             metadataCache[cleanUrl] = CachedMetadata(meta, System.currentTimeMillis())
             AppLogger.i(TAG, "SC_NATIVE_TRACK_REUSE formats=${meta.formats.size}")
@@ -205,7 +205,7 @@ object SoundCloudProvider {
         // 2. Metadata Cache Hit
         metadataCache[cleanUrl]?.let { cached ->
             val ageMs = System.currentTimeMillis() - cached.storedAtMs
-            if (ageMs <= METADATA_CACHE_TTL_MS) {
+            if (ageMs <= METADATA_CACHE_TTL_MS && cached.value.formats.isNotEmpty()) {
                 AppLogger.i(TAG, "SC_METADATA_CACHE_HIT query=\"$cleanUrl\" ageMs=$ageMs")
                 return@withContext cached.value
             }
@@ -865,6 +865,12 @@ object SoundCloudProvider {
         }
 
         val nativeException = nativeResult.exceptionOrNull()
+        if (nativeException is HlsHttpException && nativeException.status in setOf(401, 403, 404, 429)) {
+            throw nativeException
+        }
+        if (nativeException != null && com.gxbriel.soundo.network.NetworkErrorClassifier.classify(nativeException) ==
+            com.gxbriel.soundo.network.NetworkErrorClassifier.ErrorKind.RATE_LIMIT
+        ) throw nativeException
         if (nativeException is kotlinx.coroutines.CancellationException ||
             (nativeException is SoundCloudException && (nativeException.error is SoundCloudError.DownloadCancelled || nativeException.error is SoundCloudError.TrackNotStreamable))
         ) {
@@ -919,6 +925,10 @@ object SoundCloudProvider {
             addOption("--embed-thumbnail")
             addOption("--embed-metadata")
             addOption("--force-ipv4")
+            addOption("--socket-timeout", "15")
+            addOption("--retries", "1")
+            addOption("--fragment-retries", "1")
+            addOption("--extractor-retries", "1")
             addOption("--abort-on-unavailable-fragments")
             addOption("--no-playlist")
             addOption("--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
@@ -930,12 +940,16 @@ object SoundCloudProvider {
 
         try {
             onProgress(DownloadProgress(trackId = metadata.id, phase = DownloadPhase.DOWNLOADING, percent = 0, statusText = "Загрузка аудио..."))
+            val progressGate = ProgressEmissionGate()
 
             val response = YtDlpRuntimeManager.execute(
                 context = context,
                 request = request,
                 redirectErrorStream = true
             ) { progress, eta, speed ->
+                if (!progressGate.shouldEmit(DownloadProgress(
+                        trackId = metadata.id, phase = DownloadPhase.DOWNLOADING, percent = progress.toInt(),
+                    ))) return@execute
                 val speedVal = parseSpeed(speed)
                 val currentBytes = sessionDir.listFiles()?.maxOfOrNull { it.length() }?.takeIf { it > 0L }
                 val approxTotal = currentBytes?.let { bytes ->
@@ -1027,6 +1041,10 @@ object SoundCloudProvider {
             AppLogger.e(TAG, "SC_DOWNLOAD_FAILED failure=${DownloadDiagnostics.failureSummary(t)}")
             AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED failure=${DownloadDiagnostics.failureSummary(t)}")
             if (t is kotlinx.coroutines.CancellationException) throw t
+            // The fallback can wrap a transport failure in an opaque yt-dlp exception.
+            // Preserve the native transport cause so the bounded retry can run.
+            val failure = downloadFallbackFailure(nativeException, t)
+            if (failure !== t) throw failure
             throw if (t is SoundCloudException) t else SoundCloudException(SoundCloudError.Download(t.message ?: "Download failed"))
         }
         } finally {

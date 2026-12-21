@@ -80,6 +80,34 @@ class WaveformRepositoryTest {
     }
 
     @Test
+    fun cancelledNonCooperativeFetchCannotReplaceNewerCacheEntry() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val cache = WaveformSessionCache(2, { url, _ ->
+            if (url == "old") {
+                started.complete(Unit)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+                floatArrayOf(0.1f)
+            } else floatArrayOf(0.9f)
+        }, scope)
+        try {
+            val waiter = async { cache.get("track", "old", 24) }
+            withTimeout(2_000) { started.await() }
+            val oldFetch = scope.coroutineContext[kotlinx.coroutines.Job]!!.children.single()
+            waiter.cancel()
+            waiter.join()
+            cache.get("track", "new", 24)
+            release.complete(Unit)
+            withTimeout(2_000) { oldFetch.join() }
+            assertArrayEquals(floatArrayOf(0.9f), cache.peek("track")!!, 0f)
+        } finally {
+            release.complete(Unit)
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun cancellingLastWaiterCancelsStaleRequest() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()

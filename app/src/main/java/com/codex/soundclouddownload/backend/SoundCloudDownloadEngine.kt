@@ -45,6 +45,7 @@ object SoundCloudDownloadEngine {
         options: DownloadRequestOptions = DownloadRequestOptions(),
         proxyUrl: String? = null,
         priority: SoundCloudRequestPriority = SoundCloudRequestPriority.INTERACTIVE,
+        retryAttempts: Int = 3,
         onProgress: (DownloadProgress) -> Unit
     ): DownloadResult = withContext(Dispatchers.IO) {
         isPausedState = false
@@ -52,6 +53,7 @@ object SoundCloudDownloadEngine {
         AppLogger.i(TAG, "Executing music download for '${metadata.title}' (source=${metadata.sourceName})")
 
         DownloadRetryExecutor.execute(
+            attempts = retryAttempts,
             beforeAttempt = { awaitRetryAllowed() },
             onRetry = { attempt, delayMs, failure ->
                 AppLogger.w(

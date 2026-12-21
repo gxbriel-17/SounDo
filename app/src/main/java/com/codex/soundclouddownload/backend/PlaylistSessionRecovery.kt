@@ -4,21 +4,45 @@ import com.gxbriel.soundo.library.PlaylistDownloadSessionEntity
 import com.gxbriel.soundo.library.PlaylistDownloadTaskEntity
 
 internal object PlaylistSessionRecovery {
+    fun reconcileTasks(
+        fresh: List<PlaylistDownloadTaskEntity>,
+        previous: List<PlaylistDownloadTaskEntity>,
+    ): List<PlaylistDownloadTaskEntity> {
+        val byUrl = previous.groupBy { it.trackUrl }.mapValues { (_, tasks) -> ArrayDeque(tasks) }
+        return fresh.map { task ->
+            val old = byUrl[task.trackUrl]?.removeFirstOrNull()
+            if (old != null && old.status in setOf("COMPLETED", "SKIPPED_EXISTS")) task.copy(
+                status = old.status, fileUri = old.fileUri, bytes = old.bytes,
+                trackId = old.trackId, updatedAtMs = old.updatedAtMs,
+            ) else task
+        }
+    }
+
     fun libraryTrackUris(
         tasks: List<PlaylistDownloadTaskEntity>,
         existingTrackUris: List<String>,
         sessionCompleted: Boolean,
     ): List<String> {
-        if (!sessionCompleted) return emptyList()
-        return tasks
+        val available = tasks
             .asSequence()
             .filter { it.status == "COMPLETED" || it.status == "SKIPPED_EXISTS" }
             .sortedBy { it.position }
             .mapNotNull { task ->
                 task.fileUri?.takeIf { it.isNotBlank() }
-                    ?: existingTrackUris.getOrNull(task.position - 1)?.takeIf { it.isNotBlank() }
+                    ?: if (sessionCompleted) existingTrackUris.getOrNull(task.position - 1)?.takeIf { it.isNotBlank() } else null
             }
             .toList()
+        if (sessionCompleted) return available
+
+        // A partial retry may add links but must preserve earlier saves and their order.
+        // Empty means that the writer should leave the relations untouched.
+        val remaining = existingTrackUris.groupingBy { it }.eachCount().toMutableMap()
+        val additions = available.filter { uri ->
+            val count = remaining[uri] ?: 0
+            if (count > 0) { remaining[uri] = count - 1; false } else true
+        }
+        val merged = existingTrackUris + additions
+        return if (merged == existingTrackUris) emptyList() else merged
     }
 
     fun toQueue(
@@ -33,6 +57,12 @@ internal object PlaylistSessionRecovery {
         items = tasks.map(::toQueueItem),
         route = null,
     )
+
+    fun withPersistedState(item: TrackQueueItem, task: PlaylistDownloadTaskEntity?): TrackQueueItem {
+        if (task == null || task.position != item.position || task.trackUrl != item.url) return item
+        val restored = toQueueItem(task)
+        return item.copy(downloadState = restored.downloadState, error = restored.error)
+    }
 
     fun toQueueItem(task: PlaylistDownloadTaskEntity): TrackQueueItem = TrackQueueItem(
         position = task.position,

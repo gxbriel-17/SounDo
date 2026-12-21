@@ -1,10 +1,11 @@
-﻿package com.gxbriel.soundo.library
+package com.gxbriel.soundo.library
 
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
+import androidx.room.withTransaction
 import androidx.tracing.trace
 import com.gxbriel.soundo.StartupTrace
 import com.gxbriel.soundo.backend.AppLogger
@@ -12,6 +13,7 @@ import com.gxbriel.soundo.backend.AudioCodecInspector
 import com.gxbriel.soundo.backend.DownloadIntegrity
 import com.gxbriel.soundo.backend.ByeDpiEngine
 import com.gxbriel.soundo.backend.DownloadResult
+import com.gxbriel.soundo.backend.PlaylistSessionRecovery
 import com.gxbriel.soundo.backend.SavedAudioFile
 import com.gxbriel.soundo.backend.SavedPlaylist
 import com.gxbriel.soundo.backend.SoundCloudMetadata
@@ -140,29 +142,28 @@ object LibraryRepository {
 
     suspend fun isFavorite(context: Context, trackId: String): Boolean = withContext(Dispatchers.IO) {
         val dao = dao(context)
-        dao.playlistTrackIds(FAVORITES_PLAYLIST_ID).contains(trackId)
+        dao.hasPlaylistTrack(FAVORITES_PLAYLIST_ID, trackId)
     }
 
     suspend fun toggleFavorite(context: Context, trackId: String): Boolean = withContext(Dispatchers.IO) {
-        val dao = dao(context)
-        val current = dao.playlistTrackIds(FAVORITES_PLAYLIST_ID)
-        val isFav = current.contains(trackId)
-        if (isFav) {
-            dao.removeTrackFromPlaylist(FAVORITES_PLAYLIST_ID, trackId)
-            AppLogger.i(TAG, "FAVORITE_REMOVED trackId=$trackId")
-            false
-        } else {
-            ensureFavoritesPlaylist(context)
-            val pos = current.size
-            dao.insertPlaylistTrack(PlaylistTrackEntity(playlistId = FAVORITES_PLAYLIST_ID, trackId = trackId, position = pos))
-            AppLogger.i(TAG, "FAVORITE_ADDED trackId=$trackId")
-            true
+        val db = SoundoDatabase.get(context)
+        val dao = db.libraryDao()
+        db.withTransaction {
+            val isFav = dao.hasPlaylistTrack(FAVORITES_PLAYLIST_ID, trackId)
+            if (isFav) {
+                dao.removeTrackFromPlaylist(FAVORITES_PLAYLIST_ID, trackId)
+                false
+            } else {
+                ensureFavoritesPlaylist(context)
+                dao.insertPlaylistTrack(PlaylistTrackEntity(FAVORITES_PLAYLIST_ID, trackId, dao.nextPlaylistPosition(FAVORITES_PLAYLIST_ID)))
+                true
+            }
         }
     }
 
     private suspend fun ensureFavoritesPlaylist(context: Context) {
         val dao = dao(context)
-        val existing = dao.getPlaylists().firstOrNull { it.id == FAVORITES_PLAYLIST_ID }
+        val existing = dao.playlistById(FAVORITES_PLAYLIST_ID)
         if (existing == null) {
             dao.upsertPlaylist(
                 PlaylistEntity(
@@ -207,22 +208,26 @@ object LibraryRepository {
     }
 
     suspend fun deletePlaylist(context: Context, playlistId: String) = withContext(Dispatchers.IO) {
-        val dao = dao(context)
-        dao.clearPlaylistTracks(playlistId)
-        dao.deletePlaylist(playlistId)
+        val db = SoundoDatabase.get(context)
+        val dao = db.libraryDao()
+        db.withTransaction {
+            dao.clearPlaylistTracks(playlistId)
+            dao.deletePlaylist(playlistId)
+        }
         AppLogger.i(TAG, "PLAYLIST_DELETED id=$playlistId")
     }
 
     suspend fun addTrackToPlaylist(context: Context, playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
-        val dao = dao(context)
-        val existing = dao.playlistTrackIds(playlistId)
-        if (!existing.contains(trackId)) {
-            dao.insertPlaylistTrack(PlaylistTrackEntity(playlistId = playlistId, trackId = trackId, position = existing.size))
-            val pl = dao.getPlaylists().firstOrNull { it.id == playlistId }
-            if (pl != null) {
-                dao.upsertPlaylist(pl.copy(trackCount = existing.size + 1, updatedAtMs = System.currentTimeMillis()))
+        val db = SoundoDatabase.get(context)
+        val dao = db.libraryDao()
+        db.withTransaction {
+            if (!dao.hasPlaylistTrack(playlistId, trackId)) {
+                dao.insertPlaylistTrack(PlaylistTrackEntity(playlistId, trackId, dao.nextPlaylistPosition(playlistId)))
+                val pl = dao.playlistById(playlistId)
+                if (pl != null) {
+                    dao.upsertPlaylist(pl.copy(trackCount = dao.playlistTrackCount(playlistId), updatedAtMs = System.currentTimeMillis()))
+                }
             }
-            AppLogger.i(TAG, "PLAYLIST_TRACK_ADDED playlistId=$playlistId trackId=$trackId")
         }
     }
 
@@ -261,15 +266,29 @@ object LibraryRepository {
         addTrackToPlaylist(context, playlistId, libraryId)
     }
 
+    suspend fun removePlaylistOccurrence(context: Context, playlistId: String, trackId: String, index: Int) = withContext(Dispatchers.IO) {
+        val db = SoundoDatabase.get(context)
+        val dao = db.libraryDao()
+        db.withTransaction {
+            dao.removePlaylistOccurrence(playlistId, trackId, index)
+            val playlist = dao.playlistById(playlistId)
+            if (playlist != null) {
+                dao.upsertPlaylist(playlist.copy(trackCount = dao.playlistTrackCount(playlistId), updatedAtMs = System.currentTimeMillis()))
+            }
+        }
+    }
     suspend fun removeTrackFromPlaylist(context: Context, playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
-        val dao = dao(context)
+        val db = SoundoDatabase.get(context)
+        val dao = db.libraryDao()
+        db.withTransaction {
         dao.removeTrackFromPlaylist(playlistId, trackId)
-        val remaining = dao.playlistTrackIds(playlistId)
-        val pl = dao.getPlaylists().firstOrNull { it.id == playlistId }
+        val remaining = dao.playlistTrackCount(playlistId)
+        val pl = dao.playlistById(playlistId)
         if (pl != null) {
-            dao.upsertPlaylist(pl.copy(trackCount = remaining.size, updatedAtMs = System.currentTimeMillis()))
+            dao.upsertPlaylist(pl.copy(trackCount = remaining, updatedAtMs = System.currentTimeMillis()))
         }
         AppLogger.i(TAG, "PLAYLIST_TRACK_REMOVED playlistId=$playlistId trackId=$trackId")
+        }
     }
 
     suspend fun getTracksForPlaylist(context: Context, playlistId: String): List<TrackEntity> = withContext(Dispatchers.IO) {
@@ -283,20 +302,19 @@ object LibraryRepository {
     fun observeDownloads(context: Context): Flow<List<DownloadHistoryEntity>> =
         dao(context).observeDownloads()
 
-    suspend fun deleteDownloadedTrack(context: Context, trackId: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteDownloadedTrack(context: Context, trackId: String): Uri? = withContext(Dispatchers.IO) {
         val libraryDao = dao(context)
-        val track = libraryDao.getTracks().firstOrNull { it.id == trackId }
-        if (track != null && TrackOrigin.canDeleteFile(track.origin)) {
-            val deleted = StorageManager.deleteSavedAudio(context, Uri.parse(track.fileUri))
-            if (deleted) {
-                libraryDao.deleteTrack(trackId)
-                deleteCachedArtworkIfUnreferenced(context, track.localArtworkUri, track.fileUri)
-                AppLogger.i(TAG, "LIBRARY_TRACK_DELETE trackId=$trackId title=\"${track.title}\"")
-            } else {
-                libraryDao.updateTrackDownloadState(trackId, "NOT_DOWNLOADED", System.currentTimeMillis())
-                AppLogger.w(TAG, "LIBRARY_TRACK_DELETE_FAILED trackId=$trackId title=\"${track.title}\"")
-            }
+        val track = libraryDao.getTrackById(trackId) ?: return@withContext null
+        if (!TrackOrigin.canDeleteFile(track.origin)) return@withContext null
+        val uri = Uri.parse(track.fileUri)
+        if (!StorageManager.deleteSavedAudio(context, uri)) {
+            AppLogger.w(TAG, "LIBRARY_TRACK_DELETE_FAILED trackId=$trackId")
+            return@withContext null
         }
+        libraryDao.deleteTrack(trackId)
+        deleteCachedArtworkIfUnreferenced(context, track.localArtworkUri, track.fileUri)
+        AppLogger.i(TAG, "LIBRARY_TRACK_DELETE trackId=$trackId")
+        uri
     }
 
     private suspend fun deleteCachedArtworkIfUnreferenced(
@@ -305,9 +323,7 @@ object LibraryRepository {
         fileUri: String,
     ) {
         val uri = localArtworkUri?.takeIf { it.startsWith("file://") } ?: return
-        val stillUsed = dao(context).getTracks().any { track ->
-            track.localArtworkUri == localArtworkUri || track.fileUri == fileUri
-        } || dao(context).getPlaylists().any { it.localCoverUri == localArtworkUri }
+        val stillUsed = dao(context).isArtworkReferenced(uri, fileUri)
         if (stillUsed) return
 
         runCatching {
@@ -409,10 +425,7 @@ object LibraryRepository {
         // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
         // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
         // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
-        val match = dao(context).getTracks()
-            .asSequence()
-            .filter { it.downloadState == "DOWNLOADED" }
-            .firstOrNull { it.sourceUrl == source }
+        val match = dao(context).downloadedBySource(source).firstOrNull()
         if (match != null) {
             verifiedDuplicate(context, match, expectedDurationMs)?.let { verified ->
                 return@withContext verified
@@ -433,7 +446,7 @@ object LibraryRepository {
         if (mediaStoreMatch != null) {
             AppLogger.i(TAG, "SC_MEDIASTORE_DUPLICATE_FOUND sourceUrl=\"$source\" uri=${mediaStoreMatch.uri}")
             val restoredTrack = mediaStoreMatch.toTrackEntity(localArtworkUri = null).copy(sourceUrl = source)
-            dao(context).upsertTrack(restoredTrack)
+            dao(context).insertTrackIfMissing(restoredTrack)
             return@withContext DownloadResult(
                 uri = mediaStoreMatch.uri,
                 displayName = mediaStoreMatch.displayName,
@@ -461,10 +474,9 @@ object LibraryRepository {
         // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
         // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
         // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
-        val tracks = dao(context).getTracks()
-            .asSequence()
-            .filter { it.downloadState == "DOWNLOADED" }
-            .toList()
+        val libraryDao = dao(context)
+        val exact = libraryDao.downloadedByIdentity(sourceCandidates.toList(), soundcloudId)
+        val tracks = exact
         // Inspect only identity candidates, never every URI in the library.
         // A Room DOWNLOADED flag alone cannot distinguish a cached preview from a full track.
         val candidates = (
@@ -479,6 +491,14 @@ object LibraryRepository {
             }
         }
 
+        if (durationMs > 0L) {
+            val fallback = libraryDao.getTracks().asSequence()
+                .filter { it.downloadState == "DOWNLOADED" && identityKey(it.title, it.artist) == metadataIdentity }
+                .filterNot { candidate -> exact.any { it.id == candidate.id } }
+            for (candidate in fallback) {
+                verifiedDuplicate(context, candidate, durationMs)?.let { return it }
+            }
+        }
         // 2. Room Miss: Direct MediaStore Inspection fallback (for clean reinstall / Room cleared)
         val mediaStoreCandidateName = desiredFileName ?: if (artist.isNotBlank()) "$artist - $title" else title
         val mediaStoreMatch = StorageManager.findExistingAudioInMediaStore(
@@ -497,7 +517,7 @@ object LibraryRepository {
                 sourceUrl = sourceCandidates.firstOrNull(),
                 durationMs = if (durationMs > 0L) durationMs else mediaStoreMatch.durationMs,
             )
-            dao(context).upsertTrack(restoredTrack)
+            dao(context).insertTrackIfMissing(restoredTrack)
             return DownloadResult(
                 uri = mediaStoreMatch.uri,
                 displayName = mediaStoreMatch.displayName,
@@ -621,15 +641,21 @@ object LibraryRepository {
             val effectiveDuration = result.durationMs.takeIf { it > 0L }
                 ?: extractedDuration.takeIf { it > 0L }
                 ?: 0L
+            val existingTrack = dao(appContext).getTrackByFileUri(result.uri.toString())
             val track = result.toTrackEntity(
                 thumbnailUrl = thumbnailUrl,
                 sourceUrl = sourceUrl,
                 localArtworkUri = localArtworkUri,
             ).copy(
-                durationMs = effectiveDuration
+                durationMs = effectiveDuration,
+                // An existing MediaStore entry must never acquire deletion rights by filename match.
+                // Preserve ownership only when it was previously recorded as managed.
+                origin = if (result.createdByThisSave) TrackOrigin.SOUNDO_DOWNLOAD
+                    else existingTrack?.origin ?: TrackOrigin.UNKNOWN,
+                createdAt = existingTrack?.createdAt ?: System.currentTimeMillis(),
             )
-            dao(appContext).upsertTrack(track)
-            publishArtwork(appContext, listOf(track))
+            val savedTrack = dao(appContext).rememberDownloadedTrack(track)
+            publishArtwork(appContext, listOf(savedTrack))
             AppLogger.i(TAG, "ROOM_INSERT_COMPLETE source=download trackId=${track.id} title=\"${track.title}\" durationMs=${track.durationMs}")
             AppLogger.i(TAG, "ROOM_INSERT_SUCCESS source=download trackId=${track.id} title=\"${track.title}\"")
             AppLogger.i(TAG, "LIBRARY_TRACK_UPSERT source=download title=\"${track.title}\" artworkLocal=${!track.localArtworkUri.isNullOrBlank()}")
@@ -637,42 +663,39 @@ object LibraryRepository {
         }
     }
 
-    fun rememberPlaylistAsync(
+    internal suspend fun finishPlaylistDownload(
         context: Context,
         playlist: SavedPlaylist,
-        savedFiles: List<DownloadResult> = emptyList(),
-        orderedTrackUris: List<String>? = null,
+        finalStatus: String,
+        skippedCount: Int,
     ) {
         val appContext = context.applicationContext
-        scope.launch {
-            val libraryDao = dao(appContext)
-            val existingRelationCount = libraryDao.playlistTrackCount(playlist.id)
-            val trackUris = orderedTrackUris ?: savedFiles.map { it.uri.toString() }
-            val effectivePlaylist = playlist.copy(
-                succeeded = maxOf(playlist.succeeded, trackUris.size, existingRelationCount),
+        val db = SoundoDatabase.get(appContext)
+        val libraryDao = db.libraryDao()
+        val id = playlist.id
+        db.withTransaction {
+            libraryDao.updatePlaylistSessionProgress(
+                id, playlist.succeeded, playlist.failed, skippedCount, finalStatus, playlist.updatedAtMs,
             )
-            libraryDao.upsertPlaylist(effectivePlaylist.toEntity(cacheArtwork(appContext, playlist.coverUrl)))
-            if (trackUris.isNotEmpty()) {
-                AppLogger.i(TAG, "PLAYLIST_DB_SAVE_START playlistId=${playlist.id} tracksCount=${trackUris.size}")
-                libraryDao.clearPlaylistTracks(playlist.id)
-                libraryDao.upsertPlaylistTracks(
-                    trackUris.mapIndexed { index, trackUri ->
-                        AppLogger.i(TAG, "PLAYLIST_TRACK_SAVED playlistId=${playlist.id} trackId=$trackUri position=$index")
-                        PlaylistTrackEntity(
-                            playlistId = playlist.id,
-                            trackId = trackUri,
-                            position = index,
-                        )
-                    },
-                )
+            val existing = libraryDao.playlistTrackIds(id)
+            val links = PlaylistSessionRecovery.libraryTrackUris(
+                libraryDao.getTasksForSession(id), existing, sessionCompleted = finalStatus == "COMPLETED",
+            )
+            val count = if (links.isEmpty()) existing.size else links.size
+            val cover = libraryDao.matchingPlaylistCover(id, playlist.coverUrl)
+            libraryDao.upsertPlaylist(playlist.copy(succeeded = maxOf(playlist.succeeded, count)).toEntity(cover))
+            if (links.isNotEmpty() && links != existing) {
+                libraryDao.clearPlaylistTracks(id)
+                libraryDao.upsertPlaylistTracks(links.mapIndexed { index, uri ->
+                    PlaylistTrackEntity(playlistId = id, trackId = uri, position = index)
+                })
             }
-            val relationCount = libraryDao.playlistTrackCount(playlist.id)
-            val orderOk = trackUris.takeIf { it.isNotEmpty() }?.let { expected ->
-                libraryDao.playlistTrackIds(playlist.id) == expected
-            } ?: true
-            AppLogger.i(TAG, "PLAYLIST_DB_SAVE_COMPLETE playlistId=${playlist.id} tracksCount=$relationCount")
-            AppLogger.i(TAG, "PLAYLIST_ORDER_VALIDATION playlistId=${playlist.id} expected=${trackUris.size} actual=$relationCount orderOk=$orderOk")
-            AppLogger.i(TAG, "LIBRARY_PLAYLIST_UPSERT source=download title=\"${playlist.title}\" tracks=${effectivePlaylist.succeeded}")
+        }
+        // Never wait for network artwork before committing the playable tracks.
+        val url = playlist.coverUrl ?: return
+        scope.launch {
+            val uri = cacheArtwork(appContext, url) ?: return@launch
+            libraryDao.updateDownloadedPlaylistCover(id, url, playlist.updatedAtMs, uri)
         }
     }
 
@@ -683,6 +706,11 @@ object LibraryRepository {
         var syncCompleted = false
         var result = StorageSyncPassResult.SKIPPED
         try {
+            val libraryDao = dao(context)
+            val existingTracks = StartupTrace.traceSuspend("SounDo:Library.RoomFirstQuery") {
+                libraryDao.getTracks()
+            }
+            val existingById = existingTracks.associateBy { it.id }
             val scanSnapshot = captureMediaStoreSnapshot(context)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && scanSnapshot == null) {
                 AppLogger.w(TAG, "MEDIASTORE_SYNC_RETRY reason=snapshot_unavailable_before_scan")
@@ -704,11 +732,6 @@ object LibraryRepository {
             }
             val files = scan.files
             val playlists = StorageManager.listSavedPlaylists(context)
-            val libraryDao = dao(context)
-            val existingTracks = StartupTrace.traceSuspend("SounDo:Library.RoomFirstQuery") {
-                libraryDao.getTracks()
-            }
-            val existingById = existingTracks.associateBy { it.id }
             val tracks: List<TrackEntity> = files.map { saved: SavedAudioFile ->
                 val base = saved.toTrackEntity(localArtworkUri = null)
                 val existing = existingById[base.id]
@@ -718,6 +741,9 @@ object LibraryRepository {
                     existing?.durationMs?.takeIf { it > 0L } ?: extractDurationMs(context, saved.uri)
                 }
                 base.copy(
+                    title = existing?.takeIf { it.metadataOverridden }?.title ?: base.title,
+                    artist = existing?.takeIf { it.metadataOverridden }?.artist ?: base.artist,
+                    metadataOverridden = existing?.metadataOverridden ?: false,
                     durationMs = effectiveDuration,
                     artworkUrl = base.artworkUrl ?: existing?.artworkUrl,
                     localArtworkUri = existing?.localArtworkUri,
@@ -763,6 +789,7 @@ object LibraryRepository {
                 currentIds.toList(),
                 scanStartedAtMs,
                 scan.isComplete,
+                existingTrackIdsAtScanStart = existingById.keys,
             )
 
             val existingPlaylists = libraryDao.getPlaylists().associateBy { it.id }
@@ -866,7 +893,7 @@ object LibraryRepository {
             durationMs = durationMs,
             sourceUrl = sourceUrl,
             downloadState = "DOWNLOADED",
-            origin = TrackOrigin.SOUNDO_DOWNLOAD,
+            origin = if (createdByThisSave) TrackOrigin.SOUNDO_DOWNLOAD else TrackOrigin.UNKNOWN,
             createdAt = now,
             updatedAt = now,
         )
@@ -1050,32 +1077,32 @@ object LibraryRepository {
                 }
             }
             if (!localUri.isNullOrBlank() && localUri != track.localArtworkUri) {
-                updatedTracks.add(track.copy(localArtworkUri = localUri, updatedAt = System.currentTimeMillis()))
+                if (dao(context).updateSyncedTrackArtwork(
+                    track.id, track.fileUri, track.artworkUrl, track.localArtworkUri, track.updatedAt, localUri,
+                ) == 1) updatedTracks.add(track.copy(localArtworkUri = localUri))
                 AppLogger.i(TAG, "LIBRARY_ARTWORK_READY track=\"${track.title}\" path=\"$localUri\"")
             }
         }
         if (updatedTracks.isNotEmpty()) {
-            dao(context).upsertTracks(updatedTracks)
             publishArtwork(context, updatedTracks)
         }
 
-        val updatedPlaylists = mutableListOf<PlaylistEntity>()
         playlists.forEach { playlist ->
             if (playlist.localCoverUri.isNullOrBlank() && !playlist.coverUrl.isNullOrBlank()) {
                 val local = cacheArtwork(context, playlist.coverUrl) ?: return@forEach
-                updatedPlaylists.add(playlist.copy(localCoverUri = local))
+                dao(context).updateSyncedPlaylistArtwork(
+                    playlist.id, playlist.coverUrl, playlist.localCoverUri, playlist.updatedAtMs, local,
+                )
                 AppLogger.i(TAG, "LIBRARY_ARTWORK_CACHED type=playlist title=\"${playlist.title}\"")
             }
-        }
-        if (updatedPlaylists.isNotEmpty()) {
-            dao(context).upsertPlaylists(updatedPlaylists)
         }
     }
 
     private suspend fun publishArtwork(context: Context, tracks: List<TrackEntity>) = withContext(Dispatchers.Main.immediate) {
-        tracks.forEach { track ->
-            track.localArtworkUri?.let { PlayerRepository.updateTrackArtwork(context, track.id, Uri.parse(it)) }
-        }
+        val artworks = tracks.mapNotNull { track ->
+            track.localArtworkUri?.let { track.id to Uri.parse(it) }
+        }.toMap()
+        PlayerRepository.updateTrackArtworks(context, artworks)
     }
 
     internal fun bestLocalArtwork(context: Context, current: String?, candidate: String?): String? {
