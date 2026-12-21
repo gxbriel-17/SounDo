@@ -87,6 +87,17 @@ class LibraryDaoOriginSafetyTest {
         assertEquals(TrackOrigin.SOUNDO_DOWNLOAD, stored.origin)
     }
 
+    @Test fun staleArtworkCannotOverwriteOrRecreateTrack() = runBlocking {
+        val original = track("managed", TrackOrigin.SOUNDO_DOWNLOAD)
+        dao.upsertTrack(original)
+        dao.upsertTrack(original.copy(title = "Edited", updatedAt = 20L))
+        assertEquals(0, dao.updateSyncedTrackArtwork(original.id, original.fileUri, original.artworkUrl, null, original.updatedAt, "file:///cover"))
+        assertEquals("Edited", dao.getTracks().single().title)
+        dao.deleteTracksByIdsBeforeScan(listOf(original.id), 100L)
+        assertEquals(0, dao.updateSyncedTrackArtwork(original.id, original.fileUri, original.artworkUrl, null, 20L, "file:///cover"))
+        assertTrue(dao.getTracks().isEmpty())
+    }
+
     private fun track(
         id: String,
         origin: String,

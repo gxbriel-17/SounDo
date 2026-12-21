@@ -84,6 +84,12 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
+    @Query("UPDATE tracks SET localArtworkUri = :artwork WHERE id = :id AND fileUri = :fileUri AND artworkUrl IS :source AND localArtworkUri IS :previous AND updatedAt = :stamp")
+    suspend fun updateSyncedTrackArtwork(id: String, fileUri: String, source: String?, previous: String?, stamp: Long, artwork: String): Int
+
+    @Query("UPDATE playlists SET localCoverUri = :artwork WHERE id = :id AND coverUrl IS :source AND localCoverUri IS :previous AND updatedAtMs = :stamp")
+    suspend fun updateSyncedPlaylistArtwork(id: String, source: String?, previous: String?, stamp: Long, artwork: String): Int
+
     @Query("DELETE FROM tracks WHERE id IN (:ids) AND origin = 'SOUNDO_DOWNLOAD' AND updatedAt < :scanStartedAtMs")
     suspend fun deleteTracksByIdsBeforeScan(ids: List<String>, scanStartedAtMs: Long): Int
 
