@@ -1096,9 +1096,10 @@ object LibraryRepository {
     }
 
     private suspend fun publishArtwork(context: Context, tracks: List<TrackEntity>) = withContext(Dispatchers.Main.immediate) {
-        tracks.forEach { track ->
-            track.localArtworkUri?.let { PlayerRepository.updateTrackArtwork(context, track.id, Uri.parse(it)) }
-        }
+        val artworks = tracks.mapNotNull { track ->
+            track.localArtworkUri?.let { track.id to Uri.parse(it) }
+        }.toMap()
+        PlayerRepository.updateTrackArtworks(context, artworks)
     }
 
     internal fun bestLocalArtwork(context: Context, current: String?, candidate: String?): String? {
