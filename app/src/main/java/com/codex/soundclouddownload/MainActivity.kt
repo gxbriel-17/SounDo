@@ -4659,7 +4659,7 @@ private fun PlaylistGridCard(
 }
 
 @Composable
-private fun PlaylistDetailScreen(
+internal fun PlaylistDetailScreen(
     playlist: PlaylistEntity,
     tracks: List<TrackEntity>,
     onBack: () -> Unit,
@@ -4732,8 +4732,7 @@ private fun PlaylistDetailScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(SoundoRadius.medium))
-                    .clickable { onPlayTrack(index) },
+                    .clip(RoundedCornerShape(SoundoRadius.medium)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(modifier = Modifier.weight(1f)) {
@@ -4742,6 +4741,8 @@ private fun PlaylistDetailScreen(
                         artist = track.artist,
                         metaLine = formatDuration((track.durationMs / 1000).takeIf { it > 0 }),
                         thumbnailUrl = track.localArtworkUri ?: track.artworkUrl,
+                        modifier = Modifier.testTag("playlist_track_$index"),
+                        onClick = { onPlayTrack(index) },
                     )
                 }
                 if (onRemoveTrack != null) {
@@ -6400,7 +6401,7 @@ private fun SettingsOption(icon: androidx.compose.ui.graphics.vector.ImageVector
     }
 }
 
-private fun TrackEntity.toPlayableTrack(): PlayableTrack =
+internal fun TrackEntity.toPlayableTrack(): PlayableTrack =
     PlayableTrack(
         id = id,
         title = title,
