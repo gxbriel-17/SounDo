@@ -63,4 +63,16 @@ class SingleDownloadCacheTest {
         assertEquals(second, afterDelete["b-url"])
         assertEquals("a-new.mp3", afterRedownload["a-id"]?.filename)
     }
+
+    @Test
+    fun deletingEvictedTrackDoesNotInvalidateOtherDownloads() {
+        var cache = emptyMap<String, String>()
+        repeat(150) { index ->
+            cache = CompletedSingleDownloadCache.remember(cache, setOf("url-$index", "id-$index"), "file-$index")
+        }
+        val afterDelete = CompletedSingleDownloadCache.withoutIdentity(cache, "file-0") { it }
+        assertFalse(afterDelete.containsKey("url-0"))
+        assertEquals("file-149", afterDelete["url-149"])
+        assertTrue(afterDelete.size <= CompletedSingleDownloadCache.MAX_ENTRIES)
+    }
 }

@@ -1268,7 +1268,6 @@ private object DownloadScreenState {
     var downloadedResult by mutableStateOf<DownloadResult?>(null)
     var error by mutableStateOf<String?>(null)
     var quickQueueIds by mutableStateOf(setOf<String>())
-    var quickDownloadedIds by mutableStateOf(setOf<String>())
     var activeSingleDownloadKeys by mutableStateOf(setOf<String>())
     var completedSingleDownloads by mutableStateOf<Map<String, DownloadResult>>(emptyMap())
     var pendingSharedUrl by mutableStateOf<String?>(null)
@@ -1305,16 +1304,11 @@ private object DownloadScreenState {
     }
 
     fun forgetDeletedTrack(trackUri: String) {
-        val removedKeys = completedSingleDownloads
-            .filterValues { it.uri.toString() == trackUri }
-            .keys
         completedSingleDownloads = CompletedSingleDownloadCache.withoutIdentity(completedSingleDownloads, trackUri) { it.uri.toString() }
-        quickDownloadedIds = quickDownloadedIds - removedKeys
     }
 
     fun clearCompletedSingleDownloads() {
         completedSingleDownloads = emptyMap()
-        quickDownloadedIds = emptySet()
     }
 
     fun quickDownloadKeys(result: TrackSearchResult): Set<String> =
@@ -1358,7 +1352,6 @@ private fun DownloadScreen(
     var downloadedResult by DownloadScreenState::downloadedResult
     var error by DownloadScreenState::error
     var quickQueueIds by DownloadScreenState::quickQueueIds
-    var quickDownloadedIds by DownloadScreenState::quickDownloadedIds
     val favoritesFlow = remember(context) { LibraryRepository.observeFavoriteTrackIds(context) }
     val dismissedTipFlow = remember(context) { SettingsRepository.dismissedNetworkTip(context) }
     val dismissedTipProfileFlow = remember(context) { SettingsRepository.dismissedNetworkTipProfileId(context) }
@@ -1456,7 +1449,6 @@ private fun DownloadScreen(
                         onProgress = { update -> DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id) },
                     )
                     DownloadScreenState.rememberCompletedSingleDownload(initialKeys + keys, result)
-                    if (isQuick) quickDownloadedIds = quickDownloadedIds + initialKeys
                     if (metadata?.id == meta.id) downloadedResult = result
                     LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                     if (duplicate == null) {
@@ -1944,8 +1936,8 @@ private fun DownloadScreen(
                 val quickKeys = DownloadScreenState.quickDownloadKeys(result)
                 SearchResultItem(
                     result = result,
-                    isDownloading = quickQueueIds.any(quickKeys::contains),
-                    isDownloaded = quickDownloadedIds.any(quickKeys::contains),
+                    isDownloading = quickKeys.any(quickQueueIds::contains),
+                    isDownloaded = DownloadScreenState.completedSingleDownload(quickKeys) != null,
                     onClick = {
                         scope.launch {
                             isResolving = true
@@ -1980,7 +1972,7 @@ private fun DownloadScreen(
                         }
                     },
                     onDownloadClick = {
-                        if (quickQueueIds.any(quickKeys::contains) || quickDownloadedIds.any(quickKeys::contains) || isDownloading) return@SearchResultItem
+                        if (quickKeys.any(quickQueueIds::contains) || DownloadScreenState.completedSingleDownload(quickKeys) != null || isDownloading) return@SearchResultItem
                         scope.launch {
                             if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
                                     type = PermissionDownloadActionType.QUICK_TRACK,
@@ -2021,7 +2013,6 @@ private fun DownloadScreen(
                                     DownloadScreenState.rememberCompletedSingleDownload(initialKeys + downloadKeys, duplicate)
                                     if (metadata?.id == meta.id) downloadedResult = duplicate
                                     LibraryRepository.rememberSavedAudioAsync(context, duplicate, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
-                                    quickDownloadedIds = quickDownloadedIds + quickKeys
                                     android.widget.Toast.makeText(context, context.getString(R.string.download_already_saved, duplicate.displayName), android.widget.Toast.LENGTH_SHORT).show()
                                     return@launch
                                 }
@@ -2040,7 +2031,6 @@ private fun DownloadScreen(
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
                                 activity?.let { RuStoreReviewHelper.onDownloadCompleted(it) }
                                 SoundoHaptics.success(view)
-                                quickDownloadedIds = quickDownloadedIds + quickKeys
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_saved_file, res.displayName), android.widget.Toast.LENGTH_SHORT).show()
                             } catch (t: Throwable) {
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
