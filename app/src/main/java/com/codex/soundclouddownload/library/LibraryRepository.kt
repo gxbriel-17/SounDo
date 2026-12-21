@@ -1055,25 +1055,24 @@ object LibraryRepository {
                 }
             }
             if (!localUri.isNullOrBlank() && localUri != track.localArtworkUri) {
-                updatedTracks.add(track.copy(localArtworkUri = localUri, updatedAt = System.currentTimeMillis()))
+                if (dao(context).updateSyncedTrackArtwork(
+                    track.id, track.fileUri, track.artworkUrl, track.localArtworkUri, track.updatedAt, localUri,
+                ) == 1) updatedTracks.add(track.copy(localArtworkUri = localUri))
                 AppLogger.i(TAG, "LIBRARY_ARTWORK_READY track=\"${track.title}\" path=\"$localUri\"")
             }
         }
         if (updatedTracks.isNotEmpty()) {
-            dao(context).upsertTracks(updatedTracks)
             publishArtwork(context, updatedTracks)
         }
 
-        val updatedPlaylists = mutableListOf<PlaylistEntity>()
         playlists.forEach { playlist ->
             if (playlist.localCoverUri.isNullOrBlank() && !playlist.coverUrl.isNullOrBlank()) {
                 val local = cacheArtwork(context, playlist.coverUrl) ?: return@forEach
-                updatedPlaylists.add(playlist.copy(localCoverUri = local))
+                dao(context).updateSyncedPlaylistArtwork(
+                    playlist.id, playlist.coverUrl, playlist.localCoverUri, playlist.updatedAtMs, local,
+                )
                 AppLogger.i(TAG, "LIBRARY_ARTWORK_CACHED type=playlist title=\"${playlist.title}\"")
             }
-        }
-        if (updatedPlaylists.isNotEmpty()) {
-            dao(context).upsertPlaylists(updatedPlaylists)
         }
     }
 
