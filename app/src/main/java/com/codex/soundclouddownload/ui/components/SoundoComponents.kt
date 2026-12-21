@@ -1,4 +1,4 @@
-﻿package com.gxbriel.soundo.ui.components
+package com.gxbriel.soundo.ui.components
 
 import android.app.Activity
 import android.content.Context
@@ -1616,7 +1616,7 @@ fun stableSoundoArtworkRequest(
         .data(url)
         .size(targetSizePx, targetSizePx)
         .memoryCacheKey("artwork_${targetSizePx}_$url")
-        .diskCacheKey("artwork_${targetSizePx}_$url")
+        .diskCacheKey("artwork_$url")
     if (crossfadeDurationMs > 0) {
         builder.crossfade(crossfadeDurationMs)
     } else {
@@ -1797,6 +1797,21 @@ fun SoundoTrackRow(
 }
 
 object LibraryJankCounters {
+    @Volatile private var enabled = false
+
+    fun setEnabled(value: Boolean) {
+        enabled = BuildConfig.DEBUG && value
+        if (!enabled) {
+            rowCounts.clear()
+            requestCounts.clear()
+        }
+    }
+
+    private fun countKey(counts: ConcurrentHashMap<String, AtomicInteger>, key: String): Int {
+        if (counts.size >= 256 && !counts.containsKey(key)) return 0
+        return counts.getOrPut(key) { AtomicInteger(0) }.incrementAndGet()
+    }
+
     private val appCompositions = AtomicInteger(0)
     private val libraryCompositions = AtomicInteger(0)
     private val trackRowCompositions = AtomicInteger(0)
@@ -1821,6 +1836,7 @@ object LibraryJankCounters {
     }
 
     fun onSoundoAppComposed() {
+        if (!enabled) return
         val total = appCompositions.incrementAndGet()
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i("UI", "RECOMPOSITION_COUNT scope=SoundoApp total=$total")
@@ -1828,6 +1844,7 @@ object LibraryJankCounters {
     }
 
     fun onLibraryComposed() {
+        if (!enabled) return
         val total = libraryCompositions.incrementAndGet()
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i("UI", "RECOMPOSITION_COUNT scope=LibraryScreen total=$total")
@@ -1835,8 +1852,9 @@ object LibraryJankCounters {
     }
 
     fun onTrackRowComposed(rowKey: String) {
+        if (!enabled) return
         val total = trackRowCompositions.incrementAndGet()
-        val rowTotal = rowCounts.getOrPut(rowKey) { AtomicInteger(0) }.incrementAndGet()
+        val rowTotal = countKey(rowCounts, rowKey)
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i(
                 "UI",
@@ -1846,9 +1864,10 @@ object LibraryJankCounters {
     }
 
     fun onArtworkRequestCreated(url: String?) {
+        if (!enabled) return
         val total = asyncImageRequestBuilds.incrementAndGet()
         val urlKey = url.orEmpty()
-        val urlTotal = requestCounts.getOrPut(urlKey) { AtomicInteger(0) }.incrementAndGet()
+        val urlTotal = countKey(requestCounts, urlKey)
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i(
                 "UI",
@@ -1858,6 +1877,7 @@ object LibraryJankCounters {
     }
 
     fun onAsyncImageLoading(url: String?) {
+        if (!enabled) return
         val total = asyncImageLoadingStarts.incrementAndGet()
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i(
@@ -1868,6 +1888,7 @@ object LibraryJankCounters {
     }
 
     fun onAsyncImageSuccess(url: String?) {
+        if (!enabled) return
         val total = asyncImageSuccesses.incrementAndGet()
         if (BuildConfig.DEBUG && (total <= 3 || total % 25 == 0)) {
             AppLogger.i(
@@ -1878,6 +1899,7 @@ object LibraryJankCounters {
     }
 
     fun onAsyncImageError(url: String?) {
+        if (!enabled) return
         val total = asyncImageErrors.incrementAndGet()
         if (BuildConfig.DEBUG && (total <= 3 || total % 10 == 0)) {
             AppLogger.i(
@@ -1888,6 +1910,7 @@ object LibraryJankCounters {
     }
 
     fun snapshot(label: String) {
+        if (!enabled) return
         AppLogger.i(
             "UI",
             "LIBRARY_JANK_COUNTERS label=$label appCompositions=${appCompositions.get()} libraryCompositions=${libraryCompositions.get()} trackRowCompositions=${trackRowCompositions.get()} uniqueRows=${rowCounts.size} asyncImageRequestBuilds=${asyncImageRequestBuilds.get()} uniqueImageUrls=${requestCounts.size} asyncImageLoadingStarts=${asyncImageLoadingStarts.get()} asyncImageSuccesses=${asyncImageSuccesses.get()} asyncImageErrors=${asyncImageErrors.get()}",
