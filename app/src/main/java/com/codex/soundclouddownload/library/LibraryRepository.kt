@@ -320,9 +320,7 @@ object LibraryRepository {
         fileUri: String,
     ) {
         val uri = localArtworkUri?.takeIf { it.startsWith("file://") } ?: return
-        val stillUsed = dao(context).getTracks().any { track ->
-            track.localArtworkUri == localArtworkUri || track.fileUri == fileUri
-        } || dao(context).getPlaylists().any { it.localCoverUri == localArtworkUri }
+        val stillUsed = dao(context).isArtworkReferenced(uri, fileUri)
         if (stillUsed) return
 
         runCatching {
