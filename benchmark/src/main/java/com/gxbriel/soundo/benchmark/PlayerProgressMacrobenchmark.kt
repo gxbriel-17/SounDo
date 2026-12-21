@@ -85,7 +85,9 @@ class PlayerProgressMacrobenchmark {
     fun fullToMiniPlayerTransition() = measurePlayerScenario(startExpanded = true) {
         checkNotNull(findCollapseButton()) { "Expanded player collapse button missing" }.click()
         SystemClock.sleep(TRANSITION_WINDOW_MS)
-        check(findCollapseButton() == null) { "Expanded player remained visible after collapse" }
+        val collapsed = device.wait(Until.gone(By.desc("Свернуть плеер")), UI_TIMEOUT_MS) &&
+            device.wait(Until.gone(By.desc("Collapse player")), UI_TIMEOUT_MS)
+        check(collapsed) { "Expanded player remained visible after collapse" }
         check(device.findObject(By.text(BenchmarkFixtureLabels.TITLE)) != null) {
             "Mini-player track title missing after collapse"
         }
