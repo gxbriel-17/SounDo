@@ -4,15 +4,10 @@ import android.content.Context
 import com.gxbriel.soundo.search.SoundCloudSearchTrack
 import com.gxbriel.soundo.search.SoundCloudTranscoding
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
@@ -428,10 +423,7 @@ object SoundCloudNativeDownloader {
         val lastProgressEmitMs = AtomicLong(0L)
         val urls = listOfNotNull(initSegmentUrl) + segmentUrls
         val hasInit = initSegmentUrl != null
-        val segmentBuffers = arrayOfNulls<ByteArray>(urls.size)
         val segmentDurationsMs = Collections.synchronizedList(mutableListOf<Long>())
-        val writeLock = Mutex()
-        val nextWriteIndex = AtomicInteger(0)
         val semaphore = Semaphore(parallelism)
 
         fun emitProgress(force: Boolean = false) {
@@ -469,62 +461,48 @@ object SoundCloudNativeDownloader {
         emitProgress(force = true)
 
         FileOutputStream(outputFile).use { outputStream ->
-            coroutineScope {
-                urls.mapIndexed { index, segUrl ->
-                    async(Dispatchers.IO) {
-                        while (index - nextWriteIndex.get() >= parallelism * 2) {
-                            currentCoroutineContext().ensureActive()
-                            delay(15)
+            orderedDownloadWindow(
+                count = urls.size,
+                window = parallelism * 2,
+                fetch = { index ->
+                    semaphore.withPermit { segmentBudget.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        val segStartMs = System.currentTimeMillis()
+                        val bytes = fetchHlsSegmentWithRetry(
+                            directClient = directClient,
+                            proxyClient = proxyClient,
+                            sampleNanoTime = sampleNanoTime,
+                            segmentRoutes = segmentRoutes,
+                            preferConfigured = preferConfigured,
+                            segUrl = urls[index],
+                            index = index,
+                            isInitSegment = hasInit && index == 0,
+                            connectStart = connectStart,
+                            firstInitByteLogged = firstInitByteLogged,
+                            firstMediaByteLogged = firstMediaByteLogged,
+                            retryCount = retryCount,
+                            onBytes = { delta ->
+                                totalBytesDownloaded.addAndGet(delta)
+                                if (delta > 0) emitProgress()
+                            },
+                        )
+                        val spec = if (hasInit && index == 0) encryption.init
+                            else encryption.media[index - if (hasInit) 1 else 0]
+                        val clearBytes = if (spec == null) {
+                            bytes
+                        } else {
+                            HlsIdentityEncryption.decrypt(bytes, keyBytes.getValue(spec.uri), spec)
                         }
-                        semaphore.withPermit { segmentBudget.withPermit {
-                            currentCoroutineContext().ensureActive()
-                            val segStartMs = System.currentTimeMillis()
-                            val bytes = fetchHlsSegmentWithRetry(
-                                directClient = directClient,
-                                proxyClient = proxyClient,
-                                sampleNanoTime = sampleNanoTime,
-                                segmentRoutes = segmentRoutes,
-                                preferConfigured = preferConfigured,
-                                segUrl = segUrl,
-                                index = index,
-                                isInitSegment = hasInit && index == 0,
-                                connectStart = connectStart,
-                                firstInitByteLogged = firstInitByteLogged,
-                                firstMediaByteLogged = firstMediaByteLogged,
-                                retryCount = retryCount,
-                                onBytes = { delta ->
-                                    totalBytesDownloaded.addAndGet(delta)
-                                    if (delta > 0) emitProgress()
-                                },
-                            )
-                            val spec = if (hasInit && index == 0) encryption.init
-                                else encryption.media[index - if (hasInit) 1 else 0]
-                            val clearBytes = if (spec == null) {
-                                bytes
-                            } else {
-                                HlsIdentityEncryption.decrypt(bytes, keyBytes.getValue(spec.uri), spec)
-                            }
-                            segmentDurationsMs.add(System.currentTimeMillis() - segStartMs)
-                            if (!hasInit || index != 0) completedBytes.addAndGet(bytes.size.toLong())
-                            val mediaDone = if (hasInit && index == 0) completedMediaSegments.get()
-                                else completedMediaSegments.incrementAndGet()
-                            writeLock.withLock {
-                                segmentBuffers[index] = clearBytes
-                                while (true) {
-                                    val cursor = nextWriteIndex.get()
-                                    if (cursor >= urls.size) break
-                                    val ready = segmentBuffers[cursor] ?: break
-                                    outputStream.write(ready)
-                                    segmentBuffers[cursor] = null
-                                    nextWriteIndex.incrementAndGet()
-                                }
-                            }
-
-                            emitProgress(force = mediaDone == segmentUrls.size)
-                        } }
-                    }
-                }.awaitAll()
-            }
+                        segmentDurationsMs.add(System.currentTimeMillis() - segStartMs)
+                        if (!hasInit || index != 0) completedBytes.addAndGet(bytes.size.toLong())
+                        val mediaDone = if (hasInit && index == 0) completedMediaSegments.get()
+                            else completedMediaSegments.incrementAndGet()
+                        emitProgress(force = mediaDone == segmentUrls.size)
+                        clearBytes
+                    } }
+                },
+                consume = { bytes -> withContext(Dispatchers.IO) { outputStream.write(bytes) } },
+            )
         }
 
         val transferElapsedMs = (System.currentTimeMillis() - connectStart).coerceAtLeast(1L)
