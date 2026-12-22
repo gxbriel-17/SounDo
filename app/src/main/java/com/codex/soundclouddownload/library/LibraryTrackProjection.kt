@@ -10,3 +10,10 @@ internal data class LibraryTrackProjection(
 
 internal fun projectLibraryTracks(tracks: List<TrackUiModel>): LibraryTrackProjection =
     LibraryTrackProjection(tracks, tracks.map { it.toPlayableTrack() })
+
+/** A retained asynchronous result must never outlive permission to display it. */
+internal fun accessibleDeviceTracks(
+    tracks: List<TrackUiModel>,
+    audioAccessGranted: Boolean,
+    deviceAudioEnabled: Boolean,
+): List<TrackUiModel> = if (audioAccessGranted && deviceAudioEnabled) tracks else emptyList()
