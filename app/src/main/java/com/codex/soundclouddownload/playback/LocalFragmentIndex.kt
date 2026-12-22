@@ -26,6 +26,8 @@ internal data class LocalFragmentIndex(val points: List<FragmentPoint>, val dura
             var position = 0L
             var endTime = 0L
             var timescale = 0L
+            var referenceId: Long? = null
+            val moofPositions = mutableListOf<Long>()
             var boxes = 0
             while (position < length) {
                 require(++boxes <= 100_000)
@@ -38,6 +40,7 @@ internal data class LocalFragmentIndex(val points: List<FragmentPoint>, val dura
                     headerSize = 16
                 } else if (size == 0L) size = length - position
                 require(size >= headerSize && size <= length - position)
+                if (type == "moof") moofPositions += position
                 if (type == "sidx") {
                     require(size >= headerSize + 24)
                     val version = bytesAt(position + headerSize, 4).int ushr 24
@@ -45,7 +48,9 @@ internal data class LocalFragmentIndex(val points: List<FragmentPoint>, val dura
                     val payloadSize = if (version == 0) 36 else 44
                     require(size >= headerSize + payloadSize)
                     val data = bytesAt(position + headerSize + 4, payloadSize - 4)
-                    data.uint() // reference ID
+                    val id = data.uint()
+                    require(referenceId == null || referenceId == id)
+                    referenceId = id
                     val scale = data.uint()
                     require(scale > 0 && (timescale == 0L || timescale == scale))
                     timescale = scale
@@ -61,6 +66,7 @@ internal data class LocalFragmentIndex(val points: List<FragmentPoint>, val dura
                     val target = position + size + offset
                     val referenceSize = reference and 0x7fffffffL
                     require(target >= position + size && target <= length && referenceSize <= length - target)
+                    require(points.isEmpty() || target > points.last().position)
                     require(referenceSize >= 8 && bytesAt(target, 8).run { int; type() } == "moof")
                     require(start <= Long.MAX_VALUE / 1_000_000 && duration <= Long.MAX_VALUE - start)
                     points += FragmentPoint(start * 1_000_000 / scale, target)
@@ -68,7 +74,7 @@ internal data class LocalFragmentIndex(val points: List<FragmentPoint>, val dura
                 }
                 position += size
             }
-            require(points.size >= 2 && endTime <= Long.MAX_VALUE / 1_000_000)
+            require(points.size >= 2 && points.map { it.position } == moofPositions && endTime <= Long.MAX_VALUE / 1_000_000)
             LocalFragmentIndex(points, endTime * 1_000_000 / timescale)
         }.getOrNull()
     }
