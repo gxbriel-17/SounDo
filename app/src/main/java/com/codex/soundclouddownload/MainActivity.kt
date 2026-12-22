@@ -3292,7 +3292,13 @@ private fun LibraryScreen(
 
     val playableTracksRef = rememberUpdatedState(playableTracks)
 
+    val pendingLibraryQueue = remember { com.gxbriel.soundo.library.PendingLibraryQueue() }
+    DisposableEffect(query, sortOrder, librarySource, tab, selectedPlaylist?.id, selectedArtistName) {
+        onDispose { pendingLibraryQueue.cancel() }
+    }
+
     fun withCompleteLibraryQueue(action: (List<PlayableTrack>) -> Unit) {
+        pendingLibraryQueue.cancel()
         if (tab != LibraryTab.Tracks || selectedPlaylist != null || selectedArtistName != null ||
             librarySource == LibrarySource.Downloads ||
             !audioAccessGranted || query.isNotBlank() || deviceAudioItems.size >= deviceAudioCount
@@ -3303,7 +3309,7 @@ private fun LibraryScreen(
         val downloads = trackModels.filter { it.origin != TrackOrigin.DEVICE_AUDIO }
         val source = librarySource
         val sort = sortOrder
-        scope.launch {
+        pendingLibraryQueue.launch(scope) {
             val queue = withContext(Dispatchers.IO) {
                 val devices = LocalAudioIndexRepository.getMatching(context, "")
                 val byUri = downloads.associateBy { it.fileUri }
@@ -3539,6 +3545,7 @@ private fun LibraryScreen(
     }
 
     val onPlayTrackAction: (TrackUiModel) -> Unit = { track ->
+            pendingLibraryQueue.cancel()
             if (selectedTrackIds.isNotEmpty()) {
                 selectedTrackIds = if (selectedTrackIds.contains(track.id)) {
                     selectedTrackIds - track.id
