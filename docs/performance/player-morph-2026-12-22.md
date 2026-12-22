@@ -26,3 +26,23 @@ passed for mini artwork bounds, expansion, seeking, and collapse.
 The investigation used the project soundo-performance workflow, the installed
 jetpack-compose-performance and android-profiler skills, and the existing
 player Macrobenchmark. Raw traces remain local.
+
+## Trace analysis, 22 December
+
+Perfetto Trace Processor was used on the five saved traces per scenario.
+The table reports medians of per-trace sums for the benchmark app process.
+These sums cover the entire captured trace, including setup. GPU wait slices
+measure completion waits, not GPU execution time. Overlapping slices may
+contribute to the sum.
+
+| Scenario | Revision | Measure/layout ms | Measure/layout count | GPU wait ms |
+| --- | --- | ---: | ---: | ---: |
+| Open | baseline | 35.8 | 21 | 631.0 |
+| Open | baseline repeat | 37.5 | 20 | 366.2 |
+| Open | placement layer | 37.1 | 14 | 505.6 |
+| Collapse | baseline | 10.1 | 21 | 389.1 |
+| Collapse | placement layer | 12.8 | 22 | 363.4 |
+
+Opening showed fewer measure/layout slices with the placement layer.
+Total layout time and GPU waits vary across runs. These traces do not
+establish a reliable GPU speedup or isolate artwork-only costs.
