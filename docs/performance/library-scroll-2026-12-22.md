@@ -24,3 +24,21 @@ Mint. Light and Mint before/after screenshots had negligible pixel differences
 in the static content area, excluding the system bars and ad banner. Library
 projection and player seek gesture tests passed on the candidate. Motion
 parity and a broader allocation profile remain unverified.
+
+## Process allocation window
+
+The benchmark-only receiver can capture process-wide ART allocated bytes,
+GC count, CPU time and wall time around a manually controlled window.
+The receiver is available only in the isolated benchmark package.
+
+On ARM64 Android 14, five warm runs used the private 40-track fixture,
+two up/down swipe pairs per run, without diagnostic composition counters.
+Median wall time was 3090 ms, CPU time 4039 ms and allocated bytes
+3,178,544. Individual allocation samples were 3,276,848, 3,178,544,
+3,375,152, 3,080,240 and 3,178,544 bytes. One GC occurred in the third
+run. These process-wide values include input and receiver overhead.
+No matched baseline allocation measurement was captured.
+
+A separate five-run diagnostic window recorded 19–23 track row
+compositions and 19–23 artwork request builds, with 11–13 unique rows
+and 6–8 unique artwork URLs. Diagnostic counters themselves add overhead.

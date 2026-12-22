@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Debug
+import android.os.Process
+import android.os.SystemClock
 import android.os.Trace
 import com.gxbriel.soundo.library.SoundoDatabase
 import com.gxbriel.soundo.library.TrackEntity
@@ -50,6 +53,22 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
                         check(appContext.packageName == BENCHMARK_PACKAGE)
                         LibraryJankCounters.snapshot("benchmark_end")
                         LibraryJankCounters.setEnabled(false)
+                    }
+                    ACTION_BEGIN_LIBRARY_ALLOCATION_WINDOW -> {
+                        check(appContext.packageName == BENCHMARK_PACKAGE)
+                        check(allocationWindow == null)
+                        allocationWindow = AllocationSnapshot.capture()
+                    }
+                    ACTION_END_LIBRARY_ALLOCATION_WINDOW -> {
+                        check(appContext.packageName == BENCHMARK_PACKAGE)
+                        val start = checkNotNull(allocationWindow)
+                        allocationWindow = null
+                        val end = AllocationSnapshot.capture()
+                        pending.setResultData(
+                            "wallMs=${end.wallMs - start.wallMs} cpuMs=${end.cpuMs - start.cpuMs} " +
+                                "allocatedBytes=${end.allocatedBytes - start.allocatedBytes} " +
+                                "gcCount=${end.gcCount - start.gcCount}",
+                        )
                     }
                     else -> error("Unknown benchmark player action")
                 }
@@ -198,6 +217,22 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private data class AllocationSnapshot(
+            val wallMs: Long, val cpuMs: Long, val allocatedBytes: Long, val gcCount: Long,
+        ) {
+            companion object {
+                fun capture() = AllocationSnapshot(
+                    SystemClock.elapsedRealtime(),
+                    Process.getElapsedCpuTime(),
+                    checkNotNull(Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull()),
+                    checkNotNull(Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()),
+                )
+            }
+        }
+
+        @Volatile private var allocationWindow: AllocationSnapshot? = null
+        const val ACTION_BEGIN_LIBRARY_ALLOCATION_WINDOW = "com.gxbriel.soundo.benchmark.action.BEGIN_LIBRARY_ALLOCATION_WINDOW"
+        const val ACTION_END_LIBRARY_ALLOCATION_WINDOW = "com.gxbriel.soundo.benchmark.action.END_LIBRARY_ALLOCATION_WINDOW"
         private const val BENCHMARK_PACKAGE = "com.gxbriel.soundo.benchmark"
         private const val LIBRARY_DIRECTORY = "benchmark-scroll-fixture"
         private const val LIBRARY_ID_PREFIX = "soundo-benchmark-scroll-"
