@@ -8,6 +8,7 @@ import com.gxbriel.soundo.waveform.NativeWaveformDecoder
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -19,6 +20,11 @@ class WaveformStereoParityTest {
     fun antiphaseStereoRetainsEnergyInBothDecoders() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        assumeTrue(
+            "Bundled FFmpeg runtime must be initialized before testing decoder parity",
+            File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so").exists() &&
+                File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib").exists(),
+        )
         val fixture = File.createTempFile("stereo-parity-", ".mp3", context.cacheDir)
         try {
             instrumentation.context.assets.open("stereo-antiphase.mp3").use { input ->
