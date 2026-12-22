@@ -4,14 +4,13 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
 
 /** Fast C/JNI MP3 waveform decoder backed by dr_mp3 (MIT-0 / Public Domain). */
 internal object NativeWaveformDecoder {
     private const val TAG = "NativeWaveformDecoder"
+    private val runner = BoundedNativeDecodeRunner()
 
     private val loaded: Boolean by lazy {
         runCatching {
@@ -35,15 +34,8 @@ internal object NativeWaveformDecoder {
         audioUri: Uri,
         fallbackDurationMs: Long,
     ): WaveformRawProfile? = withTimeoutOrNull(120_000L) {
-        suspendCancellableCoroutine { continuation ->
-            val cancelled = AtomicBoolean(false)
-            continuation.invokeOnCancellation { cancelled.set(true) }
-            Thread({
-                val result = runCatching {
-                    if (cancelled.get()) null else decodeMp3(context, audioUri, fallbackDurationMs, cancelled)
-                }.getOrNull()
-                continuation.resume(result)
-            }, "SounDo-NativeWaveform").apply { isDaemon = true; start() }
+        runner.run { cancelled ->
+            if (cancelled.get()) null else decodeMp3(context, audioUri, fallbackDurationMs, cancelled)
         }
     }
 
