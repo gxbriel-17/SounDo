@@ -19,21 +19,26 @@ class SoundCloudHlsDeviceBenchmark {
     @Test fun compareSegmentLimits() = runBlocking {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("runScHlsBench") == "true")
+        val fixtureUrl = requireNotNull(args.getString("scBenchPlaylistUrl")) {
+            "Provide a playlist URL you are authorized to download for this benchmark"
+        }
+        require(args.getString("scBenchAuthorized") == "true") {
+            "Confirm authorization for the benchmark fixture"
+        }
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         // Other SounDo installations may already own the default proxy port.
         val port = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
         val proxyUrl = ByeDpiEngine.getInstance().start(port = port).getOrThrow().toSocks5Url()
-        val playlist = SoundCloudResolver.resolvePlaylist(context,
-            "https://soundcloud.com/danil-lichkatij/sets/luchshij-plejlist", proxyUrl)
-        val rounds = if (args.getString("scBenchRound") == "all") (0..4).toList()
-            else listOf(args.getString("scBenchRound")?.toIntOrNull()?.coerceIn(0, 4) ?: 0)
-        val short = playlist.entries.firstOrNull { it.durationSeconds in 45..100 }
-        val long = playlist.entries.firstOrNull { it.durationSeconds in 180..360 }
-        assertTrue("Need short and long full tracks", short != null && long != null)
-        val selected = if (args.getString("scBenchMode") == "playlist") playlist.entries.take(10) else listOf(short!!, long!!)
-        val playlistMode = args.getString("scBenchMode") == "playlist"
-        var failures = 0
         try {
+            val playlist = SoundCloudResolver.resolvePlaylist(context, fixtureUrl, proxyUrl)
+            val rounds = if (args.getString("scBenchRound") == "all") (0..4).toList()
+                else listOf(args.getString("scBenchRound")?.toIntOrNull()?.coerceIn(0, 4) ?: 0)
+            val short = playlist.entries.firstOrNull { it.durationSeconds in 45..100 }
+            val long = playlist.entries.firstOrNull { it.durationSeconds in 180..360 }
+            assertTrue("Need short and long full tracks", short != null && long != null)
+            val selected = if (args.getString("scBenchMode") == "playlist") playlist.entries.take(10) else listOf(short!!, long!!)
+            val playlistMode = args.getString("scBenchMode") == "playlist"
+            var failures = 0
             for (round in rounds) for ((trackIndex, entry) in selected.withIndex()) {
               try {
                 val track = SoundCloudNativeResolver.resolveTrack(context, entry.url, proxyUrl)
