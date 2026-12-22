@@ -118,6 +118,8 @@ class PlayerSeekRegressionTest {
 
             instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(10_000L, fixture.id, fixture.uri.toString(), 0)) }
             awaitPosition(fixture.id, 10_000L, mediaItemIndex = 0)
+            instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(60_000L, fixture.id, fixture.uri.toString(), 0)) }
+            awaitPosition(fixture.id, 60_000L, mediaItemIndex = 0)
             instrumentation.runOnMainSync { assertTrue(PlayerRepository.seekTo(90_000L, fixture.id, fixture.uri.toString(), 0)) }
             awaitPosition(fixture.id, 90_000L, mediaItemIndex = 0)
         } finally {
