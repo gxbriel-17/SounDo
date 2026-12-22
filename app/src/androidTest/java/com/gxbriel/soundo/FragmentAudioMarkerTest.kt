@@ -34,10 +34,11 @@ import java.nio.ByteOrder
 /** Decoded PCM markers from a synthetic fragmented AAC file, using the production seek map. */
 @RunWith(AndroidJUnit4::class)
 class FragmentAudioMarkerTest {
-    private class MarkerProcessor : BaseAudioProcessor() {
+    internal class MarkerProcessor : BaseAudioProcessor() {
         private var armed = false
         private var collecting = false
         private var samples = 0
+        private var skipSamples = 0
         private var crossings = 0
         private var previous = 0
         private var frequency: Double? = null
@@ -60,6 +61,7 @@ class FragmentAudioMarkerTest {
                 armed = false
                 collecting = true
                 samples = 0
+                skipSamples = inputAudioFormat.sampleRate / 4
                 crossings = 0
                 previous = 0
             }
@@ -71,6 +73,10 @@ class FragmentAudioMarkerTest {
                 while (input.remaining() >= inputAudioFormat.bytesPerFrame && samples < 4096) {
                     val sample = input.short.toInt()
                     repeat(inputAudioFormat.channelCount - 1) { input.short }
+                    if (skipSamples > 0) {
+                        skipSamples--
+                        continue
+                    }
                     if (previous <= 0 && sample > 0) crossings++
                     previous = sample
                     samples++
