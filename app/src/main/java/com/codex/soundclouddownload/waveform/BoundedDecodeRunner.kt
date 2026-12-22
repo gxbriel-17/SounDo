@@ -10,18 +10,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
- * A cancelled coroutine may finish before a blocking native call returns.
+ * A cancelled coroutine may finish before a blocking decoder call returns.
  * Keep that call on a single bounded worker and let callers use their fallback
  * immediately if the worker is still occupied.
  */
-internal class BoundedNativeDecodeRunner(
+internal class BoundedDecodeRunner(
     private val executor: ThreadPoolExecutor = ThreadPoolExecutor(
         0, 1, 30, TimeUnit.SECONDS, SynchronousQueue(),
-        { task -> Thread(task, "SounDo-NativeWaveform").apply { isDaemon = true } },
+        { task -> Thread(task, "SounDo-WaveformDecode").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy(),
     ),
 ) {
-    suspend fun <T> run(decode: (AtomicBoolean) -> T?): T? =
+    suspend fun <T> run(onCancel: () -> Unit = {}, decode: (AtomicBoolean) -> T?): T? =
         suspendCancellableCoroutine { continuation ->
             val cancelled = AtomicBoolean(false)
             val task = FutureTask<Unit> {
@@ -31,6 +31,7 @@ internal class BoundedNativeDecodeRunner(
             continuation.invokeOnCancellation {
                 cancelled.set(true)
                 task.cancel(true)
+                onCancel()
             }
             try {
                 executor.execute(task)

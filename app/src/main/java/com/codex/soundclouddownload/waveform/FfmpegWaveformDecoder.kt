@@ -6,11 +6,9 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
 import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -28,28 +26,25 @@ internal object FfmpegWaveformDecoder {
     private const val FRAME_BYTES = 2 * CHANNELS
 
     private const val DECODE_TIMEOUT_MS = 120_000L
+    private val runner = BoundedDecodeRunner()
 
     suspend fun tryDecode(
         context: Context,
         audioUri: Uri,
         durationUs: Long,
     ): WaveformRawProfile? = withTimeoutOrNull(DECODE_TIMEOUT_MS) {
-        suspendCancellableCoroutine { continuation ->
-            val cancelled = AtomicBoolean(false)
-            val running = AtomicReference<Process?>(null)
-            val input = AtomicReference<InputStream?>(null)
-            continuation.invokeOnCancellation {
-                cancelled.set(true)
+        val running = AtomicReference<Process?>(null)
+        val input = AtomicReference<InputStream?>(null)
+        runner.run(onCancel = {
+            if (running.get() != null || input.get() != null) {
                 // Process cleanup can block. Keep it off the cancelling thread.
                 Thread({
                     running.get()?.let(::stopProcess)
                     runCatching { input.getAndSet(null)?.close() }
                 }, "SounDo-FFmpeg-stop").apply { isDaemon = true; start() }
             }
-            Thread({
-                val result = runCatching { decodeBlocking(context, audioUri, durationUs, cancelled, running, input) }.getOrNull()
-                continuation.resume(result)
-            }, "SounDo-FFmpeg").apply { isDaemon = true; start() }
+        }) { cancelled ->
+            decodeBlocking(context, audioUri, durationUs, cancelled, running, input)
         }
     }
 
