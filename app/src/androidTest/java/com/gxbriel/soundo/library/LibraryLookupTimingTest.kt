@@ -1,6 +1,7 @@
 package com.gxbriel.soundo.library
 
 import android.os.Process
+import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import androidx.room.Room
@@ -35,6 +36,16 @@ class LibraryLookupTimingTest {
                 )
             }
             val sources = (0 until 64 step 8).map { "source-$it" }
+            val plan = db.openHelper.readableDatabase.query(
+                "EXPLAIN QUERY PLAN SELECT * FROM tracks WHERE downloadState = 'DOWNLOADED' AND sourceUrl IN (?) " +
+                    "UNION SELECT * FROM tracks WHERE downloadState = 'DOWNLOADED' AND soundcloudId = ? ORDER BY createdAt DESC",
+                arrayOf("source-0", "cloud-0"),
+            ).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getString(3)) }
+            }
+            Log.i("LibraryLookupTiming", "queryPlan=$plan")
+            check(plan.any { it.contains("index_tracks_sourceUrl") })
+            check(plan.any { it.contains("index_tracks_soundcloudId") })
             suspend fun scan() = sources.map { source ->
                 dao.getTracks().filter { it.downloadState == "DOWNLOADED" && it.sourceUrl == source }.map { it.id }
             }
@@ -44,9 +55,18 @@ class LibraryLookupTimingTest {
             suspend fun measure(action: suspend () -> List<List<String>>): Pair<List<List<String>>, String> {
                 val wall = SystemClock.elapsedRealtimeNanos()
                 val cpu = Process.getElapsedCpuTime()
+                val allocated = Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull()
+                val collections = Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()
                 val result = action()
                 val wallMs = (SystemClock.elapsedRealtimeNanos() - wall) / 1_000_000.0
-                return result to "wallMs=$wallMs processCpuMs=${Process.getElapsedCpuTime() - cpu}"
+                val allocatedDelta = allocated?.let { start ->
+                    Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull()?.minus(start)
+                }
+                val gcDelta = collections?.let { start ->
+                    Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()?.minus(start)
+                }
+                return result to "wallMs=$wallMs processCpuMs=${Process.getElapsedCpuTime() - cpu} " +
+                    "processAllocatedBytes=$allocatedDelta gcCount=$gcDelta"
             }
             assertEquals(scan(), indexed())
             repeat(5) { round ->
