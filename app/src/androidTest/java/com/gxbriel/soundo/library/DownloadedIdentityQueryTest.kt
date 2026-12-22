@@ -32,6 +32,7 @@ class DownloadedIdentityQueryTest {
             assertEquals(3, dao.downloadedByIdentity(listOf("url"), "42").size)
             assertEquals(setOf("source", "both"), dao.downloadedByIdentity(listOf("url"), null).map { it.id }.toSet())
             assertEquals(setOf("cloud", "both"), dao.downloadedByIdentity(emptyList(), "42").map { it.id }.toSet())
+            assertEquals(setOf("source", "both"), dao.downloadedBySource("url").map { it.id }.toSet())
         } finally {
             db.close()
         }
