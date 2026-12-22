@@ -379,10 +379,14 @@ object StorageManager {
                 (normalizedArtist.isNotBlank() && normalizedTitle.isNotBlank() &&
                     metadataMatches(fileCandidate, normalizedArtist, normalizedTitle))
         }
-        val candidates = savedAudioPaths.flatMap { querySavedAudioFiles(context, it, matchesName) }
+        val candidates = querySavedAudioPaths(context, savedAudioPaths, matchesName)
+            ?: savedAudioPaths.flatMap { querySavedAudioFiles(context, it, matchesName) }
+        val orderedCandidates = candidates
             .distinctBy { it.uri.toString() }
-            .sortedByDescending { it.dateAddedSeconds }
-        return candidates.firstOrNull { file ->
+            .sortedWith(compareByDescending<SavedAudioFile> { it.dateAddedSeconds }.thenBy { file ->
+                savedAudioPaths.indexOfFirst { it.trimEnd('/') == file.relativePath?.trimEnd('/') }
+            })
+        return orderedCandidates.firstOrNull { file ->
             // Old short previews may have a misleading MediaStore duration.
             val inspected = AudioCodecInspector.inspectAudioUri(context, file.uri)
             DownloadIntegrity.failure(inspected.actualMimeType, inspected.durationMs, durationMs, file.bytes) == null &&
@@ -443,7 +447,13 @@ object StorageManager {
         context: Context,
         relativePath: String,
         nameFilter: ((String) -> Boolean)? = null,
-    ): List<SavedAudioFile> {
+    ): List<SavedAudioFile> = querySavedAudioPaths(context, listOf(relativePath), nameFilter).orEmpty()
+
+    internal fun querySavedAudioPaths(
+        context: Context,
+        relativePaths: List<String>,
+        nameFilter: ((String) -> Boolean)? = null,
+    ): List<SavedAudioFile>? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
@@ -454,10 +464,9 @@ object StorageManager {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.RELATIVE_PATH,
         )
-        val paths = listOf(
-            relativePath.trimEnd('/'),
-            relativePath.trimEnd('/') + "/",
-        ).distinct()
+        val paths = relativePaths.flatMap {
+            listOf(it.trimEnd('/'), it.trimEnd('/') + "/")
+        }.distinct()
         val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} IN (${paths.joinToString(",") { "?" }})"
         val selectionArgs = paths.toTypedArray()
         return runCatching {
@@ -491,10 +500,10 @@ object StorageManager {
                         )
                     }
                 }
-            }.orEmpty()
+            }
         }.getOrElse {
-            AppLogger.w(TAG, "MediaStore query failed for path=$relativePath: ${it.message}")
-            emptyList()
+            AppLogger.w(TAG, "MediaStore query failed for paths=$relativePaths: ${it.message}")
+            null
         }
     }
 
