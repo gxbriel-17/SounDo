@@ -67,9 +67,8 @@ internal object LocalWaveformGenerator {
             val formatDurationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
                 runCatching { inputFormat.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
             } else 0L
-            val durationUs = formatDurationUs.takeIf { it > 0L }
-                ?: fallbackDurationMs.takeIf { it > 0L }?.times(1_000L)
-                ?: 0L
+            // Fragmented containers can report only the first fragment's duration.
+            val durationUs = maxOf(formatDurationUs, fallbackDurationMs.coerceAtLeast(0L) * 1_000L)
             if (durationUs <= 0L || durationUs > MAX_DURATION_US) return@withContext null
 
             if (mime.equals("audio/mpeg", ignoreCase = true)) {
@@ -93,6 +92,7 @@ internal object LocalWaveformGenerator {
             val setupMs = decodeStartedAtMs - totalStartedAtMs
             var inputEnded = false
             var outputEnded = false
+            var maxOutputPtsUs = 0L
             var sampleRate = inputFormat.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE)
             var channelCount = inputFormat.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, DEFAULT_CHANNEL_COUNT).coerceAtLeast(1)
             var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
@@ -148,6 +148,7 @@ internal object LocalWaveformGenerator {
                             drainedAny = true
                             try {
                                 if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                                    maxOutputPtsUs = maxOf(maxOutputPtsUs, info.presentationTimeUs)
                                     decoder.getOutputBuffer(outputIndex)?.let { outputBuffer ->
                                         val accumStartNs = System.nanoTime()
                                         outputBuffer.position(info.offset)
@@ -175,7 +176,7 @@ internal object LocalWaveformGenerator {
                 }
             }
 
-            if (!outputEnded || !WaveformDecodeCoverage.isComplete(
+            if (!outputEnded || maxOutputPtsUs > durationUs + WaveformDecodeCoverage.toleranceUs(durationUs) || !WaveformDecodeCoverage.isComplete(
                     durationUs, accumulator.validFrameCount, sampleRate,
                 ) || accumulator.maxCoveredPtsUs + 1_000_000L / sampleRate <
                 durationUs - WaveformDecodeCoverage.toleranceUs(durationUs)

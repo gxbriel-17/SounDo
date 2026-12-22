@@ -15,5 +15,6 @@ class WaveformDecodeCoverageTest {
         assertFalse(WaveformDecodeCoverage.isComplete(10_000_000, 22_050, 11_025))
         assertFalse(WaveformDecodeCoverage.isComplete(20_000, 1, 11_025))
         assertFalse(WaveformDecodeCoverage.isComplete(200_000, 1_000, 11_025))
+        assertFalse(WaveformDecodeCoverage.isComplete(2_000_000, 110_250, 11_025))
     }
 }

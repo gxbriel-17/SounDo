@@ -8,6 +8,7 @@ internal object WaveformDecodeCoverage {
         if (durationUs <= 0 || frames <= 0 || sampleRate <= 0) return false
         val decodedUs = frames * 1_000_000L / sampleRate
         // Container duration and decoded samples may differ by encoder padding.
-        return decodedUs >= durationUs - toleranceUs(durationUs)
+        val tolerance = toleranceUs(durationUs)
+        return decodedUs in (durationUs - tolerance)..(durationUs + tolerance)
     }
 }
