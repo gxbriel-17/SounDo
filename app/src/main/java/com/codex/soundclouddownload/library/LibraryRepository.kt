@@ -782,8 +782,11 @@ object LibraryRepository {
 
             val playlists = playlistManifestMutex.withLock {
                 val playlists = StorageManager.listSavedPlaylists(context)
+                val relationCounts = if (playlists.isEmpty()) emptyMap() else {
+                    libraryDao.playlistRelationCounts().associate { it.playlistId to it.trackCount }
+                }
                 for (playlist in playlists) {
-                    val relationCount = libraryDao.playlistTrackCount(playlist.id)
+                    val relationCount = relationCounts[playlist.id] ?: 0
                     val existing = playlistsAtScanStart[playlist.id]
                     val entity = playlist.copy(succeeded = maxOf(playlist.succeeded, relationCount)).toEntity(localCoverUri = existing?.localCoverUri)
                     if (existing == null) {
