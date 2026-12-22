@@ -77,7 +77,9 @@ class PlaybackService : MediaSessionService() {
             .setConstantBitrateSeekingEnabled(true)
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(
-                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                    dataSourceFactory, LocalFragmentExtractorsFactory(this, extractorsFactory),
+                )
             )
             .setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
             .setAudioAttributes(
