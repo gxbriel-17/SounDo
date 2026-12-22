@@ -66,6 +66,8 @@ class PlayerSeekGestureRegressionTest {
             compose.onNodeWithTag("mini_player").assertIsDisplayed().performClick()
             advanceAnimations()
             compose.waitUntil(15_000L) {
+                // Waveform generation finishes asynchronously after the sheet opens.
+                compose.mainClock.advanceTimeBy(100L)
                 compose.onAllNodesWithTag("player_waveform", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
             }
@@ -143,6 +145,7 @@ class PlayerSeekGestureRegressionTest {
             compose.onNodeWithTag("mini_player").assertIsDisplayed().performClick()
             advanceAnimations()
             compose.waitUntil(15_000L) {
+                compose.mainClock.advanceTimeBy(100L)
                 compose.onAllNodesWithTag("player_waveform", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
             }
@@ -196,6 +199,7 @@ class PlayerSeekGestureRegressionTest {
             }
             compose.onNodeWithTag("mini_player").assertIsDisplayed().performClick()
             compose.waitUntil(15_000L) {
+                compose.mainClock.advanceTimeBy(100L)
                 runCatching {
                     compose.onAllNodesWithTag("player_waveform", useUnmergedTree = true)
                         .fetchSemanticsNodes().isNotEmpty()
