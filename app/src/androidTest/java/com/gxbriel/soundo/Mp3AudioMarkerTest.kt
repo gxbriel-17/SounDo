@@ -65,7 +65,10 @@ class Mp3AudioMarkerTest {
                         delay(20)
                     }
                 }
-                for ((position, expected) in listOf(60_000L to 440.0, 100_000L to 880.0, 10_000L to 440.0, 40_000L to 440.0)) {
+                for ((position, expected) in listOf(
+                    60_000L to 440.0, 100_000L to 880.0, 10_000L to 440.0,
+                    30_000L to 440.0, 40_000L to 440.0, 115_000L to 880.0,
+                )) {
                     instrumentation.runOnMainSync {
                         processor.arm()
                         player!!.seekTo(position)
