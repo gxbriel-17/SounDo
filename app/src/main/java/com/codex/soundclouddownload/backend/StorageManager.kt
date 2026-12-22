@@ -27,7 +27,8 @@ object StorageManager {
     private const val SOUNDCLOUD_DIR = "SaunDo"
     private const val SOUNDO_RELATIVE_PATH = "Music/SounDo/"
     private const val SOUNDCLOUD_RELATIVE_PATH = "Music/SaunDo/"
-    private const val LEGACY_RELATIVE_PATH = "Music/SounDo/"
+    // The legacy SounDo path is identical to SOUNDO_RELATIVE_PATH.
+    private val savedAudioPaths = listOf(SOUNDO_RELATIVE_PATH, SOUNDCLOUD_RELATIVE_PATH)
     private const val PLAYLIST_MANIFEST = "playlists.json"
 
     suspend fun saveAudioFileAtomic(
@@ -145,11 +146,7 @@ object StorageManager {
     }
 
     fun listSavedAudioFiles(context: Context): List<SavedAudioFile> {
-        return listOfNotNull(
-            querySavedAudioFiles(context, SOUNDO_RELATIVE_PATH),
-            querySavedAudioFiles(context, SOUNDCLOUD_RELATIVE_PATH),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) querySavedAudioFiles(context, LEGACY_RELATIVE_PATH) else emptyList(),
-        ).flatten()
+        return savedAudioPaths.flatMap { querySavedAudioFiles(context, it) }
             .distinctBy { it.uri.toString() }
             .sortedByDescending { it.dateAddedSeconds }
     }
@@ -164,9 +161,7 @@ object StorageManager {
             // SounDo's own downloads are inserted into app-owned MediaStore collections.
             // Android 10+ lets us query those rows without broad audio-library access.
             val files = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                listOf(SOUNDO_RELATIVE_PATH, SOUNDCLOUD_RELATIVE_PATH, LEGACY_RELATIVE_PATH)
-                    .distinct()
-                    .flatMap { querySavedAudioFilesStrict(context, it) }
+                savedAudioPaths.flatMap { querySavedAudioFilesStrict(context, it) }
             } else {
                 val permission = Manifest.permission.READ_EXTERNAL_STORAGE
                 if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
@@ -188,11 +183,7 @@ object StorageManager {
 
     fun listPrimarySavedAudioFiles(context: Context): List<SavedAudioFile> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            listOfNotNull(
-                querySavedAudioFiles(context, SOUNDO_RELATIVE_PATH),
-                querySavedAudioFiles(context, SOUNDCLOUD_RELATIVE_PATH),
-                querySavedAudioFiles(context, LEGACY_RELATIVE_PATH),
-            ).flatten()
+            savedAudioPaths.flatMap { querySavedAudioFiles(context, it) }
                 .distinctBy { it.uri.toString() }
                 .sortedByDescending { it.dateAddedSeconds }
         } else {
@@ -388,8 +379,7 @@ object StorageManager {
                 (normalizedArtist.isNotBlank() && normalizedTitle.isNotBlank() &&
                     metadataMatches(fileCandidate, normalizedArtist, normalizedTitle))
         }
-        val paths = listOf(SOUNDO_RELATIVE_PATH, SOUNDCLOUD_RELATIVE_PATH, LEGACY_RELATIVE_PATH).distinct()
-        val candidates = paths.flatMap { querySavedAudioFiles(context, it, matchesName) }
+        val candidates = savedAudioPaths.flatMap { querySavedAudioFiles(context, it, matchesName) }
             .distinctBy { it.uri.toString() }
             .sortedByDescending { it.dateAddedSeconds }
         return candidates.firstOrNull { file ->
