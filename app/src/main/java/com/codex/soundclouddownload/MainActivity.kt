@@ -5499,19 +5499,18 @@ private fun UnifiedPlayerHost(
                             IntOffset(curX.roundToInt(), curY.roundToInt())
                         }
                         .layout { measurable, _ ->
-                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                            }
-                            val size = (smallSizePx + (expandedSizePx - smallSizePx) * (1f - collapsedFrac))
-                                .roundToInt().coerceAtLeast(1)
                             val fixedSize = expandedSizePx.roundToInt().coerceAtLeast(1)
                             val placeable = measurable.measure(Constraints.fixed(fixedSize, fixedSize))
-                            val scale = size.toFloat() / fixedSize
-                            val expandedFrac = 1f - collapsedFrac
-                            val radius = lerp(SoundoRadius.small, SoundoRadius.artwork, expandedFrac)
-                            // Report the visible size to the parent while keeping artwork constraints stable.
-                            layout(size, size) {
+                            val anchorSize = smallSizePx.roundToInt().coerceAtLeast(1)
+                            // The layer can grow beyond its unclipped anchor without remeasuring content.
+                            layout(anchorSize, anchorSize) {
                                 placeable.placeWithLayer(0, 0) {
+                                    val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                        ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                                    }
+                                    val expandedFrac = 1f - collapsedFrac
+                                    val scale = (smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac) / fixedSize
+                                    val radius = lerp(SoundoRadius.small, SoundoRadius.artwork, expandedFrac)
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                                     scaleX = scale
                                     scaleY = scale
