@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -235,6 +236,11 @@ class PlayerPlaybackFlowTest {
             compose.onNodeWithTag("mini_player").assertIsDisplayed()
             assertMiniArtworkGeometry()
             assertEquals(2, PlayerRepository.state.value.queueSize)
+            compose.onNodeWithTag("mini_player").performTouchInput { swipeUp(durationMillis = 100) }
+            advanceUiAnimations()
+            compose.onNodeWithTag("player_collapse").assertIsDisplayed().performClick()
+            advanceUiAnimations()
+            assertMiniArtworkGeometry()
         } finally {
             compose.runOnIdle { PlayerRepository.setPlaybackSpeed(1f); PlayerRepository.clearQueue() }
         }
