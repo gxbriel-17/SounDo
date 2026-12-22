@@ -19,6 +19,8 @@ overrun P95 improved modestly in this run, while P99 did not consistently
 improve. GPU fence waits remained significant. These measurements do not
 establish a general GPU speedup. Raw traces are retained outside the repository.
 
-The settled library screen was inspected on the device in dark mode. Library
-projection and player seek gesture tests passed on the candidate. Light and
-Mint visual comparisons and a broader allocation profile remain unverified.
+The settled library screen was inspected on the device in Dark, Light and
+Mint. Light and Mint before/after screenshots had negligible pixel differences
+in the static content area, excluding the system bars and ad banner. Library
+projection and player seek gesture tests passed on the candidate. Motion
+parity and a broader allocation profile remain unverified.
