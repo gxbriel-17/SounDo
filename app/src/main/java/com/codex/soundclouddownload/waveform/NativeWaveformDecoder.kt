@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Fast C/JNI MP3 waveform decoder backed by dr_mp3 (MIT-0 / Public Domain). */
 internal object NativeWaveformDecoder {
     private const val TAG = "NativeWaveformDecoder"
-    private val runner = BoundedNativeDecodeRunner()
+    private val runner = BoundedDecodeRunner()
 
     private val loaded: Boolean by lazy {
         runCatching {
