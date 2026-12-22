@@ -34,3 +34,30 @@ Public web documentation (including indexed terms), GitHub connector, root AGENT
 - The [SIPUTZX MCP repository](https://github.com/siputzx/mcp-apisiputzx) and [terms page](https://app.siputzx.my.id/terms) were revisited. The rendered repository overview did not expose a SoundCloud schema and the terms page did not render readable content in the documentation viewer. Current schema and app-specific permission remain unverified.
 - The [BTCH SDK README](https://github.com/hostinger-bot/btch-downloader) documents a SoundCloud URL resolver and an MIT SDK license. That license covers the SDK; it does not establish hosted-service quotas or rights to transfer audio. No independent search, playlist, or sustained audio speed was established.
 - No provider was enabled. An authorized fixture and confirmed service allowance are needed before measuring full media transfer on the target network. The observed 60 KB/s cannot be attributed to a provider from resolver documentation alone.
+
+## Operation verdicts — 22 December
+
+| Provider / failure domain | Search | Track metadata | Playlist entries | Audio resolve | Audio transfer |
+| --- | --- | --- | --- | --- | --- |
+| Prexzy / prexzyapis.com | RESEARCH_ONLY, documented | RESEARCH_ONLY, unverified schema | RESEARCH_ONLY, unconfirmed | RESEARCH_ONLY, documented | RESEARCH_ONLY, host and permission unverified |
+| SIPUTZX / siputzx.my.id | RESEARCH_ONLY, unconfirmed | RESEARCH_ONLY, unconfirmed | RESEARCH_ONLY, unconfirmed | RESEARCH_ONLY, documented previously | RESEARCH_ONLY, host and permission unverified |
+| BTCH / backend1.tioo.eu.org | RESEARCH_ONLY, unconfirmed | RESEARCH_ONLY, unconfirmed | RESEARCH_ONLY, unconfirmed | RESEARCH_ONLY, SDK documented | RESEARCH_ONLY, host and permission unverified |
+
+The three domains identify separate services, not verified independent audio
+upstreams. No operation is ELIGIBLE for production. The previous device
+availability check recorded three root/documentation requests, each timing
+out after about 6 seconds (HTTP 000). These are not endpoint or throughput
+measurements. See the device report in issue #198.
+
+The [Prexzy documentation](https://docs.prexzyapis.com/) still advertises
+keyless access. The [SIPUTZX terms page](https://app.siputzx.my.id/terms)
+did not return readable terms in the documentation viewer. The
+[BTCH SDK](https://github.com/hostinger-bot/btch-downloader) license covers
+the SDK. Production allowance, quotas, retention and media hosts remain
+unconfirmed for all three. The [SoundCloud API terms](https://developers.soundcloud.com/docs/api/terms-of-use/)
+and [user terms](https://soundcloud.com/terms-of-use) also apply to the
+content and access method.
+
+Next qualification requires an authorized test recording and playlist, a
+documented service allowance, and measured endpoint and media responses.
+Until then, keep the existing production routing unchanged.
