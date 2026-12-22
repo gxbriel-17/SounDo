@@ -343,6 +343,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
+import com.gxbriel.soundo.ui.components.PlayerDragEvent
+import com.gxbriel.soundo.ui.components.PlayerDragEvents
 import org.json.JSONArray
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -5157,7 +5160,6 @@ private fun UnifiedPlayerHost(
     val context = LocalContext.current
     val density = LocalDensity.current
     val view = LocalView.current
-    val scope = rememberCoroutineScope()
     LaunchedEffect(track.id, track.uri) {
         com.gxbriel.soundo.waveform.WaveformRepository.prewarmLocalWaveform(
             context = context,
@@ -5221,29 +5223,60 @@ private fun UnifiedPlayerHost(
         val expandedTopPx = 0f
         val offsetY = remember { Animatable(collapsedTopPx) }
         val horizontalPaddingMaxPx = with(density) { SoundoSpacing.l.toPx() }
-        val dragDeltas = remember { kotlinx.coroutines.channels.Channel<Float>(kotlinx.coroutines.channels.Channel.UNLIMITED) }
+        val dragEvents = remember { PlayerDragEvents() }
+        val latestPresentation by rememberUpdatedState(presentationState)
+        val changePresentation by rememberUpdatedState(onPresentationChange)
 
         var isDragging by remember { mutableStateOf(false) }
 
         LaunchedEffect(expandedTopPx, collapsedTopPx) {
-            for (firstDelta in dragDeltas) {
-                isDragging = true
-                var current = offsetY.value
-                var pending = firstDelta
+            var settle: kotlinx.coroutines.Job? = null
+            try {
                 while (true) {
-                    current = if (current + pending < expandedTopPx) {
-                        expandedTopPx + (current + pending - expandedTopPx) * 0.25f
-                    } else {
-                        (current + pending).coerceAtMost(collapsedTopPx)
+                    for (event in dragEvents.receive()) {
+                        settle?.cancelAndJoin()
+                        when (event) {
+                            is PlayerDragEvent.Delta -> {
+                                isDragging = true
+                                val next = offsetY.value + event.pixels
+                                offsetY.snapTo(if (next < expandedTopPx) {
+                                    expandedTopPx + (next - expandedTopPx) * 0.25f
+                                } else next.coerceAtMost(collapsedTopPx))
+                            }
+                            is PlayerDragEvent.Stop -> {
+                                val fraction = if (collapsedTopPx <= expandedTopPx) 1f else
+                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                                val expand = when {
+                                    event.velocity < -500f -> true
+                                    event.velocity > 500f -> false
+                                    else -> fraction < 0.65f
+                                }
+                                val targetState = if (expand) PlayerPresentationState.EXPANDED else PlayerPresentationState.COLLAPSED
+                                if (targetState != latestPresentation) SoundoHaptics.gestureEnd(view)
+                                isDragging = true
+                                changePresentation(targetState)
+                                settle = launch {
+                                    try {
+                                        offsetY.animateTo(
+                                            targetValue = if (expand) expandedTopPx else collapsedTopPx,
+                                            initialVelocity = event.velocity,
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                        )
+                                    } finally {
+                                        isDragging = false
+                                    }
+                                }
+                            }
+                        }
                     }
-                    pending = dragDeltas.tryReceive().getOrNull() ?: break
                 }
-                offsetY.snapTo(current)
+            } finally {
+                isDragging = false
             }
         }
 
         val draggableState = rememberDraggableState { delta ->
-            dragDeltas.trySend(delta)
+            dragEvents.delta(delta)
         }
 
         LaunchedEffect(presentationState) {
@@ -5342,33 +5375,7 @@ private fun UnifiedPlayerHost(
                 .draggable(
                     state = draggableState,
                     orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
-                    onDragStopped = { velocity ->
-                        scope.launch {
-                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
-                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                            }
-                            val shouldExpand = if (velocity < -500f) {
-                                true
-                            } else if (velocity > 500f) {
-                                false
-                            } else {
-                                collapsedFrac < 0.65f
-                            }
-                            val targetState = if (shouldExpand) PlayerPresentationState.EXPANDED else PlayerPresentationState.COLLAPSED
-                            val targetY = if (shouldExpand) expandedTopPx else collapsedTopPx
-                            if (targetState != presentationState) SoundoHaptics.gestureEnd(view)
-                            onPresentationChange(targetState)
-                            try {
-                                offsetY.animateTo(
-                                    targetValue = targetY,
-                                    initialVelocity = velocity,
-                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
-                                )
-                            } finally {
-                                isDragging = false
-                            }
-                        }
-                    },
+                    onDragStopped = { velocity -> dragEvents.stop(velocity) },
                 ),
             color = SoundoColors.appBackground,
         ) {
@@ -5485,7 +5492,11 @@ private fun UnifiedPlayerHost(
                             IntOffset(curX.roundToInt(), curY.roundToInt())
                         }
                         .layout { measurable, _ ->
-                            val size = expandedSizePx.roundToInt().coerceAtLeast(1)
+                            val collapsedFrac = if (collapsedTopPx <= expandedTopPx) 1f else {
+                                ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
+                            }
+                            val size = (smallSizePx + (expandedSizePx - smallSizePx) * (1f - collapsedFrac))
+                                .roundToInt().coerceAtLeast(1)
                             val placeable = measurable.measure(Constraints.fixed(size, size))
                             layout(size, size) { placeable.placeRelative(0, 0) }
                         }
@@ -5494,15 +5505,10 @@ private fun UnifiedPlayerHost(
                                 ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                             }
                             val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
-                            val size = smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac
-                            val scale = (size / expandedSizePx).coerceAtLeast(0.01f)
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                            scaleX = scale
-                            scaleY = scale
                             val radiusDp = lerp(SoundoRadius.small, SoundoRadius.artwork, expandedFrac)
-                            shape = RoundedCornerShape(radiusDp / scale)
+                            shape = RoundedCornerShape(radiusDp)
                             clip = true
-                            shadowElevation = 8.dp.toPx() * expandedFrac / scale
+                            shadowElevation = 8.dp.toPx() * expandedFrac
                         }
                         .background(artworkPlaceholderBrush),
                     contentAlignment = Alignment.Center,
