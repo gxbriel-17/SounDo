@@ -7,6 +7,8 @@ import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
+data class PlaylistRelationCount(val playlistId: String, val trackCount: Int)
+
 @Dao
 interface LibraryDao {
     @Query("SELECT * FROM tracks ORDER BY createdAt DESC")
@@ -312,6 +314,9 @@ interface LibraryDao {
 
     @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId")
     suspend fun playlistTrackCount(playlistId: String): Int
+
+    @Query("SELECT playlistId, COUNT(*) AS trackCount FROM playlist_tracks GROUP BY playlistId")
+    suspend fun playlistRelationCounts(): List<PlaylistRelationCount>
 
     @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC")
     suspend fun playlistTrackIds(playlistId: String): List<String>
