@@ -4,10 +4,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.gxbriel.soundo.backend.*
 import com.gxbriel.soundo.library.LibraryRepository
+import com.gxbriel.soundo.library.SoundoDatabase
 import com.gxbriel.soundo.network.AdaptiveStrategyEngine
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Before
@@ -131,7 +131,7 @@ class SoundCloudIntegrationTest {
     private suspend fun waitForRoomTrack(result: DownloadResult): com.gxbriel.soundo.library.TrackEntity? {
         return withTimeout(15_000L) {
             while (true) {
-                val match = LibraryRepository.observeTracks(context).first().firstOrNull { it.fileUri == result.uri.toString() }
+                val match = SoundoDatabase.get(context).libraryDao().getTrackByFileUri(result.uri.toString())
                 if (match != null) return@withTimeout match
                 delay(500)
             }
@@ -142,7 +142,7 @@ class SoundCloudIntegrationTest {
     private suspend fun waitForLocalArtwork(result: DownloadResult): Boolean {
         return withTimeout(15_000L) {
             while (true) {
-                val track = LibraryRepository.observeTracks(context).first().firstOrNull { it.fileUri == result.uri.toString() }
+                val track = SoundoDatabase.get(context).libraryDao().getTrackByFileUri(result.uri.toString())
                 val artworkUri = track?.localArtworkUri
                 if (!artworkUri.isNullOrBlank() && File(artworkUri.removePrefix("file://")).exists()) return@withTimeout true
                 if (!artworkUri.isNullOrBlank() && !artworkUri.startsWith("file://")) return@withTimeout true

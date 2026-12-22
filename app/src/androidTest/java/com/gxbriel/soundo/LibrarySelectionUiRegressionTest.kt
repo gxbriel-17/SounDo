@@ -55,10 +55,10 @@ class LibrarySelectionUiRegressionTest {
             }
             val trackId = savedUri.toString()
             LibraryRepository.syncFromStorageAsync(context, force = true)
+            compose.onNodeWithTag("nav_tab_1").performClick()
             compose.waitUntil(15000) { LibraryRepository.observeTrackUiModels(context).value.any { it.id == trackId } }
             val model = LibraryRepository.observeTrackUiModels(context).value.first { it.id == trackId }
 
-            compose.onNodeWithTag("nav_tab_1").performClick()
             libraryText(model.title).performScrollTo().performTouchInput { longClick() }
             tapSelectionAction(R.string.play)
             compose.waitUntil(15000) { PlayerRepository.state.value.currentTrack?.id == trackId }
