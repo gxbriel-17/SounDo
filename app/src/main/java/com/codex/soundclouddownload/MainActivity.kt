@@ -902,9 +902,6 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                 modifier = Modifier.fillMaxSize(),
             )
             Scaffold(
-                modifier = Modifier.graphicsLayer {
-                    compositingStrategy = CompositingStrategy.Offscreen
-                },
                 containerColor = Color.Transparent,
                 bottomBar = {
                         Column(
