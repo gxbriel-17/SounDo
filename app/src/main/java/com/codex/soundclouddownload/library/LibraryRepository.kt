@@ -414,8 +414,7 @@ object LibraryRepository {
         // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
         // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
         // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
-        val match = dao(context).downloadedBySource(source).firstOrNull()
-        if (match != null) {
+        for (match in dao(context).downloadedBySource(source)) {
             verifiedDuplicate(context, match, expectedDurationMs)?.let { verified ->
                 return@withContext verified
             }
