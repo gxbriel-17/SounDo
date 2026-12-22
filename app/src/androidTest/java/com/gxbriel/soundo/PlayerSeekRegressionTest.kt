@@ -101,6 +101,51 @@ class PlayerSeekRegressionTest {
     }
 
     @Test
+    fun seekOnDownloadedLibraryTracks() {
+        assumeTrue("Requires explicit library playback opt-in", InstrumentationRegistry.getArguments().getString("runLibrarySeek") == "true")
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.SIZE, MediaStore.MediaColumns.VOLUME_NAME,
+        )
+        val tracks = context.contentResolver.query(
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), projection,
+            "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.Audio.Media.DURATION} > ? AND ${MediaStore.Audio.Media.SIZE} > 0",
+            arrayOf("Music/SaunDo/", "Music/SounDo/", "115000"), "${MediaStore.Audio.Media._ID} ASC",
+        )?.use { cursor ->
+            buildList {
+                while (size < 3 && cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val volume = cursor.getString(5)
+                    add(PlayableTrack(
+                        id = "library-seek-$volume-$id", title = cursor.getString(1).orEmpty(),
+                        artist = cursor.getString(2).orEmpty(),
+                        uri = ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume), id),
+                        durationMs = cursor.getLong(3), bytes = cursor.getLong(4),
+                    ))
+                }
+            }
+        }.orEmpty()
+        assumeTrue("Three accessible downloaded tracks longer than 115 seconds are required", tracks.size == 3)
+        try {
+            tracks.forEach { track ->
+                instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(track)) }
+                await("downloaded track becomes seekable") {
+                    val progress = PlayerRepository.playerProgressState.value
+                    progress.isSeekable && progress.mediaId == track.id && progress.mediaUri == track.uri.toString()
+                }
+                listOf(60_000L, 100_000L, 10_000L).forEach { target ->
+                    instrumentation.runOnMainSync {
+                        assertTrue(PlayerRepository.seekTo(target, track.id, track.uri.toString(), 0))
+                    }
+                    awaitPosition(track.id, target, mediaItemIndex = 0)
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { PlayerRepository.clearQueue(context) }
+        }
+    }
+
+    @Test
     fun seekOnRealVariableBitrateMp3UsesMediaStoreContentUri() {
         val track = queryOwnerMp3Fixture("fixture-03.mp3")
         assumeTrue("Owner-provided fixture-03.mp3 is not indexed", track != null)
