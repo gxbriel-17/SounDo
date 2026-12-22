@@ -3166,18 +3166,23 @@ private fun LibraryScreen(
             }
         }
     }
-    val libraryTrackModels = remember(trackModels, deviceTrackModels, librarySource) {
+    // produceState retains its previous value until the new producer runs.
+    // Hide device rows immediately when access or indexing is disabled.
+    val accessibleDeviceTracks = com.gxbriel.soundo.library.accessibleDeviceTracks(
+        deviceTrackModels, audioAccessGranted, deviceAudioEnabled,
+    )
+    val libraryTrackModels = remember(trackModels, accessibleDeviceTracks, librarySource) {
         val downloads = trackModels.filter { it.origin != TrackOrigin.DEVICE_AUDIO }
         when (librarySource) {
             LibrarySource.All -> {
                 val downloadUris = downloads.asSequence().map { it.fileUri }.toHashSet()
                 val downloadStorageKeys = downloads.asSequence().mapNotNull { it.storageKey }.toHashSet()
-                downloads + deviceTrackModels.filterNot {
+                downloads + accessibleDeviceTracks.filterNot {
                     it.fileUri in downloadUris || it.storageKey?.let(downloadStorageKeys::contains) == true
                 }
             }
             LibrarySource.Downloads -> downloads
-            LibrarySource.Device -> deviceTrackModels
+            LibrarySource.Device -> accessibleDeviceTracks
         }
     }
 
@@ -3293,7 +3298,7 @@ private fun LibraryScreen(
     val playableTracksRef = rememberUpdatedState(playableTracks)
 
     val pendingLibraryQueue = remember { com.gxbriel.soundo.library.PendingLibraryQueue() }
-    DisposableEffect(query, sortOrder, librarySource, tab, selectedPlaylist?.id, selectedArtistName) {
+    DisposableEffect(query, sortOrder, librarySource, tab, selectedPlaylist?.id, selectedArtistName, audioAccessGranted, deviceAudioEnabled) {
         onDispose { pendingLibraryQueue.cancel() }
     }
 
@@ -3301,7 +3306,7 @@ private fun LibraryScreen(
         pendingLibraryQueue.cancel()
         if (tab != LibraryTab.Tracks || selectedPlaylist != null || selectedArtistName != null ||
             librarySource == LibrarySource.Downloads ||
-            !audioAccessGranted || query.isNotBlank() || deviceAudioItems.size >= deviceAudioCount
+            !audioAccessGranted || !deviceAudioEnabled || query.isNotBlank() || deviceAudioItems.size >= deviceAudioCount
         ) {
             action(playableTracksRef.value)
             return
