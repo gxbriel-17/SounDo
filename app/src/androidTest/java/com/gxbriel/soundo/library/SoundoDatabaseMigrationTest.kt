@@ -28,7 +28,7 @@ class SoundoDatabaseMigrationTest {
             execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('playlist', 'legacy', 0)")
             close()
         }
-        helper.runMigrationsAndValidate(name, 13, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+        helper.runMigrationsAndValidate(name, 14, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
             db.query("SELECT title FROM tracks WHERE id = 'legacy'").use {
                 assertTrue(it.moveToFirst())
                 assertEquals("Legacy", it.getString(0))
@@ -36,6 +36,27 @@ class SoundoDatabaseMigrationTest {
             db.query("SELECT trackId FROM playlist_tracks WHERE playlistId = 'playlist'").use {
                 assertTrue(it.moveToFirst())
                 assertEquals("legacy", it.getString(0))
+            }
+        }
+    }
+
+    @Test fun migration13NormalizesIndexesFromPreviouslyInstalledBuilds() {
+        val name = "migration_legacy_13_" + System.nanoTime()
+        helper.createDatabase(name, 13).apply {
+            execSQL("DROP INDEX IF EXISTS index_tracks_sourceUrl")
+            execSQL("DROP INDEX IF EXISTS index_tracks_soundcloudId")
+            execSQL("DROP INDEX IF EXISTS index_playlist_tracks_playlistId_trackId")
+            execSQL("CREATE INDEX index_tracks_downloadState_sourceUrl ON tracks(downloadState, sourceUrl)")
+            execSQL("CREATE INDEX index_tracks_downloadState_soundcloudId ON tracks(downloadState, soundcloudId)")
+            execSQL("CREATE INDEX index_tracks_localArtworkUri ON tracks(localArtworkUri)")
+            execSQL("CREATE INDEX index_tracks_createdAt ON tracks(createdAt)")
+            execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('p', 'a', 0)")
+            close()
+        }
+        helper.runMigrationsAndValidate(name, 14, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+            db.query("SELECT trackId FROM playlist_tracks WHERE playlistId = 'p'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("a", it.getString(0))
             }
         }
     }

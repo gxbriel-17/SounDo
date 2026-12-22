@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistDownloadSessionEntity::class,
         PlaylistDownloadTaskEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 abstract class SoundoDatabase : RoomDatabase() {
@@ -295,6 +295,19 @@ abstract class SoundoDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_playlist_tracks_playlistId_trackId ON playlist_tracks(playlistId, trackId)")
             }
         }
+        // Version 13 was shipped with different identity hashes on different builds.
+        // Normalize its indexes without changing any user rows.
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP INDEX IF EXISTS index_tracks_downloadState_sourceUrl")
+                db.execSQL("DROP INDEX IF EXISTS index_tracks_downloadState_soundcloudId")
+                db.execSQL("DROP INDEX IF EXISTS index_tracks_localArtworkUri")
+                db.execSQL("DROP INDEX IF EXISTS index_tracks_createdAt")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_sourceUrl ON tracks(sourceUrl)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_soundcloudId ON tracks(soundcloudId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_playlist_tracks_playlistId_trackId ON playlist_tracks(playlistId, trackId)")
+            }
+        }
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -308,6 +321,7 @@ abstract class SoundoDatabase : RoomDatabase() {
             MIGRATION_10_11,
             MIGRATION_11_12,
             MIGRATION_12_13,
+            MIGRATION_13_14,
         )
     }
 }
