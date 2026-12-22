@@ -96,15 +96,7 @@ internal object FfmpegWaveformDecoder {
             process = pb.start()
             running.set(process)
             if (cancelled.get()) return null
-            val errorStream = process.errorStream
-            Thread({
-                runCatching {
-                    errorStream.use { stream ->
-                        val buffer = ByteArray(1024)
-                        while (stream.read(buffer) >= 0) { /* drain without retaining output */ }
-                    }
-                }
-            }, "SounDo-FFmpeg-stderr").apply { isDaemon = true; start() }
+            drainErrorStream(process)
             if (directFile == null) {
                 val inputStream = context.contentResolver.openInputStream(audioUri)
                 if (inputStream == null) {
@@ -202,6 +194,16 @@ internal object FfmpegWaveformDecoder {
         runCatching { process.outputStream.close() }
         runCatching { process.errorStream.close() }
     }
+
+    internal fun drainErrorStream(process: Process): Thread =
+        Thread({
+            runCatching {
+                process.errorStream.use { stream ->
+                    val buffer = ByteArray(1024)
+                    while (stream.read(buffer) >= 0) { /* discard output */ }
+                }
+            }
+        }, "SounDo-FFmpeg-stderr").apply { isDaemon = true; start() }
 
     private fun resolveReadableFile(context: Context, uri: Uri): File? {
         if (uri.scheme == "file") {
