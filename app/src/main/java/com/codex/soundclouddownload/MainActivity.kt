@@ -3249,6 +3249,9 @@ private fun LibraryScreen(
             emptyList()
         }
     }
+    val playlistGridRows = remember(filteredPlaylists, isPlaylistsGrid) {
+        if (isPlaylistsGrid) filteredPlaylists.chunked(2) else emptyList()
+    }
 
     val unknownArtistLabel = stringResource(R.string.unknown_artist)
     val initiallyGroupedArtists = remember(libraryTrackModels, tab, selectedArtistName, unknownArtistLabel) {
@@ -3985,7 +3988,7 @@ private fun LibraryScreen(
                                 )
                             }
                         } else if (isPlaylistsGrid) {
-                            items(filteredPlaylists.chunked(2), key = { row -> row.joinToString("_") { it.id } }, contentType = { "playlist_grid_row" }) { rowPlaylists ->
+                            items(playlistGridRows, key = { row -> row.joinToString("_") { it.id } }, contentType = { "playlist_grid_row" }) { rowPlaylists ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
@@ -4571,6 +4574,9 @@ private fun LightweightTrackRow(
 
 @Composable
 private fun PlaylistCard(playlist: PlaylistEntity, onClick: () -> Unit) {
+    val date = remember(playlist.updatedAtMs, Locale.getDefault(), java.util.TimeZone.getDefault().id) {
+        dateLine(playlist.updatedAtMs)
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -4604,7 +4610,7 @@ private fun PlaylistCard(playlist: PlaylistEntity, onClick: () -> Unit) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(playlist.title, style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(pluralStringResource(R.plurals.track_count, playlist.succeeded.coerceAtLeast(playlist.trackCount), playlist.succeeded.coerceAtLeast(playlist.trackCount)), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
-                Text(dateLine(playlist.updatedAtMs), style = SoundoTypography.meta, color = SoundoColors.textMuted)
+                Text(date, style = SoundoTypography.meta, color = SoundoColors.textMuted)
             }
         }
     }
