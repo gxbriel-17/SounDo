@@ -1801,7 +1801,7 @@ object LibraryJankCounters {
     @Volatile private var enabled = false
 
     fun setEnabled(value: Boolean) {
-        enabled = BuildConfig.DEBUG && value
+        enabled = BuildConfig.LIBRARY_DIAGNOSTICS_ALLOWED && value
         if (!enabled) {
             rowCounts.clear()
             requestCounts.clear()

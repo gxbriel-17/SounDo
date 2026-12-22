@@ -12,6 +12,8 @@
                 <action android:name="com.gxbriel.soundo.benchmark.action.CLEAR_PLAYER_FIXTURE" />
                 <action android:name="com.gxbriel.soundo.benchmark.action.BEGIN_PLAYER_WINDOW" />
                 <action android:name="com.gxbriel.soundo.benchmark.action.END_PLAYER_WINDOW" />
+                <action android:name="com.gxbriel.soundo.benchmark.action.BEGIN_LIBRARY_DIAGNOSTICS" />
+                <action android:name="com.gxbriel.soundo.benchmark.action.END_LIBRARY_DIAGNOSTICS" />
             </intent-filter>
         </receiver>
     </application>
