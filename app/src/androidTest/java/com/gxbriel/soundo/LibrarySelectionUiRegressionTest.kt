@@ -11,12 +11,15 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.gxbriel.soundo.backend.StorageManager
 import com.gxbriel.soundo.library.LibraryRepository
 import com.gxbriel.soundo.library.SoundoDatabase
+import com.gxbriel.soundo.library.TrackEntity
 import com.gxbriel.soundo.playback.PlayerRepository
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -54,21 +57,34 @@ class LibrarySelectionUiRegressionTest {
                 ).audio.uri
             }
             val trackId = savedUri.toString()
-            LibraryRepository.syncFromStorageAsync(context, force = true)
+            runBlocking {
+                SoundoDatabase.get(context).libraryDao().insertTrackIfMissing(
+                    TrackEntity(
+                        id = trackId, soundcloudId = null, title = title, artist = artist,
+                        artworkUrl = null, localArtworkUri = null, fileUri = trackId,
+                        displayName = "$artist - $title.wav", relativePath = null,
+                        bytes = audio.length(), durationMs = 120_000L, sourceUrl = null,
+                        downloadState = "DOWNLOADED", createdAt = 1L, updatedAt = 1L,
+                    ),
+                )
+            }
             compose.onNodeWithTag("nav_tab_1").performClick()
             compose.waitUntil(15000) { LibraryRepository.observeTrackUiModels(context).value.any { it.id == trackId } }
             val model = LibraryRepository.observeTrackUiModels(context).value.first { it.id == trackId }
 
-            libraryText(model.title).performScrollTo().performTouchInput { longClick() }
+            scrollToLibraryText(model.title)
+            libraryText(model.title).performTouchInput { longClick() }
             tapSelectionAction(R.string.play)
             compose.waitUntil(15000) { PlayerRepository.state.value.currentTrack?.id == trackId }
             compose.onNodeWithTag("player_collapse").performClick()
             assertSelectionIsReachableAndCancelDeletion()
             context.contentResolver.openInputStream(savedUri)!!.use { assertTrue(it.read() >= 0) }
             tapSelectionAction(R.string.cancel)
+            compose.onNodeWithTag("library_list").performScrollToIndex(0)
             compose.onNodeWithTag("segment_2").performClick()
-            libraryText(model.artist).performScrollTo().performClick()
-            libraryText(model.title).performScrollTo().performTouchInput { longClick() }
+            scrollToLibraryText(model.artist)
+            libraryText(model.artist).performClick()
+            libraryText(model.title).performTouchInput { longClick() }
             assertSelectionIsReachableAndCancelDeletion()
             context.contentResolver.openInputStream(savedUri)!!.use { assertTrue(it.read() >= 0) }
             tapSelectionAction(R.string.cancel)
@@ -113,4 +129,8 @@ class LibrarySelectionUiRegressionTest {
     private fun libraryText(text: String) = compose.onNode(
         hasText(text) and !hasTestTag("mini_player") and !hasAnyAncestor(hasTestTag("mini_player")),
     )
+
+    private fun scrollToLibraryText(text: String) {
+        compose.onNodeWithTag("library_list").performScrollToNode(hasText(text))
+    }
 }
