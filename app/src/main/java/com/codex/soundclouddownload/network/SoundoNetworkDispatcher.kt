@@ -6,8 +6,6 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.common.util.UnstableApi
-import coil3.ImageLoader
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.backend.ByeDpiEngine
 import okhttp3.OkHttpClient
@@ -164,23 +162,6 @@ object SoundoNetworkDispatcher {
         val httpDataSourceFactory = OkHttpDataSource.Factory(sharedOkHttpClient)
             .setUserAgent(USER_AGENT)
         return DefaultDataSource.Factory(context.applicationContext, httpDataSourceFactory)
-    }
-
-    private var globalImageLoader: ImageLoader? = null
-    private val imageLoaderLock = Any()
-
-    fun getImageLoader(context: Context): ImageLoader {
-        return synchronized(imageLoaderLock) {
-            globalImageLoader ?: ImageLoader.Builder(context.applicationContext)
-                .components {
-                    add(
-                        OkHttpNetworkFetcherFactory(
-                            callFactory = { sharedOkHttpClient }
-                        )
-                    )
-                }
-                .build().also { globalImageLoader = it }
-        }
     }
 
     fun getActiveSoundCloudProxyUrl(): String? {

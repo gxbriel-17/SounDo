@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import java.io.File
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -36,16 +37,17 @@ internal object FfmpegWaveformDecoder {
         suspendCancellableCoroutine { continuation ->
             val cancelled = AtomicBoolean(false)
             val running = AtomicReference<Process?>(null)
+            val input = AtomicReference<InputStream?>(null)
             continuation.invokeOnCancellation {
                 cancelled.set(true)
                 // Process cleanup can block. Keep it off the cancelling thread.
-                running.get()?.let { process ->
-                    Thread({ runCatching { process.destroy() } }, "SounDo-FFmpeg-stop")
-                        .apply { isDaemon = true; start() }
-                }
+                Thread({
+                    running.get()?.let(::stopProcess)
+                    runCatching { input.getAndSet(null)?.close() }
+                }, "SounDo-FFmpeg-stop").apply { isDaemon = true; start() }
             }
             Thread({
-                val result = runCatching { decodeBlocking(context, audioUri, durationUs, cancelled, running) }.getOrNull()
+                val result = runCatching { decodeBlocking(context, audioUri, durationUs, cancelled, running, input) }.getOrNull()
                 continuation.resume(result)
             }, "SounDo-FFmpeg").apply { isDaemon = true; start() }
         }
@@ -57,6 +59,7 @@ internal object FfmpegWaveformDecoder {
         durationUs: Long,
         cancelled: AtomicBoolean,
         running: AtomicReference<Process?>,
+        input: AtomicReference<InputStream?>,
     ): WaveformRawProfile? {
         if (durationUs <= 0L) return null
         val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
@@ -113,13 +116,18 @@ internal object FfmpegWaveformDecoder {
                     process.destroy()
                     return null
                 }
+                input.set(inputStream)
+                if (cancelled.get()) {
+                    input.getAndSet(null)?.close()
+                    return null
+                }
                 val procOut = process.outputStream
                 feederThread = Thread {
                     runCatching {
                         inputStream.use { src ->
                             procOut.use { dst ->
                                 val buf = ByteArray(16_384)
-                                while (true) {
+                                while (!cancelled.get()) {
                                     val n = src.read(buf)
                                     if (n <= 0) break
                                     dst.write(buf, 0, n)
@@ -183,10 +191,21 @@ internal object FfmpegWaveformDecoder {
             Log.w(TAG, "FFmpeg fallback failed: ${t.javaClass.simpleName}: ${t.message}")
             return null
         } finally {
-            runCatching { process?.destroy() }
+            process?.let(::stopProcess)
+            runCatching { input.getAndSet(null)?.close() }
             runCatching { feederThread?.interrupt() }
             running.compareAndSet(process, null)
         }
+    }
+
+    internal fun stopProcess(process: Process) {
+        runCatching { process.destroy() }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            runCatching { if (process.isAlive) process.destroyForcibly() }
+        }
+        runCatching { process.inputStream.close() }
+        runCatching { process.outputStream.close() }
+        runCatching { process.errorStream.close() }
     }
 
     private fun resolveReadableFile(context: Context, uri: Uri): File? {
