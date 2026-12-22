@@ -23,6 +23,45 @@ class WaveformCacheLatencyDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun recordsDownloadedLibraryLatencyWithoutDeletingCache() = runBlocking {
+        assumeTrue("Requires explicit library analysis opt-in", InstrumentationRegistry.getArguments().getString("runLibraryWaveform") == "true")
+        val cursor = context.contentResolver.query(
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+            arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.SIZE, MediaStore.MediaColumns.VOLUME_NAME),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.Audio.Media.DURATION} > 0",
+            arrayOf("Music/SaunDo/", "Music/SounDo/"), "${MediaStore.Audio.Media._ID} ASC",
+        )
+        val candidates = cursor?.use { c ->
+            buildList {
+                while (size < 20 && c.moveToNext()) {
+                    val volume = c.getString(3)
+                    add(Fixture("", ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume), c.getLong(0)), c.getLong(1), c.getLong(2)))
+                }
+            }
+        }.orEmpty()
+        var measured = 0
+        for (fixture in candidates) {
+            val digest = WaveformDiskCache.computeMediaRevisionDigest(context, fixture.uri, fixture.durationMs) ?: continue
+            if (WaveformDiskCache.read(context.cacheDir, digest) != null) continue
+            val id = "library-latency-${SystemClock.elapsedRealtimeNanos()}"
+            val (coldMs, peaks) = timed {
+                WaveformRepository.loadOrGenerateLocalWaveform(context, id, fixture.uri, fixture.durationMs)
+            }
+            assertTrue("Downloaded track waveform generation failed", peaks != null && peaks.size == 256)
+            val ram = List(5) { timed { WaveformRepository.loadOrGenerateLocalWaveform(context, id, fixture.uri, fixture.durationMs) } }
+            assertTrue(ram.all { it.second != null })
+            val file = File(context.cacheDir, "waveforms_v2/${WaveformDiskCache.cacheKeyHex(digest)}.swf2")
+            awaitDiskWrite(file)
+            val disk = List(5) { i -> timed { WaveformRepository.loadOrGenerateLocalWaveform(context, "$id-disk-$i", fixture.uri, fixture.durationMs) } }
+            assertTrue(disk.all { it.second != null })
+            Log.i(TAG, "librarySample=$measured bytes=${fixture.bytes} durationMs=${fixture.durationMs} coldMs=$coldMs ramP50Ms=${percentile50(ram.map { it.first })} diskP50Ms=${percentile50(disk.map { it.first })}")
+            measured++
+            if (measured == 3) break
+        }
+        assertTrue("No uncached downloaded tracks with stable revisions were available", measured > 0)
+    }
+
+    @Test
     fun recordsColdRamAndDiskLatencyForSmallOwnerFixtureSet() = runBlocking {
         val fixtures = listOf("fixture-01.mp3", "fixture-02.mp3", "fixture-03.mp3")
             .mapNotNull(::queryFixture)
