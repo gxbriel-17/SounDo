@@ -3613,6 +3613,7 @@ private fun LibraryScreen(
                         SoundoTextField(
                             value = query,
                             onValueChange = { query = it },
+                            modifier = Modifier.testTag("library_search"),
                             placeholderText = stringResource(R.string.library_search_placeholder),
                             leadingIcon = Icons.Rounded.Search,
                             onClear = if (query.isNotEmpty()) { { query = "" } } else null,
@@ -3625,6 +3626,7 @@ private fun LibraryScreen(
                                 SoundoPillChip(
                                     label = stringResource(labelRes),
                                     selected = librarySource == source,
+                                    modifier = Modifier.testTag("library_source_${source.name}"),
                                     onClick = {
                                         librarySource = source
                                         selectedTrackIds = emptySet()
