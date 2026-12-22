@@ -3564,7 +3564,7 @@ private fun LibraryScreen(
                 horizontalPadding = 0.dp,
             )
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("library_list"),
                 contentPadding = PaddingValues(
                     start = SoundoSpacing.outerHorizontal,
                     top = SoundoSpacing.l,

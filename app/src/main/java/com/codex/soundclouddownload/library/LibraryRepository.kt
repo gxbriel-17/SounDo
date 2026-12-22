@@ -78,25 +78,8 @@ object LibraryRepository {
         val deletedFiles: Int,
     )
 
-    private var cachedTracksState: StateFlow<List<TrackEntity>>? = null
     private var cachedTrackUiModelsState: StateFlow<List<TrackUiModel>>? = null
     private val tracksLock = Any()
-
-    fun observeTracks(context: Context): StateFlow<List<TrackEntity>> {
-        val appContext = context.applicationContext
-        synchronized(tracksLock) {
-            val existing = cachedTracksState
-            if (existing != null) return existing
-            val state = dao(appContext).observeTracks()
-                .stateIn(
-                    scope = scope,
-                    started = kotlinx.coroutines.flow.SharingStarted.Eagerly,
-                    initialValue = emptyList(),
-                )
-            cachedTracksState = state
-            return state
-        }
-    }
 
     fun observeTrackUiModels(context: Context): StateFlow<List<TrackUiModel>> {
         val appContext = context.applicationContext
@@ -109,7 +92,7 @@ object LibraryRepository {
                 }
             }.stateIn(
                 scope = scope,
-                started = kotlinx.coroutines.flow.SharingStarted.Eagerly,
+                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
                 initialValue = emptyList(),
             )
             cachedTrackUiModelsState = state
