@@ -14,6 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.gxbriel.soundo.backend.AppLogger
+import com.gxbriel.soundo.BuildConfig
 import com.gxbriel.soundo.SettingsRepository
 import com.gxbriel.soundo.StartupTrace
 import java.io.File
@@ -88,6 +89,7 @@ object PlayerRepository {
     private var controller: MediaController? = null
     private var connecting = false
     private var tickerJob: Job? = null
+    private var seekObservationJob: Job? = null
     private var playRequestJob: Job? = null
     private var originalQueue: List<PlayableTrack> = emptyList()
     private var queue: List<PlayableTrack> = emptyList()
@@ -398,6 +400,20 @@ object PlayerRepository {
         pendingSeek = request
         player.seekTo(targetPos)
         AppLogger.i(TAG, "PLAYER_SEEK_DISPATCH index=${itemIdentity.mediaItemIndex} durationMs=$durationMs targetMs=$targetPos")
+        if (BuildConfig.DEBUG) {
+            seekObservationJob?.cancel()
+            seekObservationJob = scope.launch {
+                var previousDelay = 0L
+                for (elapsed in listOf(250L, 1000L, 2000L)) {
+                    delay(elapsed - previousDelay)
+                    previousDelay = elapsed
+                    if (playerItemIdentity(player) != itemIdentity) return@launch
+                    AppLogger.i(TAG, "PLAYER_SEEK_OBSERVED elapsedMs=$elapsed targetMs=$targetPos " +
+                        "rawPositionMs=${player.currentPosition} durationMs=${player.duration} " +
+                        "playing=${player.isPlaying} state=${player.playbackState}")
+                }
+            }
+        }
         updateState(player)
         return true
     }
