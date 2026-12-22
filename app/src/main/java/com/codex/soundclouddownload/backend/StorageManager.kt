@@ -449,7 +449,7 @@ object StorageManager {
         nameFilter: ((String) -> Boolean)? = null,
     ): List<SavedAudioFile> = querySavedAudioPaths(context, listOf(relativePath), nameFilter).orEmpty()
 
-    private fun querySavedAudioPaths(
+    internal fun querySavedAudioPaths(
         context: Context,
         relativePaths: List<String>,
         nameFilter: ((String) -> Boolean)? = null,
