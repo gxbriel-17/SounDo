@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistDownloadSessionEntity::class,
         PlaylistDownloadTaskEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class SoundoDatabase : RoomDatabase() {
@@ -308,6 +308,12 @@ abstract class SoundoDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_playlist_tracks_playlistId_trackId ON playlist_tracks(playlistId, trackId)")
             }
         }
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_localArtworkUri ON tracks(localArtworkUri)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_playlists_localCoverUri ON playlists(localCoverUri)")
+            }
+        }
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -322,6 +328,7 @@ abstract class SoundoDatabase : RoomDatabase() {
             MIGRATION_11_12,
             MIGRATION_12_13,
             MIGRATION_13_14,
+            MIGRATION_14_15,
         )
     }
 }

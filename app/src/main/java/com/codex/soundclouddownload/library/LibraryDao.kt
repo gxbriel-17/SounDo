@@ -285,7 +285,8 @@ interface LibraryDao {
         failed: Int, previewTracksJson: String, updatedAtMs: Long, expectedStamp: Long,
     ): Int
 
-    @Query("""SELECT EXISTS(SELECT 1 FROM tracks WHERE localArtworkUri = :artwork OR fileUri = :fileUri)
+    @Query("""SELECT EXISTS(SELECT 1 FROM tracks WHERE localArtworkUri = :artwork)
+        OR EXISTS(SELECT 1 FROM tracks WHERE fileUri = :fileUri)
         OR EXISTS(SELECT 1 FROM playlists WHERE localCoverUri = :artwork)""")
     suspend fun isArtworkReferenced(artwork: String, fileUri: String): Boolean
     @Query("SELECT localCoverUri FROM playlists WHERE id = :id AND coverUrl IS :url")
