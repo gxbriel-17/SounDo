@@ -135,11 +135,13 @@ android {
 
     buildTypes {
         debug {
+            buildConfigField("boolean", "LIBRARY_DIAGNOSTICS_ALLOWED", "true")
             // No ads in SoundCloud project
             val stagingCheckoutToken = providers.environmentVariable("PRO_STAGING_CHECKOUT_TOKEN").orElse("").get()
             buildConfigField("String", "PRO_STAGING_CHECKOUT_TOKEN", "\"${stagingCheckoutToken}\"")
         }
         release {
+            buildConfigField("boolean", "LIBRARY_DIAGNOSTICS_ALLOWED", "false")
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
@@ -152,6 +154,7 @@ android {
         }
         create("benchmark") {
             initWith(getByName("release"))
+            buildConfigField("boolean", "LIBRARY_DIAGNOSTICS_ALLOWED", "true")
             applicationIdSuffix = ".benchmark"
             isDebuggable = false
             isJniDebuggable = false

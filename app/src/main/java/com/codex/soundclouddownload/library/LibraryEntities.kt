@@ -10,7 +10,7 @@ const val FAVORITES_PLAYLIST_ID = "favorites"
 
 @Entity(
     tableName = "tracks",
-    indices = [Index(value = ["fileUri"], unique = true), Index(value = ["sourceUrl"]), Index(value = ["soundcloudId"])],
+    indices = [Index(value = ["fileUri"], unique = true), Index(value = ["sourceUrl"]), Index(value = ["soundcloudId"]), Index(value = ["localArtworkUri"])],
 )
 @Immutable
 data class TrackEntity(
@@ -202,7 +202,7 @@ data class DeviceAudioScanStageEntity(
     val generationModified: Long?,
     val indexedAtMs: Long,
 )
-@Entity(tableName = "playlists")
+@Entity(tableName = "playlists", indices = [Index(value = ["localCoverUri"])])
 @Immutable
 data class PlaylistEntity(
     @PrimaryKey val id: String,

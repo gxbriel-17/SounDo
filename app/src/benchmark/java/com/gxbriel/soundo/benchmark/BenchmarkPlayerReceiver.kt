@@ -11,6 +11,7 @@ import com.gxbriel.soundo.library.TrackEntity
 import com.gxbriel.soundo.library.TrackOrigin
 import com.gxbriel.soundo.playback.PlayableTrack
 import com.gxbriel.soundo.playback.PlayerRepository
+import com.gxbriel.soundo.ui.components.LibraryJankCounters
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -39,6 +40,17 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
                     ACTION_CLEAR_LIBRARY_FIXTURE -> withContext(Dispatchers.IO) { clearLibrary(appContext) }
                     ACTION_BEGIN_PLAYER_WINDOW -> beginPlayerWindow()
                     ACTION_END_PLAYER_WINDOW -> endPlayerWindow()
+                    ACTION_BEGIN_LIBRARY_DIAGNOSTICS -> {
+                        check(appContext.packageName == BENCHMARK_PACKAGE)
+                        LibraryJankCounters.setEnabled(false)
+                        LibraryJankCounters.reset("benchmark_begin")
+                        LibraryJankCounters.setEnabled(true)
+                    }
+                    ACTION_END_LIBRARY_DIAGNOSTICS -> {
+                        check(appContext.packageName == BENCHMARK_PACKAGE)
+                        LibraryJankCounters.snapshot("benchmark_end")
+                        LibraryJankCounters.setEnabled(false)
+                    }
                     else -> error("Unknown benchmark player action")
                 }
                 pending.setResultCode(RESULT_SUCCESS)
@@ -196,6 +208,8 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
         const val ACTION_START_PLAYER_FIXTURE = "com.gxbriel.soundo.benchmark.action.START_PLAYER_FIXTURE"
         const val ACTION_CLEAR_PLAYER_FIXTURE = "com.gxbriel.soundo.benchmark.action.CLEAR_PLAYER_FIXTURE"
         const val ACTION_BEGIN_PLAYER_WINDOW = "com.gxbriel.soundo.benchmark.action.BEGIN_PLAYER_WINDOW"
+        const val ACTION_BEGIN_LIBRARY_DIAGNOSTICS = "com.gxbriel.soundo.benchmark.action.BEGIN_LIBRARY_DIAGNOSTICS"
+        const val ACTION_END_LIBRARY_DIAGNOSTICS = "com.gxbriel.soundo.benchmark.action.END_LIBRARY_DIAGNOSTICS"
         const val ACTION_END_PLAYER_WINDOW = "com.gxbriel.soundo.benchmark.action.END_PLAYER_WINDOW"
 
         const val FIXTURE_TITLE = "SounDo benchmark fixture"

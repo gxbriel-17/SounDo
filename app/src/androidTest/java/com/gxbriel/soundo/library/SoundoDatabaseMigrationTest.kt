@@ -28,7 +28,7 @@ class SoundoDatabaseMigrationTest {
             execSQL("INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES ('playlist', 'legacy', 0)")
             close()
         }
-        helper.runMigrationsAndValidate(name, 14, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+        helper.runMigrationsAndValidate(name, 15, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
             db.query("SELECT title FROM tracks WHERE id = 'legacy'").use {
                 assertTrue(it.moveToFirst())
                 assertEquals("Legacy", it.getString(0))
@@ -36,6 +36,28 @@ class SoundoDatabaseMigrationTest {
             db.query("SELECT trackId FROM playlist_tracks WHERE playlistId = 'playlist'").use {
                 assertTrue(it.moveToFirst())
                 assertEquals("legacy", it.getString(0))
+            }
+        }
+    }
+
+    @Test fun migration14AddsArtworkLookupIndexes() {
+        val name = "artwork_indexes_" + System.nanoTime()
+        helper.createDatabase(name, 14).apply {
+            execSQL("""INSERT INTO tracks (id, title, artist, fileUri, displayName, bytes, durationMs,
+                downloadState, origin, createdAt, updatedAt, metadataOverridden)
+                VALUES ('art', 'Artwork', 'Artist', 'content://media/art', 'art', 1, 1000,
+                'DOWNLOADED', 'UNKNOWN', 1, 1, 0)""")
+            close()
+        }
+        helper.runMigrationsAndValidate(name, 15, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+            for (index in listOf("index_tracks_localArtworkUri", "index_playlists_localCoverUri")) {
+                db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = '$index'").use {
+                    assertTrue("Missing $index", it.moveToFirst())
+                }
+            }
+            db.query("SELECT title FROM tracks WHERE id = 'art'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("Artwork", it.getString(0))
             }
         }
     }
