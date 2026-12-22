@@ -27,7 +27,10 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks WHERE downloadState = \"DOWNLOADED\" AND sourceUrl = :source ORDER BY createdAt DESC")
     suspend fun downloadedBySource(source: String): List<TrackEntity>
 
-    @Query("SELECT * FROM tracks WHERE downloadState = \"DOWNLOADED\" AND (sourceUrl IN (:sources) OR (:soundcloudId IS NOT NULL AND soundcloudId = :soundcloudId)) ORDER BY createdAt DESC")
+    @Query("""SELECT * FROM tracks WHERE downloadState = 'DOWNLOADED' AND sourceUrl IN (:sources)
+        UNION
+        SELECT * FROM tracks WHERE downloadState = 'DOWNLOADED' AND soundcloudId = :soundcloudId
+        ORDER BY createdAt DESC""")
     suspend fun downloadedByIdentity(sources: List<String>, soundcloudId: String?): List<TrackEntity>
 
     // SQLite lower/trim only agree with Kotlin for printable ASCII. Keep every
