@@ -73,7 +73,7 @@ class PlaybackService : MediaSessionService() {
             setEnableDecoderFallback(true)
         }
         val extractorsFactory = androidx.media3.extractor.DefaultExtractorsFactory()
-            .setMp3ExtractorFlags(androidx.media3.extractor.mp3.Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+            .setMp3ExtractorFlags(androidx.media3.extractor.mp3.Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS)
             .setConstantBitrateSeekingEnabled(true)
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(

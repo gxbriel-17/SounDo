@@ -46,7 +46,7 @@ class MuzofondAndLmusicParserTest {
         assertEquals("Lofi & Chill", track.artist)
         assertEquals("ГОЛОГРАММА", track.title)
         assertEquals(162_000L, track.durationMs)
-        assertEquals("https://muzofond.fm/img/collections/410220_small.jpg", track.artworkUrl)
+        assertEquals("https://muzofond.fm/img/collections/410220_large.jpg", track.artworkUrl)
         assertEquals("https://dl3s5.muzofond.fm/track.mp3", track.downloadUrl)
         assertEquals("https://muzofond.fm/track/14702848", track.sourcePageUrl)
 
