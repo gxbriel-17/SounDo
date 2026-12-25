@@ -40,7 +40,11 @@ object MusicCandidateConfidence {
         source: SearchSource,
         description: String? = null,
     ): MusicConfidenceResult {
-        var score = if (source == SearchSource.SOUNDCLOUD || source == SearchSource.HITMO) 0.85f else 0.50f
+        var score = if (source == SearchSource.SOUNDCLOUD ||
+            source == SearchSource.HITMO ||
+            source == SearchSource.MUZOFOND ||
+            source == SearchSource.LMUSIC
+        ) 0.85f else 0.50f
         val reasons = mutableListOf<String>()
 
         // 1. Duration sanity check

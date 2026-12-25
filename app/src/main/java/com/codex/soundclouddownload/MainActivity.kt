@@ -257,6 +257,10 @@ import com.gxbriel.soundo.backend.PlaylistQueueStateUpdates
 import com.gxbriel.soundo.backend.SharedUrlParser
 import com.gxbriel.soundo.backend.HitmoSearchProvider
 import com.gxbriel.soundo.backend.hitmo.HitmoProvider
+import com.gxbriel.soundo.backend.lmusic.LmusicProvider
+import com.gxbriel.soundo.backend.lmusic.LmusicSearchProvider
+import com.gxbriel.soundo.backend.muzofond.MuzofondProvider
+import com.gxbriel.soundo.backend.muzofond.MuzofondSearchProvider
 import com.gxbriel.soundo.backend.RutubeProvider
 import com.gxbriel.soundo.backend.RutubeSearchProvider
 import com.gxbriel.soundo.backend.SearchSource
@@ -1436,6 +1440,8 @@ private fun DownloadScreen(
                     val meta = when {
                         RutubeProvider.isRutubeUrl(action.url) -> RutubeProvider.fetchMetadata(context, action.url)
                         HitmoProvider.isHitmoUrl(action.url) -> HitmoProvider.fetchMetadata(context, action.url)
+                        MuzofondProvider.isMuzofondUrl(action.url) -> MuzofondProvider.fetchMetadata(context, action.url)
+                        LmusicProvider.isLmusicUrl(action.url) -> LmusicProvider.fetchMetadata(context, action.url)
                         else -> SoundCloudProvider.fetchMetadata(context, action.url)
                     }
                     val keys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
@@ -1535,6 +1541,10 @@ private fun DownloadScreen(
                     metadata = RutubeProvider.fetchMetadata(context, trimmed)
                 } else if (HitmoProvider.isHitmoUrl(trimmed)) {
                     metadata = HitmoProvider.fetchMetadata(context, trimmed)
+                } else if (MuzofondProvider.isMuzofondUrl(trimmed)) {
+                    metadata = MuzofondProvider.fetchMetadata(context, trimmed)
+                } else if (LmusicProvider.isLmusicUrl(trimmed)) {
+                    metadata = LmusicProvider.fetchMetadata(context, trimmed)
                 } else if (trimmed.contains("/sets/", ignoreCase = true)) {
                     val queue = PlaylistDownloadOrchestrator.resolveQueue(context, trimmed)
                     playlistQueue = queue
@@ -1551,6 +1561,8 @@ private fun DownloadScreen(
                     val finalState = com.gxbriel.soundo.search.GlobalSearchMerger.executeProgressiveSearch(
                         query = trimmed,
                         providers = listOf(
+                            { MuzofondSearchProvider.search(trimmed, limit = 5) },
+                            { LmusicSearchProvider.search(trimmed, limit = 5) },
                             { HitmoSearchProvider.search(trimmed, limit = 5) },
                             { SoundCloudSearchProvider.search(context, trimmed, limit = 5) },
                             { RutubeSearchProvider.search(trimmed, limit = 5) },
@@ -1951,6 +1963,10 @@ private fun DownloadScreen(
                                     RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
                                     HitmoProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else if (result.source == SearchSource.MUZOFOND || MuzofondProvider.isMuzofondUrl(result.canonicalUrl)) {
+                                    MuzofondProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else if (result.source == SearchSource.LMUSIC || LmusicProvider.isLmusicUrl(result.canonicalUrl)) {
+                                    LmusicProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else {
                                     SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
@@ -1995,6 +2011,10 @@ private fun DownloadScreen(
                                     RutubeProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
                                     HitmoProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else if (result.source == SearchSource.MUZOFOND || MuzofondProvider.isMuzofondUrl(result.canonicalUrl)) {
+                                    MuzofondProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else if (result.source == SearchSource.LMUSIC || LmusicProvider.isLmusicUrl(result.canonicalUrl)) {
+                                    LmusicProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else {
                                     SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
@@ -2345,17 +2365,25 @@ private fun SearchResultItem(
                 ) {
                     val isRutube = result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true)
                     val isHitmo = result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)
+                    val isMuzofond = result.source == SearchSource.MUZOFOND || MuzofondProvider.isMuzofondUrl(result.canonicalUrl)
+                    val isLmusic = result.source == SearchSource.LMUSIC || LmusicProvider.isLmusicUrl(result.canonicalUrl)
                     val badgeBg = when {
+                        isMuzofond -> Color(0xFF00BFA5).copy(alpha = 0.16f)
+                        isLmusic -> Color(0xFF448AFF).copy(alpha = 0.16f)
                         isHitmo -> Color(0xFFFF4081).copy(alpha = 0.16f)
                         isRutube -> Color(0xFFE52E2E).copy(alpha = 0.16f)
                         else -> Color(0xFFFF5500).copy(alpha = 0.14f)
                     }
                     val badgeColor = when {
+                        isMuzofond -> Color(0xFF00BFA5)
+                        isLmusic -> Color(0xFF448AFF)
                         isHitmo -> Color(0xFFFF4081)
                         isRutube -> Color(0xFFFF5252)
                         else -> Color(0xFFFF5500)
                     }
                     val badgeText = when {
+                        isMuzofond -> "MF"
+                        isLmusic -> "LM"
                         isHitmo -> "HM"
                         isRutube -> "RT"
                         else -> "SC"

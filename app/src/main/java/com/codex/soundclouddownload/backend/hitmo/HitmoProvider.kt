@@ -40,9 +40,9 @@ object HitmoProvider {
     // Feature flag
     const val HITMO_PROVIDER_ENABLED = true
 
-    // Verified mirrors
-    private const val PRIMARY_HOST = "https://eu.hitmoz.com"
-    private val FALLBACK_MIRRORS = listOf("https://ru.hitmoz.org")
+    // Verified mirrors (ru.hitmoz.org responds directly in Russia; eu.hitmoz.com redirects to blocked ru.hitmox.org)
+    private const val PRIMARY_HOST = "https://ru.hitmoz.org"
+    private val FALLBACK_MIRRORS = listOf("https://eu.hitmoz.com")
 
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
