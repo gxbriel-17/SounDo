@@ -113,6 +113,7 @@ object MuzofondHtmlParser {
                 ?.takeIf { it > 0L }?.times(1000L)
             val artworkUrl = DATA_IMG_REGEX.find(block)?.groupValues?.get(1)
                 ?.let { DirectMp3DownloadSupport.resolveHttpsUrl(it, baseHost) }
+                ?.let(::upgradeArtworkUrl)
             val pageUrl = TRACK_LINK_REGEX.find(block)?.groupValues?.get(1)
                 ?.let { DirectMp3DownloadSupport.resolveHttpsUrl(it, baseHost) }
 
@@ -128,6 +129,9 @@ object MuzofondHtmlParser {
         }
         return results
     }
+
+    internal fun upgradeArtworkUrl(url: String): String =
+        url.replace(Regex("""_small(?=\.[a-zA-Z0-9]+(?:\?.*)?$)""", RegexOption.IGNORE_CASE), "_large")
 
     private fun stripTagsAndUnescape(raw: String): String =
         DirectMp3DownloadSupport.unescapeHtml(raw.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " "))
