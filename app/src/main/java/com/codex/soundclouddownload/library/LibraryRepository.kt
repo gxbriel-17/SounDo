@@ -365,7 +365,7 @@ object LibraryRepository {
             .toSet()
         AppLogger.i(
             TAG,
-            "SC_DUPLICATE_CHECK_START title=\"${metadata.title}\" artist=\"${metadata.artist.orEmpty()}\" sourceCandidates=${sourceCandidates.size}",
+            "SC_DUPLICATE_CHECK_START sourceCandidates=${sourceCandidates.size}",
         )
         findDownloadedResultInternal(
             context = context,
@@ -388,7 +388,7 @@ object LibraryRepository {
         val sourceCandidates = listOfNotNull(sourceUrl?.trim()).filter { it.isNotBlank() }.toSet()
         AppLogger.i(
             TAG,
-            "SC_DUPLICATE_CHECK_START title=\"$title\" artist=\"${artist.orEmpty()}\" sourceCandidates=${sourceCandidates.size}",
+            "SC_DUPLICATE_CHECK_START sourceCandidates=${sourceCandidates.size}",
         )
         findDownloadedResultInternal(
             context = context,
@@ -410,7 +410,7 @@ object LibraryRepository {
     ): DownloadResult? = withContext(Dispatchers.IO) {
         val source = sourceUrl.trim()
         if (source.isBlank()) return@withContext null
-        AppLogger.i(TAG, "SC_DUPLICATE_CHECK_START sourceUrl=\"$source\"")
+        AppLogger.i(TAG, "SC_DUPLICATE_CHECK_START source=provided")
         // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
         // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
         // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
@@ -421,7 +421,7 @@ object LibraryRepository {
         }
 
         if (!includeMediaStoreFallback) {
-            AppLogger.i(TAG, "SC_DUPLICATE_MISS sourceUrl=\"$source\" roomOnly=true")
+            AppLogger.i(TAG, "SC_DUPLICATE_MISS roomOnly=true")
             return@withContext null
         }
 
@@ -432,7 +432,7 @@ object LibraryRepository {
             durationMs = expectedDurationMs.takeIf { it > 0L },
         )
         if (mediaStoreMatch != null) {
-            AppLogger.i(TAG, "SC_MEDIASTORE_DUPLICATE_FOUND sourceUrl=\"$source\" uri=${mediaStoreMatch.uri}")
+            AppLogger.i(TAG, "SC_MEDIASTORE_DUPLICATE_FOUND")
             val restoredTrack = mediaStoreMatch.toTrackEntity(localArtworkUri = null).copy(sourceUrl = source)
             dao(context).insertTrackIfMissing(restoredTrack)
             return@withContext DownloadResult(
@@ -444,7 +444,7 @@ object LibraryRepository {
             )
         }
 
-        AppLogger.i(TAG, "SC_DUPLICATE_MISS sourceUrl=\"$source\"")
+        AppLogger.i(TAG, "SC_DUPLICATE_MISS")
         null
     }
 
@@ -498,7 +498,7 @@ object LibraryRepository {
         )
 
         if (mediaStoreMatch != null) {
-            AppLogger.i(TAG, "SC_DUPLICATE_FOUND_MEDIASTORE title=\"$title\" artist=\"$artist\" uri=${mediaStoreMatch.uri} name=\"${mediaStoreMatch.displayName}\"")
+            AppLogger.i(TAG, "SC_DUPLICATE_FOUND_MEDIASTORE")
             val restoredTrack = mediaStoreMatch.toTrackEntity(localArtworkUri = null).copy(
                 soundcloudId = soundcloudId,
                 artworkUrl = thumbnailUrl,
@@ -515,7 +515,7 @@ object LibraryRepository {
             )
         }
 
-        AppLogger.i(TAG, "SC_DUPLICATE_MISS title=\"$title\" artist=\"$artist\"")
+        AppLogger.i(TAG, "SC_DUPLICATE_MISS")
         return null
     }
 
