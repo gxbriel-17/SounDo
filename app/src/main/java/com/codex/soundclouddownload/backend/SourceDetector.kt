@@ -8,6 +8,7 @@ enum class SupportedSource {
     HITMO,
     MUZOFOND,
     LMUSIC,
+    ZVYKI,
     UNSUPPORTED
 }
 
@@ -38,6 +39,7 @@ object SourceDetector {
             isHitmoHost(host) -> SupportedSource.HITMO
             isMuzofondHost(host) -> SupportedSource.MUZOFOND
             isLmusicHost(host) -> SupportedSource.LMUSIC
+            isZvykiHost(host) -> SupportedSource.ZVYKI
             isSoundCloudHost(host) -> SupportedSource.SOUNDCLOUD
             else -> SupportedSource.UNSUPPORTED
         }
@@ -85,6 +87,10 @@ object SourceDetector {
 
     private fun isLmusicHost(host: String): Boolean {
         return host == "lmusic.kz" || host.endsWith(".lmusic.kz")
+    }
+
+    private fun isZvykiHost(host: String): Boolean {
+        return host == "zvyki.com" || host.endsWith(".zvyki.com")
     }
 
     private fun isSoundCloudHost(host: String): Boolean {

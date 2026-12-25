@@ -2,7 +2,7 @@ package com.gxbriel.soundo.backend
 
 import androidx.compose.runtime.Immutable
 
-enum class SearchSource { SOUNDCLOUD, RUTUBE, HITMO, MUZOFOND, LMUSIC }
+enum class SearchSource { SOUNDCLOUD, RUTUBE, HITMO, MUZOFOND, LMUSIC, ZVYKI }
 
 @Immutable
 data class TrackSearchResult(

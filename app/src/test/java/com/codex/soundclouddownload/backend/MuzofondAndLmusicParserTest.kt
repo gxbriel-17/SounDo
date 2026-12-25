@@ -6,6 +6,7 @@ import com.gxbriel.soundo.backend.SourceDetector
 import com.gxbriel.soundo.backend.SupportedSource
 import com.gxbriel.soundo.backend.lmusic.LmusicHtmlParser
 import com.gxbriel.soundo.backend.muzofond.MuzofondHtmlParser
+import com.gxbriel.soundo.backend.zvyki.ZvykiHtmlParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -79,10 +80,37 @@ class MuzofondAndLmusicParserTest {
     }
 
     @Test
-    fun sourceDetectorRecognizesMuzofondAndLmusic() {
+    fun sourceDetectorRecognizesMuzofondLmusicAndZvyki() {
         assertEquals(SupportedSource.MUZOFOND, SourceDetector.detect("https://muzofond.fm/track/14702848"))
         assertEquals(SupportedSource.LMUSIC, SourceDetector.detect("https://lmusic.kz/mp3/test/17613"))
+        assertEquals(SupportedSource.ZVYKI, SourceDetector.detect("https://zvyki.com/song/211387446/Lofi_-_Vintage/"))
         assertNull(DirectMp3DownloadSupport.resolveHttpsUrl("http://example.com/a.mp3", "https://muzofond.fm"))
         assertTrue(DirectMp3DownloadSupport.unescapeHtml("A &#39;B&#39;").contains("'B'"))
+    }
+
+    @Test
+    fun zvykiParserExtractsTrackFieldsAndDuration() {
+        val html = """
+            <ul class="playlist" id="playlist">
+              <li class="track" data-index="0" data-id="211387446" data-mp3="https://data.zvyki.com/listen/211387446/token/Lofi_-_Vintage.mp3" data-duration="164000">
+                <a href="/song/211387446/Lofi_-_Vintage/" class="playlist-down">скачать</a>
+                <div class="playlist-title"><a href="/artist/1/"><span class="cartist">Lofi &amp; Co</span></a> - <a href="/song/211387446/Lofi_-_Vintage/"><span class="ctitle">Vintage</span></a></div>
+              </li>
+            </ul>
+        """.trimIndent()
+
+        val parsed = ZvykiHtmlParser.parseSearchPage(html)
+        assertEquals(1, parsed.size)
+        val track = parsed.first()
+        assertEquals("211387446", track.id)
+        assertEquals("Lofi & Co", track.artist)
+        assertEquals("Vintage", track.title)
+        assertEquals(164_000L, track.durationMs)
+        assertEquals("https://data.zvyki.com/listen/211387446/token/Lofi_-_Vintage.mp3", track.downloadUrl)
+        assertEquals("https://zvyki.com/song/211387446/Lofi_-_Vintage/", track.sourcePageUrl)
+
+        val searchResult = track.toTrackSearchResult()
+        assertEquals(SearchSource.ZVYKI, searchResult.source)
+        assertEquals("zvyki_211387446", searchResult.id)
     }
 }

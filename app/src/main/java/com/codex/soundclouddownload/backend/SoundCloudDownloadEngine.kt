@@ -99,6 +99,15 @@ object SoundCloudDownloadEngine {
                         options = options,
                     ) { progress -> emitProgress(progress, onProgress) }
 
+                metadata.sourceName == "Zvyki" ||
+                    com.gxbriel.soundo.backend.zvyki.ZvykiProvider.isZvykiUrl(metadata.originalUrl) ||
+                    com.gxbriel.soundo.backend.zvyki.ZvykiProvider.isZvykiUrl(metadata.normalizedUrl) ->
+                    com.gxbriel.soundo.backend.zvyki.ZvykiProvider.downloadTrack(
+                        context = context,
+                        metadata = metadata,
+                        options = options,
+                    ) { progress -> emitProgress(progress, onProgress) }
+
                 else -> SoundCloudProvider.downloadTrack(
                     context = context,
                     metadata = metadata,

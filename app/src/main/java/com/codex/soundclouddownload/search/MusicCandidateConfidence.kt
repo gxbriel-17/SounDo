@@ -43,7 +43,8 @@ object MusicCandidateConfidence {
         var score = if (source == SearchSource.SOUNDCLOUD ||
             source == SearchSource.HITMO ||
             source == SearchSource.MUZOFOND ||
-            source == SearchSource.LMUSIC
+            source == SearchSource.LMUSIC ||
+            source == SearchSource.ZVYKI
         ) 0.85f else 0.50f
         val reasons = mutableListOf<String>()
 
