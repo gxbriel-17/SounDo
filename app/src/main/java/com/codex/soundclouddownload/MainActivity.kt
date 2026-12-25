@@ -2252,7 +2252,7 @@ private fun DownloadScreen(
                             uri = res.uri,
                             artworkUri = meta.thumbnailUrl?.let { Uri.parse(it) },
                             artworkUrl = meta.thumbnailUrl,
-                            durationMs = meta.durationSeconds.toLong() * 1000L,
+                            durationMs = res.durationMs.takeIf { it > 0L } ?: (meta.durationSeconds.toLong() * 1000L),
                             waveformUrl = meta.waveformUrl,
                         )
                         PlayerRepository.playTrack(context, playable)
