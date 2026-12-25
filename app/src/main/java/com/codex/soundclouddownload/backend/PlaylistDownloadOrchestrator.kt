@@ -58,6 +58,7 @@ object PlaylistDownloadOrchestrator {
     @Volatile private var sessionRoutesExhausted: Boolean = false
     @Volatile private var isCancelled: Boolean = false
     @Volatile private var isPaused: Boolean = false
+    @Volatile private var activeSessionId: String? = null
 
     private fun activatePrefetchGeneration(requestedGeneration: Long): Long = synchronized(prefetchGenerationLock) {
         if (requestedGeneration > 0L && requestedGeneration < currentPrefetchGeneration) {
@@ -91,6 +92,16 @@ object PlaylistDownloadOrchestrator {
         isPaused = false
         SoundCloudDownloadEngine.resumeDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_RESUMED")
+    }
+
+    suspend fun persistPauseState(context: Context, sessionId: String, paused: Boolean) {
+        withContext(Dispatchers.IO) {
+            if (activeSessionId == sessionId && isPaused == paused && !isCancelled) {
+                SoundoDatabase.get(context).libraryDao().updatePlaylistSessionStatus(
+                    sessionId, if (paused) "PAUSED" else "DOWNLOADING", System.currentTimeMillis(),
+                )
+            }
+        }
     }
 
     fun skipCurrentDownload() {
@@ -250,6 +261,7 @@ object PlaylistDownloadOrchestrator {
                 onPrefetchMetadata = onPrefetchMetadata,
             )
         } finally {
+            activeSessionId = null
             DownloadService.endWork(appContext)
         }
     }
@@ -273,8 +285,9 @@ object PlaylistDownloadOrchestrator {
             throw SoundCloudException(SoundCloudError.StorageError("Недостаточно свободного места на устройстве"))
         }
 
-        // Update session in DB to DOWNLOADING
-        dao.updatePlaylistSessionStatus(sessionId, "DOWNLOADING", now)
+        // Update session in DB to DOWNLOADING and clear any previous banner dismissal
+        dao.resumePlaylistSession(sessionId, "DOWNLOADING", now)
+        activeSessionId = sessionId
         isCancelled = false
 
         // The screen may still hold the initial queue after a previous run.
@@ -608,7 +621,12 @@ object PlaylistDownloadOrchestrator {
             withContext(NonCancellable) { progressDispatcher.closeAndJoin() }
         }
 
-        val finalStatus = PlaylistSessionRecovery.statusAfterRun(mutableItems)
+        val finalStatus = PlaylistSessionRecovery.statusAfterRun(mutableItems, cancelled = isCancelled)
+        if (isCancelled) {
+            withContext(NonCancellable) {
+                persistProgress(dao, sessionId, mutableItems, finalStatus)
+            }
+        }
 
         val skippedCount = mutableItems.count {
             it.downloadState == TrackQueueState.SKIPPED || it.downloadState == TrackQueueState.SKIPPED_EXISTS
@@ -664,7 +682,8 @@ object PlaylistDownloadOrchestrator {
             completedTracks = 0,
             failedTracks = 0,
             skippedTracks = 0,
-            status = "QUEUED",
+            // Resolving a preview alone must not create an unfinished download banner.
+            status = "PREPARED",
             createdAtMs = now,
             updatedAtMs = now,
         )
@@ -695,18 +714,82 @@ object PlaylistDownloadOrchestrator {
         return reconciled.map(PlaylistSessionRecovery::toQueueItem)
     }
 
-    suspend fun restoreActiveSessions(context: Context): List<PlaylistQueue> = sessionExecutionGate.runExclusive {
+    suspend fun restoreActiveSessions(
+        context: Context,
+        includeDismissed: Boolean = false,
+    ): List<PlaylistQueue> =
+        restoreActiveSessionSummaries(context, includeDismissed).map { it.queue }
+
+    suspend fun recoverInterruptedSessions(context: Context) = sessionExecutionGate.runExclusive {
+        withContext(Dispatchers.IO) {
+            val dao = SoundoDatabase.get(context).libraryDao()
+            dao.getActivePlaylistSessions().filter { it.status == "QUEUED" || it.status == "DOWNLOADING" }.forEach { session ->
+                dao.resetInterruptedTasks(session.id)
+                dao.updatePlaylistSessionStatus(session.id, "PAUSED", System.currentTimeMillis())
+            }
+        }
+    }
+
+    suspend fun restoreActiveSessionSummaries(
+        context: Context,
+        includeDismissed: Boolean = false,
+    ): List<RestoredPlaylistSession> = sessionExecutionGate.runExclusive {
         withContext(Dispatchers.IO) {
             // Recovery mutates durable task/session state; serialize it with active playlist runs.
             val dao = SoundoDatabase.get(context).libraryDao()
-            val activeSessions = dao.getActivePlaylistSessions()
+            val activeSessions = if (includeDismissed) {
+                dao.getActivePlaylistSessions()
+            } else {
+                dao.getVisibleActivePlaylistSessions()
+            }
             activeSessions.map { session ->
                 dao.resetInterruptedTasks(session.id)
-                dao.updatePlaylistSessionStatus(session.id, "PAUSED", System.currentTimeMillis())
+                val effectiveStatus = if (session.status == "QUEUED" || session.status == "DOWNLOADING") {
+                    dao.updatePlaylistSessionStatus(session.id, "PAUSED", System.currentTimeMillis())
+                    "PAUSED"
+                } else {
+                    session.status
+                }
                 val tasks = dao.getTasksForSession(session.id)
-                PlaylistSessionRecovery.toQueue(session, tasks).copy(
-                    prefetchGeneration = prefetchGenerationSequence.incrementAndGet(),
+                val restored = PlaylistSessionRecovery.toRestoredSession(session, tasks, effectiveStatus)
+                restored.copy(
+                    queue = restored.queue.copy(
+                        prefetchGeneration = prefetchGenerationSequence.incrementAndGet(),
+                    ),
                 )
+            }
+        }
+    }
+
+    suspend fun dismissSessionBanner(context: Context, sessionId: String) {
+        withContext(Dispatchers.IO) {
+            val dao = SoundoDatabase.get(context).libraryDao()
+            dao.updatePlaylistSessionDismissedAt(sessionId, System.currentTimeMillis(), System.currentTimeMillis())
+            AppLogger.i(TAG, "SC_PLAYLIST_BANNER_DISMISSED sessionId=$sessionId")
+        }
+    }
+
+    suspend fun loadSession(context: Context, sessionId: String): RestoredPlaylistSession? = withContext(Dispatchers.IO) {
+        val dao = SoundoDatabase.get(context).libraryDao()
+        val session = dao.getPlaylistSession(sessionId) ?: return@withContext null
+        if (session.status !in setOf("QUEUED", "DOWNLOADING", "PAUSED", "FAILED")) return@withContext null
+        PlaylistSessionRecovery.toRestoredSession(session, dao.getTasksForSession(sessionId), session.status)
+            .let { it.copy(queue = it.queue.copy(prefetchGeneration = prefetchGenerationSequence.incrementAndGet())) }
+    }
+
+    suspend fun cancelSession(context: Context, sessionId: String) {
+        if (activeSessionId == sessionId) {
+            cancelDownload()
+        }
+        // Wait for the running session to finish its own file cleanup before writing terminal state.
+        sessionExecutionGate.runExclusive {
+            withContext(NonCancellable + Dispatchers.IO) {
+                val dao = SoundoDatabase.get(context).libraryDao()
+                val session = dao.getPlaylistSession(sessionId) ?: return@withContext
+                if (session.status !in setOf("QUEUED", "DOWNLOADING", "PAUSED", "FAILED", "CANCELLED")) return@withContext
+                dao.resetInterruptedTasks(sessionId)
+                dao.updatePlaylistSessionStatus(sessionId, "CANCELLED", System.currentTimeMillis())
+                AppLogger.i(TAG, "SC_PLAYLIST_SESSION_CANCELLED sessionId=$sessionId")
             }
         }
     }
@@ -722,7 +805,12 @@ object PlaylistDownloadOrchestrator {
         val skipped = items.count {
             it.downloadState == TrackQueueState.SKIPPED || it.downloadState == TrackQueueState.SKIPPED_EXISTS
         }
-        dao.updatePlaylistSessionProgress(sessionId, completed, failed, skipped, status, System.currentTimeMillis())
+        val effectiveStatus = when {
+            isCancelled -> "CANCELLED"
+            isPaused && status == "DOWNLOADING" -> "PAUSED"
+            else -> status
+        }
+        dao.updatePlaylistSessionProgress(sessionId, completed, failed, skipped, effectiveStatus, System.currentTimeMillis())
     }
 
     private suspend fun markTrackSkipped(

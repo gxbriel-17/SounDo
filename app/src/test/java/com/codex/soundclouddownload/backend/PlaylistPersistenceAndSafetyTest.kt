@@ -230,4 +230,60 @@ class PlaylistPersistenceAndSafetyTest {
         assertEquals(SoundCloudRequestPriority.BACKGROUND, SoundCloudRequestPriority.valueOf("BACKGROUND"))
         assertEquals(SoundCloudRequestPriority.INTERACTIVE, SoundCloudRequestPriority.valueOf("INTERACTIVE"))
     }
+
+    @Test
+    fun `explicit cancellation sets CANCELLED while non-cancelled pause remains PAUSED`() {
+        val completed = TrackQueueItem(1, "track-1", "one", null, null, 100, downloadState = TrackQueueState.COMPLETED)
+        val waiting = TrackQueueItem(2, "track-2", "two", null, null, 100)
+        val failed = TrackQueueItem(3, "track-3", "three", null, null, 100, downloadState = TrackQueueState.FAILED)
+
+        assertEquals("CANCELLED", PlaylistSessionRecovery.statusAfterRun(listOf(completed, waiting), cancelled = true))
+        assertEquals("CANCELLED", PlaylistSessionRecovery.statusAfterRun(listOf(completed, failed), cancelled = true))
+        assertEquals("PAUSED", PlaylistSessionRecovery.statusAfterRun(listOf(completed, waiting), cancelled = false))
+    }
+
+    @Test
+    fun `restored session summary preserves status, progress counts, and banner dismissal state`() {
+        val now = 1_700_000_000_000L
+        val sessionId = "https://soundcloud.com/user/sets/banner-test"
+        val session = PlaylistDownloadSessionEntity(
+            id = sessionId,
+            playlistUrl = sessionId,
+            title = "Banner Test Playlist",
+            author = "Artist",
+            coverUrl = "https://i1.sndcdn.com/artworks-cover.jpg",
+            totalTracks = 4,
+            completedTracks = 1,
+            failedTracks = 1,
+            skippedTracks = 1,
+            status = "FAILED",
+            dismissedAt = now,
+            createdAtMs = now - 10_000L,
+            updatedAtMs = now,
+        )
+        val tasks = listOf(
+            PlaylistDownloadTaskEntity(sessionId, 1, "t1", null, "One", null, null, 100, "COMPLETED", null, "content://1", 10L, now),
+            PlaylistDownloadTaskEntity(sessionId, 2, "t2", null, "Two", null, null, 100, "SKIPPED_EXISTS", null, null, null, now),
+            PlaylistDownloadTaskEntity(sessionId, 3, "t3", null, "Three", null, null, 100, "FAILED", "timeout", null, null, now),
+            PlaylistDownloadTaskEntity(sessionId, 4, "t4", null, "Four", null, null, 100, "DOWNLOADING", null, null, null, now),
+        )
+
+        val summary = PlaylistSessionRecovery.toRestoredSession(session, tasks, effectiveStatus = "FAILED")
+
+        assertEquals(sessionId, summary.sessionId)
+        assertEquals("FAILED", summary.status)
+        assertEquals(2, summary.completedCount)
+        assertEquals(1, summary.failedCount)
+        assertEquals(4, summary.totalCount)
+        assertTrue(summary.isDismissed)
+        assertEquals(TrackQueueState.WAITING, summary.queue.items[3].downloadState)
+
+        val visibleSummary = PlaylistSessionRecovery.toRestoredSession(
+            session.copy(dismissedAt = null, status = "PAUSED"),
+            tasks,
+            effectiveStatus = "PAUSED",
+        )
+        assertFalse(visibleSummary.isDismissed)
+        assertEquals("PAUSED", visibleSummary.status)
+    }
 }

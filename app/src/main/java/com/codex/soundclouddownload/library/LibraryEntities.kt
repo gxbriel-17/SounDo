@@ -255,6 +255,7 @@ data class PlaylistDownloadSessionEntity(
     val status: String,
     val createdAtMs: Long,
     val updatedAtMs: Long,
+    val dismissedAt: Long? = null,
 )
 
 @Entity(

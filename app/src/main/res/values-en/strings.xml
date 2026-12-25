@@ -443,4 +443,10 @@
     <string name="playlist_notification_progress">Processed %1$d of %2$d</string>
     <string name="playlist_notification_errors">%1$s · errors: %2$d</string>
     <string name="playlist_notification_paused">%1$s · paused</string>
+    <string name="playlist_banner_title">Unfinished download</string>
+    <string name="playlist_banner_paused">Paused</string>
+    <string name="playlist_banner_failed">Has errors</string>
+    <string name="playlist_banner_progress">%1$d of %2$d tracks downloaded</string>
+    <string name="playlist_banner_dismiss">Hide banner</string>
+    <string name="library_unfinished_downloads">Unfinished downloads</string>
 </resources>

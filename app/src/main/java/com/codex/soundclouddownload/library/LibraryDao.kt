@@ -359,8 +359,20 @@ interface LibraryDao {
     @Query("SELECT * FROM playlist_download_sessions WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED', 'FAILED') ORDER BY updatedAtMs DESC")
     suspend fun getActivePlaylistSessions(): List<PlaylistDownloadSessionEntity>
 
+    @Query("SELECT * FROM playlist_download_sessions WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED', 'FAILED') AND dismissedAt IS NULL ORDER BY updatedAtMs DESC")
+    suspend fun getVisibleActivePlaylistSessions(): List<PlaylistDownloadSessionEntity>
+
+    @Query("SELECT * FROM playlist_download_sessions WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED', 'FAILED') ORDER BY updatedAtMs DESC")
+    fun observeUnfinishedPlaylistSessions(): Flow<List<PlaylistDownloadSessionEntity>>
+
     @Query("UPDATE playlist_download_sessions SET status = :status, updatedAtMs = :updatedAtMs WHERE id = :sessionId")
     suspend fun updatePlaylistSessionStatus(sessionId: String, status: String, updatedAtMs: Long)
+
+    @Query("UPDATE playlist_download_sessions SET status = :status, dismissedAt = NULL, updatedAtMs = :updatedAtMs WHERE id = :sessionId")
+    suspend fun resumePlaylistSession(sessionId: String, status: String, updatedAtMs: Long)
+
+    @Query("UPDATE playlist_download_sessions SET dismissedAt = :dismissedAt, updatedAtMs = :updatedAtMs WHERE id = :sessionId")
+    suspend fun updatePlaylistSessionDismissedAt(sessionId: String, dismissedAt: Long?, updatedAtMs: Long)
 
     @Query("UPDATE playlist_download_sessions SET completedTracks = :completed, failedTracks = :failed, skippedTracks = :skipped, status = :status, updatedAtMs = :updatedAtMs WHERE id = :sessionId")
     suspend fun updatePlaylistSessionProgress(sessionId: String, completed: Int, failed: Int, skipped: Int, status: String, updatedAtMs: Long)
