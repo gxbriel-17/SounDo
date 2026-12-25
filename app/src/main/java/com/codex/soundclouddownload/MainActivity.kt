@@ -1446,7 +1446,7 @@ private fun DownloadScreen(
                         context = context,
                         metadata = meta,
                         options = DownloadRequestOptions(
-                            audioFormatId = action.formatKey ?: meta.formats.firstOrNull()?.let { it.formatExpression ?: it.id },
+                            audioFormatId = action.formatKey,
                         ),
                         onProgress = { update -> DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id) },
                     )
@@ -2009,8 +2009,6 @@ private fun DownloadScreen(
                                 if (metadata?.id == meta.id) {
                                     downloadedResult = null
                                 }
-                                val bestOption = meta.formats.firstOrNull()
-                                val formatExp = bestOption?.formatExpression ?: bestOption?.id
                                 val duplicate = LibraryRepository.findDownloadedResult(context, meta)
                                 if (duplicate != null) {
                                     DownloadScreenState.rememberCompletedSingleDownload(initialKeys + downloadKeys, duplicate)
@@ -2023,7 +2021,7 @@ private fun DownloadScreen(
                                 val res = SoundCloudDownloadEngine.executeDownload(
                                     context = context,
                                     metadata = meta,
-                                    options = DownloadRequestOptions(audioFormatId = formatExp),
+                                    options = DownloadRequestOptions(audioFormatId = null),
                                     onProgress = { update ->
                                         DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id)
                                     },
@@ -2177,7 +2175,7 @@ private fun DownloadScreen(
                     onDismiss = { metadata = null },
                     onDownload = {
                         scope.launch {
-                            val selectedOption = meta.formats.getOrNull(selectedFormat)
+                            val selectedOption = if (selectedFormat > 0) meta.formats.getOrNull(selectedFormat) else null
                             if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
                                     type = PermissionDownloadActionType.TRACK_CARD,
                                     url = meta.originalUrl,
@@ -2191,7 +2189,6 @@ private fun DownloadScreen(
                             }
                             error = null
                             try {
-                                val selectedOption = meta.formats.getOrNull(selectedFormat)
                                 val duplicate = LibraryRepository.findDownloadedResult(context, meta)
                                 if (duplicate != null) {
                                     downloadedResult = duplicate
