@@ -159,12 +159,11 @@ object DownloadRepository {
 
                     DownloadService.beginWork(context, metadata.title)
                     try {
-                        val format = metadata.formats.firstOrNull()
                         val downloadResult = SoundCloudDownloadEngine.executeDownload(
                             context = context,
                             metadata = metadata,
                             options = DownloadRequestOptions(
-                                audioFormatId = format?.formatExpression,
+                                audioFormatId = null,
                                 audioOutputFormat = if (isRutube) AudioOutputFormat.M4A else AudioOutputFormat.ORIGINAL,
                             ),
                             onProgress = { progress ->
@@ -527,7 +526,7 @@ object DownloadRepository {
                 AppLogger.i(TAG, "SC_DUPLICATE_MISS existing=false")
 
                 val isRutube = metadata.id.startsWith("rutube_") || RutubeProvider.isRutubeUrl(metadata.originalUrl)
-                val format = metadata.formats.getOrNull(current.selectedFormatIndex)
+                val format = if (current.selectedFormatIndex > 0) metadata.formats.getOrNull(current.selectedFormatIndex) else null
                 AppLogger.i(TAG, "TRACK_DOWNLOAD_START isRutube=$isRutube formatSelected=${format != null}")
                 val progressCallback: (DownloadProgress) -> Unit = { progress ->
                     DownloadService.updateWork(context, metadata.title, progress.statusText.ifBlank { "Загрузка" }, progress.percent)
