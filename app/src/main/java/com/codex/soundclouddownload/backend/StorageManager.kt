@@ -117,7 +117,8 @@ object StorageManager {
                     durationMs = durationMs ?: 0L,
                 )
             } catch (e: Exception) {
-                resolver.delete(uri, null, null)
+                runCatching { resolver.delete(uri, null, null) }
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 throw SoundCloudException(SoundCloudError.StorageError("Ошибка сохранения аудио: ${e.message}"))
             }
         } else {

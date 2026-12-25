@@ -1560,6 +1560,28 @@ object SoundoArtworkImageLoaders {
     private var instance: ImageLoader? = null
     private val lock = Any()
 
+    private val artworkClient: okhttp3.OkHttpClient by lazy {
+        com.gxbriel.soundo.network.SoundoNetworkDispatcher.sharedOkHttpClient.newBuilder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val response = chain.proceed(request)
+                val path = request.url.encodedPath
+                if (response.code == 404 &&
+                    request.url.host.endsWith("muzofond.fm", ignoreCase = true) &&
+                    path.contains("_large.", ignoreCase = true)
+                ) {
+                    val fallbackUrl = request.url.newBuilder()
+                        .encodedPath(path.replace(Regex("""_large(?=\.)""", RegexOption.IGNORE_CASE), "_small"))
+                        .build()
+                    response.close()
+                    chain.proceed(request.newBuilder().url(fallbackUrl).build())
+                } else {
+                    response
+                }
+            }
+            .build()
+    }
+
     fun get(context: android.content.Context, endpointHost: String? = null, endpointPort: Int? = null): ImageLoader {
         return synchronized(lock) {
             instance ?: ImageLoader.Builder(context.applicationContext)
@@ -1578,7 +1600,7 @@ object SoundoArtworkImageLoaders {
                 .components {
                     add(
                         OkHttpNetworkFetcherFactory(
-                            callFactory = { com.gxbriel.soundo.network.SoundoNetworkDispatcher.sharedOkHttpClient },
+                            callFactory = { artworkClient },
                         ),
                     )
                 }
