@@ -22,7 +22,7 @@ internal object WaveformDiskCache {
     private const val DIR_NAME = "waveforms_v2"
     private const val MAGIC = 0x53574632 // "SWF2"
     private const val SCHEMA_VERSION: Short = 2
-    private const val ALGO_VERSION: Short = 1
+    private const val ALGO_VERSION: Short = 2
     private const val DIGEST_BYTES = 32
     private const val HEADER_BYTES = 4 + 2 + 2 + DIGEST_BYTES + 8 + 4 + 4 + 4 // 56 bytes
     private const val BYTES_PER_BUCKET = 4 + 8 + 8 // Float + Double + Long = 20 bytes
