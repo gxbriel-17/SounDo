@@ -5,6 +5,7 @@ Raw dumps remain under benchmark/build. Draw-to-swap is a proxy, not CPU frame
 duration. The deadline delta is from gfxinfo, not Macrobenchmark FrameTimingMetric.
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from pathlib import Path
 SERIAL, BASELINE, CANDIDATE = sys.argv[1:4]
 RESUME = int(sys.argv[4]) if len(sys.argv) > 4 else 0
 PACKAGE = "com.gxbriel.soundo.benchmark"
-OUT = Path("benchmark/build/perf-v2/paired")
+OUT = Path(os.environ.get("SOUNDO_UI_PROBE_OUTPUT", "benchmark/build/perf-v2/paired"))
 OUT.mkdir(parents=True, exist_ok=True)
 XML = "/sdcard/soundo_ui_v2_probe.xml"
 
@@ -27,10 +28,14 @@ def shell(command):
     return adb("shell", command)
 
 def action(name):
-    result = shell(f"am broadcast --receiver-foreground -n {PACKAGE}/com.gxbriel.soundo.benchmark.BenchmarkPlayerReceiver -a {PACKAGE}.action.{name}")
-    if "result=1" not in result:
-        raise RuntimeError(result)
-    return result
+    for attempt in range(4):
+        result = shell(f"am broadcast --receiver-foreground -n {PACKAGE}/com.gxbriel.soundo.benchmark.BenchmarkPlayerReceiver -a {PACKAGE}.action.{name}")
+        if "result=1" in result:
+            return result
+        # Some GSI builds briefly freeze the package after replacement.
+        if 'data=' in result or attempt == 3:
+            raise RuntimeError(result)
+        time.sleep(2)
 
 def tap(x, y):
     shell(f"input tap {x} {y}")
@@ -121,6 +126,7 @@ try:
             phases.reverse()
         for phase, apk in phases:
             adb("install", "-r", apk)
+            time.sleep(5)
             action("CLEAR_PLAYER_FIXTURE")
             action("PREPARE_LIBRARY_FIXTURE")
             shell(f"am force-stop {PACKAGE}")

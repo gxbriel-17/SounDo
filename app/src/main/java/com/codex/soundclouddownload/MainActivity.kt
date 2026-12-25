@@ -192,6 +192,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -4879,7 +4880,25 @@ private fun PlaylistCard(playlist: PlaylistEntity, onClick: () -> Unit) {
                 } else {
                     val cover = playlist.localCoverUri ?: playlist.coverUrl
                     if (!cover.isNullOrBlank()) {
-                        AsyncImage(model = cover, contentDescription = stringResource(R.string.cover), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        val context = LocalContext.current
+                        val density = LocalDensity.current
+                        val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+                        val coverSizePx = remember(density) { with(density) { 72.dp.roundToPx() } }
+                        val coverRequest = remember(cover, coverSizePx, context) {
+                            stableSoundoArtworkRequest(
+                                context = context,
+                                url = cover,
+                                contextName = "playlist_list",
+                                targetSizePx = coverSizePx,
+                            )
+                        }
+                        AsyncImage(
+                            model = coverRequest,
+                            imageLoader = imageLoader,
+                            contentDescription = stringResource(R.string.cover),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
                     } else {
                         Icon(Icons.Rounded.LibraryMusic, null, tint = SoundoColors.primary, modifier = Modifier.size(32.dp))
                     }
@@ -4924,8 +4943,22 @@ private fun PlaylistGridCard(
                 } else {
                     val cover = playlist.localCoverUri ?: playlist.coverUrl
                     if (!cover.isNullOrBlank()) {
+                        val context = LocalContext.current
+                        val density = LocalDensity.current
+                        val tileWidthDp = ((LocalConfiguration.current.screenWidthDp - 44).coerceAtLeast(96) / 2).dp
+                        val tileSizePx = remember(density, tileWidthDp) { with(density) { tileWidthDp.roundToPx() } }
+                        val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+                        val coverRequest = remember(cover, tileSizePx, context) {
+                            stableSoundoArtworkRequest(
+                                context = context,
+                                url = cover,
+                                contextName = "playlist_grid",
+                                targetSizePx = tileSizePx,
+                            )
+                        }
                         AsyncImage(
-                            model = cover,
+                            model = coverRequest,
+                            imageLoader = imageLoader,
                             contentDescription = stringResource(R.string.cover),
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
@@ -5637,6 +5670,12 @@ private fun UnifiedPlayerHost(
             )
         }
 
+        val expandedRootShape = remember {
+            RoundedCornerShape(
+                topStart = SoundoRadius.large,
+                topEnd = SoundoRadius.large,
+            )
+        }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -5650,10 +5689,7 @@ private fun UnifiedPlayerHost(
                                     ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
                                 }
                                 if (collapsedFrac <= 0.001f && !offsetY.isRunning) {
-                                    shape = RoundedCornerShape(
-                                        topStart = SoundoRadius.large,
-                                        topEnd = SoundoRadius.large,
-                                    )
+                                    shape = expandedRootShape
                                     clip = true
                                     shadowElevation = 0f
                                 } else {
@@ -5665,7 +5701,7 @@ private fun UnifiedPlayerHost(
 
                                     shape = PlayerMorphOutline(horizInset, visibleH, radiusPx, bottomRadiusPx)
                                     clip = true
-                                    shadowElevation = 8.dp.toPx() * (1f - collapsedFrac * 0.3f)
+                                    shadowElevation = 8.dp.toPx()
                                 }
                             }
                     } else {
@@ -5685,16 +5721,6 @@ private fun UnifiedPlayerHost(
             color = SoundoColors.appBackground,
         ) {
             val appBackgroundColor = SoundoColors.appBackground
-            val atmosphereBrush = remember(atmosphere.primaryGlow, atmosphere.secondaryGlow, appBackgroundColor) {
-                Brush.verticalGradient(
-                    listOf(
-                        atmosphere.primaryGlow,
-                        atmosphere.secondaryGlow,
-                        appBackgroundColor,
-                        appBackgroundColor,
-                    )
-                )
-            }
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(
                     Modifier.fillMaxSize()
@@ -5702,7 +5728,13 @@ private fun UnifiedPlayerHost(
                             alpha = if (collapsedTopPx <= 0f) 0f else
                                 (1f - offsetY.value / collapsedTopPx).coerceIn(0f, 1f)
                         }
-                        .background(atmosphereBrush),
+                        .drawWithCache {
+                            val colors = atmosphere.value
+                            val brush = Brush.verticalGradient(
+                                listOf(colors.primaryGlow, colors.secondaryGlow, appBackgroundColor, appBackgroundColor)
+                            )
+                            onDrawBehind { drawRect(brush) }
+                        },
                 )
                 // Drag handle pill
                 Box(
@@ -5782,6 +5814,14 @@ private fun UnifiedPlayerHost(
                 val artworkPlaceholderBrush = remember(artworkPlaceholderStart, artworkPlaceholderEnd) {
                     Brush.linearGradient(listOf(artworkPlaceholderStart, artworkPlaceholderEnd))
                 }
+                // Reuse corner shapes throughout the morph instead of allocating per frame.
+                val artworkShapes = remember(density, expandedSizePx, smallSizePx) {
+                    List(121) { step ->
+                        val fraction = step / 120f
+                        val scale = (smallSizePx + (expandedSizePx - smallSizePx) * fraction) / expandedSizePx
+                        RoundedCornerShape(lerp(SoundoRadius.small, SoundoRadius.artwork, fraction) / scale)
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .offset {
@@ -5808,13 +5848,12 @@ private fun UnifiedPlayerHost(
                                     }
                                     val expandedFrac = 1f - collapsedFrac
                                     val scale = (smallSizePx + (expandedSizePx - smallSizePx) * expandedFrac) / fixedSize
-                                    val radius = lerp(SoundoRadius.small, SoundoRadius.artwork, expandedFrac)
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                                     scaleX = scale
                                     scaleY = scale
-                                    shape = RoundedCornerShape(radius / scale)
+                                    shape = artworkShapes[(expandedFrac * 120).roundToInt().coerceIn(0, 120)]
                                     clip = true
-                                    shadowElevation = 8.dp.toPx() * expandedFrac / scale
+                                    shadowElevation = 8.dp.toPx()
                                 }
                             }
                         }
@@ -5998,6 +6037,38 @@ private fun CollapsedPlayerBar(
 }
 
 @Composable
+private fun SleepTimerStatusBadge(sleepTimerState: Pair<Int?, Boolean>) {
+    val remainingSeconds = sleepTimerState.first
+    if (remainingSeconds != null && remainingSeconds > 0) {
+        Surface(
+            shape = CircleShape,
+            color = SoundoColors.primary.copy(alpha = 0.15f),
+        ) {
+            val mins = remainingSeconds / 60
+            val secs = remainingSeconds % 60
+            Text(
+                text = String.format(Locale.US, "%02d:%02d", mins, secs),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
+                color = SoundoColors.primary,
+            )
+        }
+    } else if (sleepTimerState.second) {
+        Surface(
+            shape = CircleShape,
+            color = SoundoColors.primary.copy(alpha = 0.15f),
+        ) {
+            Text(
+                text = stringResource(R.string.player_timer_end),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
+                color = SoundoColors.primary,
+            )
+        }
+    }
+}
+
+@Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun ExpandedPlayerContent(
     playerState: PlayerUiState,
@@ -6005,11 +6076,6 @@ private fun ExpandedPlayerContent(
     modifier: Modifier = Modifier,
     onCollapse: () -> Unit,
 ) {
-    val sleepTimerState by remember {
-        PlayerRepository.hostState
-            .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = null to false)
     val view = LocalView.current
     val context = LocalContext.current
     val track = playerState.currentTrack
@@ -6057,6 +6123,11 @@ private fun ExpandedPlayerContent(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             SoundoSystemBars()
+            val sleepTimerState by remember {
+                PlayerRepository.hostState
+                    .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = null to false)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -6204,6 +6275,11 @@ private fun ExpandedPlayerContent(
     if (showSleepTimerSheet) {
         ModalBottomSheet(onDismissRequest = { showSleepTimerSheet = false }) {
             SoundoSystemBars()
+            val sleepTimerState by remember {
+                PlayerRepository.hostState
+                    .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = null to false)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -6215,38 +6291,11 @@ private fun ExpandedPlayerContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val remainingSeconds = sleepTimerState.first
                     Column {
                         Text(stringResource(R.string.player_sleep_timer), style = SoundoTypography.screenTitle, color = SoundoColors.textPrimary)
                         Text(stringResource(R.string.player_sleep_description), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
                     }
-                    if (remainingSeconds != null && remainingSeconds > 0) {
-                        Surface(
-                            shape = CircleShape,
-                            color = SoundoColors.primary.copy(alpha = 0.15f),
-                        ) {
-                            val mins = remainingSeconds / 60
-                            val secs = remainingSeconds % 60
-                            Text(
-                                text = String.format(Locale.US, "%02d:%02d", mins, secs),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
-                                color = SoundoColors.primary,
-                            )
-                        }
-                    } else if (sleepTimerState.second) {
-                        Surface(
-                            shape = CircleShape,
-                            color = SoundoColors.primary.copy(alpha = 0.15f),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.player_timer_end),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = SoundoTypography.caption.copy(fontWeight = FontWeight.Bold),
-                                color = SoundoColors.primary,
-                            )
-                        }
-                    }
+                    SleepTimerStatusBadge(sleepTimerState)
                 }
 
                 val presets = listOf(15, 30, 45, 60, 90)
@@ -6322,6 +6371,11 @@ private fun ExpandedPlayerContent(
     if (showSpeedSheet) {
         ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
             SoundoSystemBars()
+            val sleepTimerState by remember {
+                PlayerRepository.hostState
+                    .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = null to false)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -230,7 +232,7 @@ fun rememberArtworkAtmosphere(
     artworkUrl: String?,
     fallbackPrimary: Color = SoundoColors.primary,
     isDarkTheme: Boolean = isDarkTheme(),
-): ArtworkAtmosphereColors {
+): State<ArtworkAtmosphereColors> {
     val artworkKey = remember(artworkUri, artworkUrl) {
         listOfNotNull(artworkUri?.takeIf { it.isNotBlank() }, artworkUrl?.takeIf { it.isNotBlank() })
             .joinToString("|")
@@ -252,19 +254,21 @@ fun rememberArtworkAtmosphere(
         )
     }
 
-    val animatedPrimary by animateColorAsState(
+    val animatedPrimary = animateColorAsState(
         targetValue = targetColors.primaryGlow,
         animationSpec = tween(durationMillis = 350),
         label = "atmospherePrimaryGlow",
     )
-    val animatedSecondary by animateColorAsState(
+    val animatedSecondary = animateColorAsState(
         targetValue = targetColors.secondaryGlow,
         animationSpec = tween(durationMillis = 350),
         label = "atmosphereSecondaryGlow",
     )
 
-    return ArtworkAtmosphereColors(
-        primaryGlow = animatedPrimary,
-        secondaryGlow = animatedSecondary,
-    )
+    // Consumers can read this state in the draw phase without recomposing the host.
+    return remember(animatedPrimary, animatedSecondary) {
+        derivedStateOf {
+            ArtworkAtmosphereColors(animatedPrimary.value, animatedSecondary.value)
+        }
+    }
 }

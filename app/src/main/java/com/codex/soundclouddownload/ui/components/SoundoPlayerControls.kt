@@ -53,7 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -97,6 +97,8 @@ import com.gxbriel.soundo.ui.theme.SoundoRadius
 import com.gxbriel.soundo.ui.theme.SoundoTypography
 import com.gxbriel.soundo.waveform.WaveformRepository
 import java.util.Locale
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 internal val SoundoPlayerHeaderHeight = 56.dp
 internal val SoundoPlayerArtworkSpacing = 16.dp
@@ -157,13 +159,6 @@ fun SoundoPlayerControls(
     val metadataHeight = with(density) {
         (SoundoTypography.playerTitle.lineHeight.toDp() * 2 +
             SoundoTypography.playerArtist.lineHeight.toDp()) * 1.25f + 8.dp
-    }
-    val remaining = state.sleepTimerRemainingSeconds
-    val timerActive = state.sleepTimerEndOfTrack || (remaining != null && remaining > 0)
-    val timerLabel = when {
-        remaining != null && remaining > 0 -> playerTime(remaining.toLong() * 1000L)
-        state.sleepTimerEndOfTrack -> stringResource(R.string.player_timer_end)
-        else -> stringResource(R.string.player_sleep_timer)
     }
 
     Column(modifier.fillMaxSize().statusBarsPadding().testTag("expanded_player"), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -320,7 +315,7 @@ fun SoundoPlayerControls(
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PlayerTool(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.queue), false, onQueue, Modifier.weight(1f).testTag("player_tool_queue"))
-                    PlayerTool(Icons.Rounded.Timer, timerLabel, timerActive, onSleepTimer, Modifier.weight(1f).testTag("player_tool_timer"))
+                    SleepTimerPlayerTool(onClick = onSleepTimer, modifier = Modifier.weight(1f).testTag("player_tool_timer"))
                     PlayerTool(Icons.Rounded.Speed, "${state.playbackSpeed}×", state.playbackSpeed != 1f, onSpeed, Modifier.weight(1f).testTag("player_tool_speed"), stringResource(R.string.playback_speed))
                 }
             }
@@ -345,6 +340,27 @@ private fun PlayerModeButton(icon: ImageVector, label: String, active: Boolean, 
             Icon(icon, label, Modifier.size(24.dp), tint = if (active) SoundoColors.primary else SoundoColors.textSecondary)
         }
     }
+}
+
+@Composable
+private fun SleepTimerPlayerTool(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val sleepTimerState by remember {
+        PlayerRepository.hostState
+            .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null to false)
+    val remaining = sleepTimerState.first
+    val endOfTrack = sleepTimerState.second
+    val timerActive = endOfTrack || (remaining != null && remaining > 0)
+    val timerLabel = when {
+        remaining != null && remaining > 0 -> playerTime(remaining.toLong() * 1000L)
+        endOfTrack -> stringResource(R.string.player_timer_end)
+        else -> stringResource(R.string.player_sleep_timer)
+    }
+    PlayerTool(Icons.Rounded.Timer, timerLabel, timerActive, onClick, modifier)
 }
 
 @Composable

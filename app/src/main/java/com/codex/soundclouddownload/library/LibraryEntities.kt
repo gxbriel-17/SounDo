@@ -104,11 +104,8 @@ fun DeviceAudioEntity.toTrackUiModel(): TrackUiModel {
     val stableId = deviceAudioStableId(contentUri)
     return TrackUiModel(
         id = "device_$stableId",
-        title = title.takeUnless { it.isBlank() || it.equals("<unknown>", ignoreCase = true) }
-            ?: "Unknown title",
-        artist = artist.trim().takeUnless {
-            it.isEmpty() || it.equals("<unknown>", ignoreCase = true) || it.equals("unknown", ignoreCase = true)
-        }.orEmpty(),
+        title = normalizedDeviceAudioTitle(title),
+        artist = normalizedDeviceAudioArtist(artist),
         artworkSource = artworkUri,
         durationText = if (seconds > 0L) "%d:%02d".format(seconds / 60L, seconds % 60L) else "",
         durationMs = durationMs,
@@ -120,6 +117,14 @@ fun DeviceAudioEntity.toTrackUiModel(): TrackUiModel {
         mediaStoreAliasUri = mediaStoreAliasUri,
     )
 }
+
+internal fun normalizedDeviceAudioTitle(title: String): String =
+    title.takeUnless { it.isBlank() || it.equals("<unknown>", ignoreCase = true) } ?: "Unknown title"
+
+internal fun normalizedDeviceAudioArtist(artist: String): String =
+    artist.trim().takeUnless {
+        it.isEmpty() || it.equals("<unknown>", ignoreCase = true) || it.equals("unknown", ignoreCase = true)
+    }.orEmpty()
 
 /** Preserve the original 128-bit SHA-256 prefix and lowercase hexadecimal IDs. */
 internal fun deviceAudioStableId(uri: String): String {
