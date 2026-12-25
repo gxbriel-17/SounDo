@@ -6,6 +6,8 @@ enum class SupportedSource {
     SOUNDCLOUD,
     RUTUBE,
     HITMO,
+    MUZOFOND,
+    LMUSIC,
     UNSUPPORTED
 }
 
@@ -34,6 +36,8 @@ object SourceDetector {
         val source = when {
             isRutubeHost(host) -> SupportedSource.RUTUBE
             isHitmoHost(host) -> SupportedSource.HITMO
+            isMuzofondHost(host) -> SupportedSource.MUZOFOND
+            isLmusicHost(host) -> SupportedSource.LMUSIC
             isSoundCloudHost(host) -> SupportedSource.SOUNDCLOUD
             else -> SupportedSource.UNSUPPORTED
         }
@@ -73,6 +77,14 @@ object SourceDetector {
                 host.endsWith(".hitmo.me") ||
                 host == "hitmcdn.com" ||
                 host.endsWith(".hitmcdn.com")
+    }
+
+    private fun isMuzofondHost(host: String): Boolean {
+        return host == "muzofond.fm" || host.endsWith(".muzofond.fm")
+    }
+
+    private fun isLmusicHost(host: String): Boolean {
+        return host == "lmusic.kz" || host.endsWith(".lmusic.kz")
     }
 
     private fun isSoundCloudHost(host: String): Boolean {

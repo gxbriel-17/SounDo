@@ -81,6 +81,24 @@ object SoundCloudDownloadEngine {
                         options = options,
                     ) { progress -> emitProgress(progress, onProgress) }
 
+                metadata.sourceName == "Muzofond" ||
+                    com.gxbriel.soundo.backend.muzofond.MuzofondProvider.isMuzofondUrl(metadata.originalUrl) ||
+                    com.gxbriel.soundo.backend.muzofond.MuzofondProvider.isMuzofondUrl(metadata.normalizedUrl) ->
+                    com.gxbriel.soundo.backend.muzofond.MuzofondProvider.downloadTrack(
+                        context = context,
+                        metadata = metadata,
+                        options = options,
+                    ) { progress -> emitProgress(progress, onProgress) }
+
+                metadata.sourceName == "Lmusic" ||
+                    com.gxbriel.soundo.backend.lmusic.LmusicProvider.isLmusicUrl(metadata.originalUrl) ||
+                    com.gxbriel.soundo.backend.lmusic.LmusicProvider.isLmusicUrl(metadata.normalizedUrl) ->
+                    com.gxbriel.soundo.backend.lmusic.LmusicProvider.downloadTrack(
+                        context = context,
+                        metadata = metadata,
+                        options = options,
+                    ) { progress -> emitProgress(progress, onProgress) }
+
                 else -> SoundCloudProvider.downloadTrack(
                     context = context,
                     metadata = metadata,

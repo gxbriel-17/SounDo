@@ -98,7 +98,12 @@ object CrossSourceDeduplicator {
             if (matchedIndex != -1) {
                 // If existing is RuTube and candidate is SoundCloud or Hitmo, prioritize audio-specific metadata
                 val (existingId, existingTrack) = seenIdentities[matchedIndex]
-                if (existingTrack.source == SearchSource.RUTUBE && (candidate.source == SearchSource.SOUNDCLOUD || candidate.source == SearchSource.HITMO)) {
+                if (existingTrack.source == SearchSource.RUTUBE &&
+                    (candidate.source == SearchSource.SOUNDCLOUD ||
+                        candidate.source == SearchSource.HITMO ||
+                        candidate.source == SearchSource.MUZOFOND ||
+                        candidate.source == SearchSource.LMUSIC)
+                ) {
                     seenIdentities[matchedIndex] = identity to candidate
                     val mergedIdx = merged.indexOf(existingTrack)
                     if (mergedIdx >= 0) {
