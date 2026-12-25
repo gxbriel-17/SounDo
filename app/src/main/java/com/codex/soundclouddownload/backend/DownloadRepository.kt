@@ -230,48 +230,19 @@ object DownloadRepository {
         searchJob?.cancel()
         searchJob = scope.launch {
             _searchState.value = TrackSearchState(query = query, status = SearchStatus.SEARCHING, soundCloudLoading = true)
-            supervisorScope {
-                val hitmo = async { runCatching { HitmoSearchProvider.search(query, limit = 5) }.onFailure { if (it is CancellationException) throw it } }
-                val muzofond = async { runCatching { com.gxbriel.soundo.backend.muzofond.MuzofondSearchProvider.search(query, limit = 5) }.onFailure { if (it is CancellationException) throw it } }
-                val lmusic = async { runCatching { com.gxbriel.soundo.backend.lmusic.LmusicSearchProvider.search(query, limit = 5) }.onFailure { if (it is CancellationException) throw it } }
-                val zvyki = async { runCatching { com.gxbriel.soundo.backend.zvyki.ZvykiSearchProvider.search(query, limit = 5) }.onFailure { if (it is CancellationException) throw it } }
-                val soundcloud = async { runCatching { SoundCloudSearchProvider.search(context, query, limit = 5) }.onFailure { if (it is CancellationException) throw it } }
-                val rutube = async { runCatching { RutubeSearchProvider.search(query, limit = 5) }.onFailure { if (it is CancellationException) throw it } }
-                val hm = hitmo.await()
-                val mf = muzofond.await()
-                val lm = lmusic.await()
-                val zv = zvyki.await()
-                val rt = rutube.await()
-                if (generation != searchGeneration) return@supervisorScope
-                val hmResults = hm.getOrDefault(emptyList()).take(5)
-                val mfResults = mf.getOrDefault(emptyList()).take(5)
-                val lmResults = lm.getOrDefault(emptyList()).take(5)
-                val zvResults = zv.getOrDefault(emptyList()).take(5)
-                val rtResults = rt.getOrDefault(emptyList()).take(5)
-                val earlyCombined = com.gxbriel.soundo.search.GlobalSearchMerger.mergeAndRank(
-                    query = query,
-                    providerResults = listOf(mfResults, lmResults, zvResults, hmResults, rtResults),
-                ).take(12)
-                _searchState.value = TrackSearchState(
-                    query = query,
-                    status = if (earlyCombined.isNotEmpty()) SearchStatus.PARTIAL_RESULTS else SearchStatus.SEARCHING,
-                    results = earlyCombined,
-                    soundCloudLoading = true,
-                    error = hm.exceptionOrNull()?.message ?: mf.exceptionOrNull()?.message ?: lm.exceptionOrNull()?.message ?: zv.exceptionOrNull()?.message ?: rt.exceptionOrNull()?.message,
-                )
-                val sc = soundcloud.await()
-                if (generation != searchGeneration) return@supervisorScope
-                val scResults = sc.getOrDefault(emptyList()).take(5)
-                val merged = com.gxbriel.soundo.search.GlobalSearchMerger.mergeAndRank(
-                    query = query,
-                    providerResults = listOf(mfResults, lmResults, zvResults, hmResults, scResults, rtResults),
-                ).take(15)
-                val status = when {
-                    merged.isNotEmpty() -> SearchStatus.RESULTS
-                    rt.isFailure && sc.isFailure && hm.isFailure && mf.isFailure && lm.isFailure && zv.isFailure -> SearchStatus.ERROR
-                    else -> SearchStatus.EMPTY
+            com.gxbriel.soundo.search.GlobalSearchMerger.executeProgressiveSearchOutcomes(
+                query = query,
+                providers = ProviderSearchSupport.buildWaveProviders(context, query),
+                perProviderLimit = 5,
+                wave2PerProviderLimit = 10,
+                totalLimit = 15,
+            ) { state ->
+                if (generation != searchGeneration) return@executeProgressiveSearchOutcomes
+                _searchState.value = if (state.status == SearchStatus.ERROR) {
+                    state.copy(error = "Не удалось выполнить поиск")
+                } else {
+                    state
                 }
-                _searchState.value = TrackSearchState(query, status, merged, false, if (status == SearchStatus.ERROR) "Не удалось выполнить поиск" else null)
             }
         }
     }

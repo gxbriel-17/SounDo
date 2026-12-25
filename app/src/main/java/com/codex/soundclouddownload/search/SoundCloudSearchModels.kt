@@ -64,6 +64,8 @@ data class SoundCloudSearchTrack(
     val media: SoundCloudMedia? = null,
     val waveformUrl: String? = null,
     val access: String? = null,
+    val source: SearchSource = SearchSource.SOUNDCLOUD,
+    val bitrateKbps: Int? = null,
 ) {
     fun toTrackSearchResult(): TrackSearchResult {
         val displayArtist = uploader?.username
@@ -73,12 +75,28 @@ data class SoundCloudSearchTrack(
 
         return TrackSearchResult(
             id = id,
-            source = SearchSource.SOUNDCLOUD,
+            source = source,
             title = title.ifBlank { "Трек" },
             artist = displayArtist,
             durationMs = durationMs,
             artworkUrl = artworkUrl,
             canonicalUrl = canonicalUrl,
+            description = description,
+            genre = genre,
+            isrc = publisherMetadata?.isrc,
+            labelName = labelName,
+            albumTitle = publisherMetadata?.albumTitle,
+            officialArtist = publisherMetadata?.artist,
+            verified = uploader?.verified == true,
+            playbackCount = playbackCount,
+            likesCount = likesCount,
+            followersCount = uploader?.followersCount ?: 0L,
+            bitrateKbps = bitrateKbps,
+            containsMusic = publisherMetadata?.containsMusic,
+            uploaderName = uploader?.username,
+            uploaderId = uploader?.id,
+            explicitContent = isExplicit,
+            metadataOrigin = "SoundCloud",
         )
     }
 }

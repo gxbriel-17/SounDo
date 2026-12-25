@@ -449,4 +449,8 @@
     <string name="playlist_banner_progress">%1$d of %2$d tracks downloaded</string>
     <string name="playlist_banner_dismiss">Hide banner</string>
     <string name="library_unfinished_downloads">Unfinished downloads</string>
+    <string name="search_providers_failed">Sources did not respond: %1$s</string>
+    <string name="search_source_timeout">timeout</string>
+    <string name="search_source_rate_limited">rate limit 429</string>
+    <string name="search_source_error">error</string>
 </resources>

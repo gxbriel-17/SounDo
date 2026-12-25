@@ -55,4 +55,18 @@ class PendingPermissionDownloadTest {
         assertNull(restored.current())
         assertNull(restored.claim(storageGranted = true))
     }
+    @Test fun selectedSearchSourceSurvivesPermissionRecreation() {
+        val state = SavedStateHandle()
+        val machine = PendingPermissionActionStateMachine(state, "first")
+        val row = com.gxbriel.soundo.backend.TrackSearchResult(
+            "mz_1", com.gxbriel.soundo.backend.SearchSource.MUZOFOND, "Song", "Artist",
+            200_000L, null, "https://cdn.example/audio", downloadUrl = "https://cdn.example/audio")
+        val action = PendingPermissionDownloadAction.create(PermissionDownloadActionType.QUICK_TRACK,
+            row.canonicalUrl, row.id, searchResult = row)
+        assertTrue(machine.enqueue(action))
+        val restored = PendingPermissionActionStateMachine(state, "second").claim(true)!!
+        assertEquals(row.source, restored.searchResult?.source)
+        assertEquals(row.downloadUrl, restored.searchResult?.downloadUrl)
+        assertEquals(row.canonicalUrl, restored.searchResult?.canonicalUrl)
+    }
 }

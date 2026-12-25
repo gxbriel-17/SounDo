@@ -250,6 +250,9 @@ import com.gxbriel.soundo.backend.DownloadResult
 import com.gxbriel.soundo.backend.DownloadService
 import com.gxbriel.soundo.backend.DownloadIntegrity
 import com.gxbriel.soundo.backend.CompletedSingleDownloadCache
+import com.gxbriel.soundo.backend.ProviderSearchOutcome
+import com.gxbriel.soundo.backend.ProviderSearchSupport
+import com.gxbriel.soundo.backend.ProviderStatus
 import com.gxbriel.soundo.backend.SingleDownloadIdentity
 import com.gxbriel.soundo.backend.PlaylistDownloadOrchestrator
 import com.gxbriel.soundo.backend.PlaylistQueue
@@ -1273,6 +1276,7 @@ private object DownloadScreenState {
     var requestedSessionId by mutableStateOf<String?>(null)
     var playlistItems by mutableStateOf<List<TrackQueueItem>>(emptyList())
     var searchResults by mutableStateOf<List<TrackSearchResult>>(emptyList())
+    var providerOutcomes by mutableStateOf<Map<SearchSource, ProviderSearchOutcome>>(emptyMap())
     var selectedFormat by mutableIntStateOf(0)
     val progress = MutableStateFlow(DownloadProgress())
     var isResolving by mutableStateOf(false)
@@ -1356,6 +1360,7 @@ private fun DownloadScreen(
     var playlistQueue by DownloadScreenState::playlistQueue
     var playlistItems by DownloadScreenState::playlistItems
     var searchResults by DownloadScreenState::searchResults
+    var providerOutcomes by DownloadScreenState::providerOutcomes
     var selectedFormat by DownloadScreenState::selectedFormat
     val progressFlow = remember { DownloadScreenState.progress }
     val progressState = progressFlow.collectAsTabActiveState(DownloadProgress())
@@ -1444,6 +1449,7 @@ private fun DownloadScreen(
                 error = null
                 try {
                     val meta = when {
+                        action.searchResult != null -> ProviderSearchSupport.fetchMetadataForSearchResult(context, action.searchResult)
                         RutubeProvider.isRutubeUrl(action.url) -> RutubeProvider.fetchMetadata(context, action.url)
                         HitmoProvider.isHitmoUrl(action.url) -> HitmoProvider.fetchMetadata(context, action.url)
                         MuzofondProvider.isMuzofondUrl(action.url) -> MuzofondProvider.fetchMetadata(context, action.url)
@@ -1588,6 +1594,7 @@ private fun DownloadScreen(
             playlistQueue = null
             playlistItems = emptyList()
             searchResults = emptyList()
+            providerOutcomes = emptyMap()
             downloadedResult = null
             try {
                 val trimmed = input.trim()
@@ -1614,26 +1621,42 @@ private fun DownloadScreen(
                     metadata = SoundCloudProvider.fetchMetadata(context, trimmed)
                 } else {
                     SettingsRepository.addSearchQuery(context, trimmed)
-                    val finalState = com.gxbriel.soundo.search.GlobalSearchMerger.executeProgressiveSearch(
+                    val finalState = com.gxbriel.soundo.search.GlobalSearchMerger.executeProgressiveSearchOutcomes(
                         query = trimmed,
-                        providers = listOf(
-                            { MuzofondSearchProvider.search(trimmed, limit = 5) },
-                            { LmusicSearchProvider.search(trimmed, limit = 5) },
-                            { ZvykiSearchProvider.search(trimmed, limit = 5) },
-                            { HitmoSearchProvider.search(trimmed, limit = 5) },
-                            { SoundCloudSearchProvider.search(context, trimmed, limit = 5) },
-                            { RutubeSearchProvider.search(trimmed, limit = 5) },
-                        ),
+                        providers = ProviderSearchSupport.buildWaveProviders(context, trimmed),
                         perProviderLimit = 5,
+                        wave2PerProviderLimit = 10,
                         totalLimit = 15,
                     ) { state ->
-                        if (state.results.isNotEmpty()) {
-                            searchResults = state.results
+                        if (DownloadScreenState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
+                            providerOutcomes = state.providerOutcomes
+                            if (state.results.isNotEmpty()) {
+                                searchResults = state.results
+                            }
                         }
                     }
                     if (finalState.results.isEmpty()) {
-                        error = if (finalState.status == com.gxbriel.soundo.backend.SearchStatus.ERROR) {
-                            context.getString(R.string.metadata_error_fallback)
+                        val failedSources = finalState.providerOutcomes.values
+                            .filter {
+                                it.status == ProviderStatus.TIMEOUT ||
+                                    it.status == ProviderStatus.RATE_LIMITED ||
+                                    it.status == ProviderStatus.FAILED
+                            }
+                        error = if (finalState.status == com.gxbriel.soundo.backend.SearchStatus.ERROR || failedSources.isNotEmpty()) {
+                            val summary = failedSources.joinToString(", ") { out ->
+                                val label = searchSourceLabel(out.source)
+                                val reason = when (out.status) {
+                                    ProviderStatus.TIMEOUT -> context.getString(R.string.search_source_timeout)
+                                    ProviderStatus.RATE_LIMITED -> context.getString(R.string.search_source_rate_limited)
+                                    else -> context.getString(R.string.search_source_error)
+                                }
+                                "$label ($reason)"
+                            }
+                            if (summary.isNotBlank()) {
+                                context.getString(R.string.search_providers_failed, summary)
+                            } else {
+                                context.getString(R.string.metadata_error_fallback)
+                            }
                         } else {
                             context.getString(R.string.search_empty_title)
                         }
@@ -1679,6 +1702,7 @@ private fun DownloadScreen(
         playlistQueue = null
         playlistItems = emptyList()
         searchResults = emptyList()
+        providerOutcomes = emptyMap()
     }
 
     TabScopedBackHandler(enabled = isSearchActive) {
@@ -1999,6 +2023,11 @@ private fun DownloadScreen(
                         }
                     }
                 }
+        if ((isResolving || searchResults.isNotEmpty()) && providerOutcomes.isNotEmpty() && metadata == null && playlistQueue == null) {
+            item(key = "provider_status_strip", contentType = "provider_status_strip") {
+                SearchProviderStatusStrip(outcomes = providerOutcomes)
+            }
+        }
         if (searchResults.isNotEmpty() && metadata == null && playlistQueue == null) {
             item {
                 Row(
@@ -2011,7 +2040,10 @@ private fun DownloadScreen(
                         style = SoundoTypography.sectionTitle,
                         color = SoundoColors.primary,
                     )
-                    TextButton(onClick = { searchResults = emptyList() }) {
+                    TextButton(onClick = {
+                        searchResults = emptyList()
+                        providerOutcomes = emptyMap()
+                    }) {
                         Text(
                             text = stringResource(R.string.close),
                             style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
@@ -2021,9 +2053,16 @@ private fun DownloadScreen(
                 }
             }
             items(searchResults, key = { "${it.source.name}_${it.id}" }, contentType = { "search_result" }) { result ->
-                val quickKeys = DownloadScreenState.quickDownloadKeys(result)
+                val options = result.alternativeSources.ifEmpty { listOf(result.primarySourceOption()) }
+                var selectedOptionIndex by remember(result.id, options.size) { mutableIntStateOf(0) }
+                val activeOption = options.getOrElse(selectedOptionIndex) { result.primarySourceOption() }
+                val activeResult = result.withSelectedSource(activeOption)
+                val quickKeys = DownloadScreenState.quickDownloadKeys(activeResult)
                 SearchResultItem(
-                    result = result,
+                    result = activeResult,
+                    sourceOptions = options,
+                    selectedOptionIndex = selectedOptionIndex,
+                    onSelectSourceOption = { idx -> selectedOptionIndex = idx },
                     isDownloading = quickKeys.any(quickQueueIds::contains),
                     isDownloaded = DownloadScreenState.completedSingleDownload(quickKeys) != null,
                     onClick = {
@@ -2033,25 +2072,7 @@ private fun DownloadScreen(
                             metadata = null
                             downloadedResult = null
                             try {
-                                val resolvedMeta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
-                                    RutubeProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
-                                    HitmoProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else if (result.source == SearchSource.MUZOFOND || MuzofondProvider.isMuzofondUrl(result.canonicalUrl)) {
-                                    MuzofondProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else if (result.source == SearchSource.LMUSIC || LmusicProvider.isLmusicUrl(result.canonicalUrl)) {
-                                    LmusicProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else if (result.source == SearchSource.ZVYKI || ZvykiProvider.isZvykiUrl(result.canonicalUrl)) {
-                                    ZvykiProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else {
-                                    SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
-                                }
-                                val meta = resolvedMeta.copy(
-                                    durationSeconds = DownloadIntegrity.expectedDurationSeconds(
-                                        providerSeconds = resolvedMeta.durationSeconds,
-                                        catalogMs = result.durationMs,
-                                    ),
-                                )
+                                val meta = ProviderSearchSupport.fetchMetadataForSearchResult(context, activeResult)
                                 metadata = meta
                                 downloadedResult = DownloadScreenState.completedSingleDownload(
                                     DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl),
@@ -2059,7 +2080,7 @@ private fun DownloadScreen(
                             } catch (t: Throwable) {
                                 if (t is kotlinx.coroutines.CancellationException) throw t
                                 error = t.userMessage(context, R.string.metadata_error_fallback)
-                                if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
+                                SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Resolve search item failed: ${t.message}", t)
                             } finally {
                                 isResolving = false
@@ -2071,11 +2092,12 @@ private fun DownloadScreen(
                         scope.launch {
                             if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
                                     type = PermissionDownloadActionType.QUICK_TRACK,
-                                    url = result.canonicalUrl,
-                                    sourceId = result.id,
+                                    url = activeResult.canonicalUrl,
+                                    sourceId = activeResult.id,
+                                    searchResult = activeResult.copy(alternativeSources = emptyList()),
                                 ))) return@launch
                             requestDownloadNotificationPermission()
-                            val initialKeys = DownloadScreenState.singleDownloadKeys(result.id, result.canonicalUrl)
+                            val initialKeys = DownloadScreenState.singleDownloadKeys(activeResult.id, activeResult.canonicalUrl)
                             if (!DownloadScreenState.beginSingleDownload(initialKeys)) {
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_active), android.widget.Toast.LENGTH_SHORT).show()
                                 return@launch
@@ -2083,25 +2105,7 @@ private fun DownloadScreen(
                             error = null
                             quickQueueIds = quickQueueIds + quickKeys
                             try {
-                                val resolvedMeta = if (result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true) || RutubeProvider.isRutubeUrl(result.canonicalUrl)) {
-                                    RutubeProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else if (result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)) {
-                                    HitmoProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else if (result.source == SearchSource.MUZOFOND || MuzofondProvider.isMuzofondUrl(result.canonicalUrl)) {
-                                    MuzofondProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else if (result.source == SearchSource.LMUSIC || LmusicProvider.isLmusicUrl(result.canonicalUrl)) {
-                                    LmusicProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else if (result.source == SearchSource.ZVYKI || ZvykiProvider.isZvykiUrl(result.canonicalUrl)) {
-                                    ZvykiProvider.fetchMetadata(context, result.canonicalUrl)
-                                } else {
-                                    SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
-                                }
-                                val meta = resolvedMeta.copy(
-                                    durationSeconds = DownloadIntegrity.expectedDurationSeconds(
-                                        providerSeconds = resolvedMeta.durationSeconds,
-                                        catalogMs = result.durationMs,
-                                    ),
-                                )
+                                val meta = ProviderSearchSupport.fetchMetadataForSearchResult(context, activeResult)
                                 val downloadKeys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
                                 DownloadScreenState.addActiveSingleDownloadKeys(downloadKeys)
                                 if (metadata?.id == meta.id) {
@@ -2375,9 +2379,76 @@ private fun DownloadScreen(
 
 }
 
+private fun searchSourceLabel(source: SearchSource): String = when (source) {
+    SearchSource.MUZOFOND -> "MF"
+    SearchSource.LMUSIC -> "LM"
+    SearchSource.ZVYKI -> "ZV"
+    SearchSource.HITMO -> "HM"
+    SearchSource.RUTUBE -> "RT"
+    SearchSource.SOUNDCLOUD -> "SC"
+}
+
+private fun searchSourceColor(source: SearchSource): Color = when (source) {
+    SearchSource.MUZOFOND -> Color(0xFF00BFA5)
+    SearchSource.LMUSIC -> Color(0xFF448AFF)
+    SearchSource.ZVYKI -> Color(0xFF7C4DFF)
+    SearchSource.HITMO -> Color(0xFFFF4081)
+    SearchSource.RUTUBE -> Color(0xFFFF5252)
+    SearchSource.SOUNDCLOUD -> Color(0xFFFF5500)
+}
+
+@Composable
+private fun SearchProviderStatusStrip(
+    outcomes: Map<SearchSource, ProviderSearchOutcome>,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .testTag("search_provider_status_strip"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        outcomes.values.forEach { outcome ->
+            val accent = searchSourceColor(outcome.source)
+            val statusColor = when (outcome.status) {
+                ProviderStatus.SUCCESS -> accent
+                ProviderStatus.SEARCHING -> SoundoColors.textSecondary
+                ProviderStatus.EMPTY -> SoundoColors.textMuted
+                ProviderStatus.TIMEOUT, ProviderStatus.RATE_LIMITED, ProviderStatus.FAILED -> SoundoColors.error
+                ProviderStatus.DISABLED, ProviderStatus.CANCELLED -> SoundoColors.textMuted
+            }
+            val suffix = when (outcome.status) {
+                ProviderStatus.SEARCHING -> "…"
+                ProviderStatus.SUCCESS -> outcome.results.size.toString()
+                ProviderStatus.EMPTY -> "0"
+                ProviderStatus.TIMEOUT -> "⏱"
+                ProviderStatus.RATE_LIMITED -> "429"
+                ProviderStatus.FAILED -> "!"
+                ProviderStatus.DISABLED, ProviderStatus.CANCELLED -> "–"
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = statusColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.25f)),
+            ) {
+                Text(
+                    text = "${searchSourceLabel(outcome.source)} $suffix",
+                    style = SoundoTypography.meta.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+                    color = statusColor,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SearchResultItem(
     result: TrackSearchResult,
+    sourceOptions: List<com.gxbriel.soundo.backend.TrackSourceOption> = emptyList(),
+    selectedOptionIndex: Int = 0,
+    onSelectSourceOption: (Int) -> Unit = {},
     isDownloading: Boolean = false,
     isDownloaded: Boolean = false,
     onClick: () -> Unit,
@@ -2449,49 +2520,52 @@ private fun SearchResultItem(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
                 ) {
-                    val isRutube = result.source == SearchSource.RUTUBE || result.canonicalUrl.contains("rutube.ru", ignoreCase = true)
-                    val isHitmo = result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)
-                    val isMuzofond = result.source == SearchSource.MUZOFOND || MuzofondProvider.isMuzofondUrl(result.canonicalUrl)
-                    val isLmusic = result.source == SearchSource.LMUSIC || LmusicProvider.isLmusicUrl(result.canonicalUrl)
-                    val isZvyki = result.source == SearchSource.ZVYKI || ZvykiProvider.isZvykiUrl(result.canonicalUrl)
-                    val badgeBg = when {
-                        isMuzofond -> Color(0xFF00BFA5).copy(alpha = 0.16f)
-                        isLmusic -> Color(0xFF448AFF).copy(alpha = 0.16f)
-                        isZvyki -> Color(0xFF7C4DFF).copy(alpha = 0.16f)
-                        isHitmo -> Color(0xFFFF4081).copy(alpha = 0.16f)
-                        isRutube -> Color(0xFFE52E2E).copy(alpha = 0.16f)
-                        else -> Color(0xFFFF5500).copy(alpha = 0.14f)
-                    }
-                    val badgeColor = when {
-                        isMuzofond -> Color(0xFF00BFA5)
-                        isLmusic -> Color(0xFF448AFF)
-                        isZvyki -> Color(0xFF7C4DFF)
-                        isHitmo -> Color(0xFFFF4081)
-                        isRutube -> Color(0xFFFF5252)
-                        else -> Color(0xFFFF5500)
-                    }
-                    val badgeText = when {
-                        isMuzofond -> "MF"
-                        isLmusic -> "LM"
-                        isZvyki -> "ZV"
-                        isHitmo -> "HM"
-                        isRutube -> "RT"
-                        else -> "SC"
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(badgeBg)
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            text = badgeText,
-                            style = SoundoTypography.meta.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
+                    val displayedOptions = if (sourceOptions.size > 1) {
+                        sourceOptions
+                    } else {
+                        listOf(
+                            com.gxbriel.soundo.backend.TrackSourceOption(
+                                id = result.id,
+                                source = result.source,
+                                canonicalUrl = result.canonicalUrl,
+                                durationMs = result.durationMs,
+                                artworkUrl = result.artworkUrl,
+                                bitrateKbps = result.bitrateKbps,
                             ),
-                            color = badgeColor,
                         )
+                    }
+                    displayedOptions.forEachIndexed { idx, option ->
+                        val isSelected = idx == selectedOptionIndex || displayedOptions.size == 1
+                        val optColor = searchSourceColor(option.source)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(optColor.copy(alpha = if (isSelected) 0.22f else 0.08f))
+                                .then(
+                                    if (displayedOptions.size > 1 && isSelected) {
+                                        Modifier.border(1.dp, optColor.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .then(
+                                    if (displayedOptions.size > 1) {
+                                        Modifier.clickable { onSelectSourceOption(idx) }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = searchSourceLabel(option.source),
+                                style = SoundoTypography.meta.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                ),
+                                color = if (isSelected) optColor else optColor.copy(alpha = 0.65f),
+                            )
+                        }
                     }
                     Text(
                         text = result.artist,

@@ -266,7 +266,7 @@ object UniversalSearchRanker {
             title = trackTitle,
             author = effectiveArtist,
             durationMs = track.durationMs,
-            source = SearchSource.SOUNDCLOUD,
+            source = track.source,
             description = track.description,
         )
         val musicCandidateConf = musicEval.score

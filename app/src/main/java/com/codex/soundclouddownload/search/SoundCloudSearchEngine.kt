@@ -1,5 +1,7 @@
 package com.gxbriel.soundo.search
 
+import com.gxbriel.soundo.backend.awaitSearchResponse
+
 import android.content.Context
 import com.gxbriel.soundo.backend.AppLogger
 import com.gxbriel.soundo.backend.SoundCloudApiV2RequestGovernor
@@ -41,18 +43,19 @@ object SoundCloudSearchEngine {
         query: String,
         limit: Int = 10,
         proxyUrl: String? = null,
+        offset: Int = 0,
     ): List<TrackSearchResult> = withContext(Dispatchers.IO) {
         val trimmedQuery = query.trim()
         if (trimmedQuery.isBlank()) return@withContext emptyList()
 
-        AppLogger.i(TAG, "SC_SEARCH_V2_START query=\"$trimmedQuery\" proxy=${proxyUrl.orEmpty()}")
+        AppLogger.i(TAG, "SC_SEARCH_V2_START query=\"$trimmedQuery\" offset=$offset proxy=${proxyUrl.orEmpty()}")
 
         val intent = QueryIntentAnalyzer.analyze(trimmedQuery)
         AppLogger.i(TAG, "SC_SEARCH_V2_INTENT type=${intent.type} confidence=${String.format(Locale.US, "%.2f", intent.confidence)} variants=${intent.requestedVariants}")
 
         // Attempt primary multi-query fetch via SoundCloud API v2
         val apiAttempt = runCatching {
-            fetchViaApiV2(context, trimmedQuery, limit = maxOf(limit * 2, 20), proxyUrl = proxyUrl)
+            fetchViaApiV2(context, trimmedQuery, limit = maxOf(limit * 2, 20), proxyUrl = proxyUrl, offset = offset)
         }.onFailure { if (it is CancellationException || it is InterruptedException) throw it }
         var apiResults = apiAttempt.getOrNull()
 
@@ -64,7 +67,7 @@ object SoundCloudSearchEngine {
             runCatching { SoundCloudClientIdProvider.create(context, proxyUrl).refreshClientId() }
                 .onFailure { if (it is CancellationException || it is InterruptedException) throw it }
             val retryAttempt = runCatching {
-                fetchViaApiV2(context, trimmedQuery, limit = maxOf(limit * 2, 20), proxyUrl = proxyUrl)
+                fetchViaApiV2(context, trimmedQuery, limit = maxOf(limit * 2, 20), proxyUrl = proxyUrl, offset = offset)
             }.onFailure { if (it is CancellationException || it is InterruptedException) throw it }
             apiResults = retryAttempt.getOrNull()
             apiError = retryAttempt.exceptionOrNull()
@@ -82,7 +85,7 @@ object SoundCloudSearchEngine {
             rawTracks.addAll(apiResults.first)
             rawUsers.addAll(apiResults.second)
             AppLogger.i(TAG, "SC_SEARCH_V2_API_SUCCESS tracks=${rawTracks.size} users=${rawUsers.size}")
-        } else {
+        } else if (offset == 0) {
             // Fallback to yt-dlp search if API v2 was unavailable
             AppLogger.i(TAG, "SC_SEARCH_V2_FALLBACK_YTDLP executing...")
             val ytAttempt = runCatching {
@@ -160,16 +163,17 @@ object SoundCloudSearchEngine {
         query: String,
         limit: Int,
         proxyUrl: String?,
+        offset: Int = 0,
     ): Pair<List<SoundCloudSearchTrack>, List<SoundCloudSearchUser>> = coroutineScope {
         val clientIdProvider = SoundCloudClientIdProvider.create(context, proxyUrl)
         val clientId = clientIdProvider.getClientId()
         val client = buildHttpClient(proxyUrl)
 
         val tracksDeferred = async {
-            fetchTracksApi(client, query, clientId, limit)
+            fetchTracksApi(client, query, clientId, limit, offset)
         }
         val usersDeferred = async {
-            fetchUsersApi(client, query, clientId, limit = 8)
+            if (offset == 0) fetchUsersApi(client, query, clientId, limit = 8) else emptyList()
         }
 
         val tracks = tracksDeferred.await()
@@ -182,13 +186,14 @@ object SoundCloudSearchEngine {
         query: String,
         clientId: String,
         limit: Int,
+        offset: Int = 0,
     ): List<SoundCloudSearchTrack> {
         val url = "https://api-v2.soundcloud.com/search/tracks".toHttpUrlOrNull()
             ?.newBuilder()
             ?.addQueryParameter("q", query)
             ?.addQueryParameter("client_id", clientId)
             ?.addQueryParameter("limit", limit.toString())
-            ?.addQueryParameter("offset", "0")
+            ?.addQueryParameter("offset", offset.coerceAtLeast(0).toString())
             ?.build() ?: return emptyList()
 
         return SoundCloudApiV2RequestGovernor.get().execute(url.toString(), SoundCloudRequestPriority.INTERACTIVE) {
@@ -199,7 +204,7 @@ object SoundCloudSearchEngine {
                 .header("Referer", "https://soundcloud.com/")
                 .build()
 
-            val body = client.newCall(request).execute().use { response ->
+            val body = client.newCall(request).awaitSearchResponse().use { response ->
                 if (response.code == 429) {
                     SoundCloudApiV2RequestGovernor.get().onHttp429(response.header("Retry-After"))
                 }
@@ -235,7 +240,7 @@ object SoundCloudSearchEngine {
                 .header("Referer", "https://soundcloud.com/")
                 .build()
 
-            val body = client.newCall(request).execute().use { response ->
+            val body = client.newCall(request).awaitSearchResponse().use { response ->
                 if (response.code == 429) {
                     SoundCloudApiV2RequestGovernor.get().onHttp429(response.header("Retry-After"))
                 }
@@ -276,7 +281,7 @@ object SoundCloudSearchEngine {
                 .header("Referer", "https://soundcloud.com/")
                 .build()
 
-            val body = client.newCall(request).execute().use { response ->
+            val body = client.newCall(request).awaitSearchResponse().use { response ->
                 if (response.code == 429) {
                     SoundCloudApiV2RequestGovernor.get().onHttp429(response.header("Retry-After"))
                 }

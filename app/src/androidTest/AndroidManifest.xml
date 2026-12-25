@@ -2,7 +2,7 @@
     <application>
         <provider
             android:name="com.gxbriel.soundo.StalledAudioProvider"
-            android:authorities="com.gxbriel.soundo.test.stalled-audio"
+            android:authorities="${stalledAudioAuthority}"
             android:exported="true" />
     </application>
 </manifest>

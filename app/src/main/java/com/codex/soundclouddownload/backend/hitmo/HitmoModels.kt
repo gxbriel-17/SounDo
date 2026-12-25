@@ -25,6 +25,8 @@ data class HitmoTrack(
             durationMs = durationMs,
             artworkUrl = artworkUrl,
             canonicalUrl = sourcePageUrl ?: downloadUrl,
+            downloadUrl = downloadUrl,
+            metadataOrigin = "Hitmo",
         )
     }
 
