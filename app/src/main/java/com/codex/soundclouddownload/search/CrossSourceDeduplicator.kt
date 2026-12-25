@@ -102,7 +102,8 @@ object CrossSourceDeduplicator {
                     (candidate.source == SearchSource.SOUNDCLOUD ||
                         candidate.source == SearchSource.HITMO ||
                         candidate.source == SearchSource.MUZOFOND ||
-                        candidate.source == SearchSource.LMUSIC)
+                        candidate.source == SearchSource.LMUSIC ||
+                        candidate.source == SearchSource.ZVYKI)
                 ) {
                     seenIdentities[matchedIndex] = identity to candidate
                     val mergedIdx = merged.indexOf(existingTrack)

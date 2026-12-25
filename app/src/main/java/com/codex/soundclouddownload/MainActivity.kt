@@ -261,6 +261,8 @@ import com.gxbriel.soundo.backend.lmusic.LmusicProvider
 import com.gxbriel.soundo.backend.lmusic.LmusicSearchProvider
 import com.gxbriel.soundo.backend.muzofond.MuzofondProvider
 import com.gxbriel.soundo.backend.muzofond.MuzofondSearchProvider
+import com.gxbriel.soundo.backend.zvyki.ZvykiProvider
+import com.gxbriel.soundo.backend.zvyki.ZvykiSearchProvider
 import com.gxbriel.soundo.backend.RutubeProvider
 import com.gxbriel.soundo.backend.RutubeSearchProvider
 import com.gxbriel.soundo.backend.SearchSource
@@ -1442,6 +1444,7 @@ private fun DownloadScreen(
                         HitmoProvider.isHitmoUrl(action.url) -> HitmoProvider.fetchMetadata(context, action.url)
                         MuzofondProvider.isMuzofondUrl(action.url) -> MuzofondProvider.fetchMetadata(context, action.url)
                         LmusicProvider.isLmusicUrl(action.url) -> LmusicProvider.fetchMetadata(context, action.url)
+                        ZvykiProvider.isZvykiUrl(action.url) -> ZvykiProvider.fetchMetadata(context, action.url)
                         else -> SoundCloudProvider.fetchMetadata(context, action.url)
                     }
                     val keys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
@@ -1545,6 +1548,8 @@ private fun DownloadScreen(
                     metadata = MuzofondProvider.fetchMetadata(context, trimmed)
                 } else if (LmusicProvider.isLmusicUrl(trimmed)) {
                     metadata = LmusicProvider.fetchMetadata(context, trimmed)
+                } else if (ZvykiProvider.isZvykiUrl(trimmed)) {
+                    metadata = ZvykiProvider.fetchMetadata(context, trimmed)
                 } else if (trimmed.contains("/sets/", ignoreCase = true)) {
                     val queue = PlaylistDownloadOrchestrator.resolveQueue(context, trimmed)
                     playlistQueue = queue
@@ -1563,6 +1568,7 @@ private fun DownloadScreen(
                         providers = listOf(
                             { MuzofondSearchProvider.search(trimmed, limit = 5) },
                             { LmusicSearchProvider.search(trimmed, limit = 5) },
+                            { ZvykiSearchProvider.search(trimmed, limit = 5) },
                             { HitmoSearchProvider.search(trimmed, limit = 5) },
                             { SoundCloudSearchProvider.search(context, trimmed, limit = 5) },
                             { RutubeSearchProvider.search(trimmed, limit = 5) },
@@ -1967,6 +1973,8 @@ private fun DownloadScreen(
                                     MuzofondProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else if (result.source == SearchSource.LMUSIC || LmusicProvider.isLmusicUrl(result.canonicalUrl)) {
                                     LmusicProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else if (result.source == SearchSource.ZVYKI || ZvykiProvider.isZvykiUrl(result.canonicalUrl)) {
+                                    ZvykiProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else {
                                     SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
@@ -2015,6 +2023,8 @@ private fun DownloadScreen(
                                     MuzofondProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else if (result.source == SearchSource.LMUSIC || LmusicProvider.isLmusicUrl(result.canonicalUrl)) {
                                     LmusicProvider.fetchMetadata(context, result.canonicalUrl)
+                                } else if (result.source == SearchSource.ZVYKI || ZvykiProvider.isZvykiUrl(result.canonicalUrl)) {
+                                    ZvykiProvider.fetchMetadata(context, result.canonicalUrl)
                                 } else {
                                     SoundCloudProvider.fetchMetadata(context, result.canonicalUrl)
                                 }
@@ -2367,9 +2377,11 @@ private fun SearchResultItem(
                     val isHitmo = result.source == SearchSource.HITMO || HitmoProvider.isHitmoUrl(result.canonicalUrl)
                     val isMuzofond = result.source == SearchSource.MUZOFOND || MuzofondProvider.isMuzofondUrl(result.canonicalUrl)
                     val isLmusic = result.source == SearchSource.LMUSIC || LmusicProvider.isLmusicUrl(result.canonicalUrl)
+                    val isZvyki = result.source == SearchSource.ZVYKI || ZvykiProvider.isZvykiUrl(result.canonicalUrl)
                     val badgeBg = when {
                         isMuzofond -> Color(0xFF00BFA5).copy(alpha = 0.16f)
                         isLmusic -> Color(0xFF448AFF).copy(alpha = 0.16f)
+                        isZvyki -> Color(0xFF7C4DFF).copy(alpha = 0.16f)
                         isHitmo -> Color(0xFFFF4081).copy(alpha = 0.16f)
                         isRutube -> Color(0xFFE52E2E).copy(alpha = 0.16f)
                         else -> Color(0xFFFF5500).copy(alpha = 0.14f)
@@ -2377,6 +2389,7 @@ private fun SearchResultItem(
                     val badgeColor = when {
                         isMuzofond -> Color(0xFF00BFA5)
                         isLmusic -> Color(0xFF448AFF)
+                        isZvyki -> Color(0xFF7C4DFF)
                         isHitmo -> Color(0xFFFF4081)
                         isRutube -> Color(0xFFFF5252)
                         else -> Color(0xFFFF5500)
@@ -2384,6 +2397,7 @@ private fun SearchResultItem(
                     val badgeText = when {
                         isMuzofond -> "MF"
                         isLmusic -> "LM"
+                        isZvyki -> "ZV"
                         isHitmo -> "HM"
                         isRutube -> "RT"
                         else -> "SC"

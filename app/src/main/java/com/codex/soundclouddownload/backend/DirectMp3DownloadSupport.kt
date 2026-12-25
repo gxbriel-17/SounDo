@@ -93,6 +93,7 @@ internal object DirectMp3DownloadSupport {
         cacheFolder: String,
         metadata: SoundCloudMetadata,
         referer: String,
+        requireRealMp3: Boolean = true,
         reResolve: suspend () -> String?,
         onProgress: (DownloadProgress) -> Unit,
     ): DownloadResult = withContext(Dispatchers.IO) {
@@ -138,8 +139,11 @@ internal object DirectMp3DownloadSupport {
                             metadata.durationSeconds.toLong() * 1000L,
                             tempFile.length(),
                         )
-                        if (!inspected.isRealMp3) {
+                        if (requireRealMp3 && !inspected.isRealMp3) {
                             throw SoundCloudException(SoundCloudError.Extraction("$providerName вернул файл не в формате MP3"))
+                        }
+                        if (!requireRealMp3 && inspected.actualMimeType?.startsWith("audio/") != true) {
+                            throw SoundCloudException(SoundCloudError.Extraction("$providerName вернул файл неподдерживаемого аудиоформата"))
                         }
                         break
                     }
@@ -186,12 +190,27 @@ internal object DirectMp3DownloadSupport {
                 metadata.durationSeconds.toLong() * 1000L,
                 tempFile.length(),
             )
-            if (!inspection.isRealMp3) {
+            if (requireRealMp3 && !inspection.isRealMp3) {
                 throw SoundCloudException(SoundCloudError.Extraction("$providerName вернул файл не в формате MP3"))
+            }
+            val actualExt = when (inspection.actualMimeType) {
+                "audio/mpeg" -> "mp3"
+                "audio/mp4a-latm", "audio/mp4" -> "m4a"
+                "audio/opus" -> "opus"
+                "audio/vorbis" -> "ogg"
+                "audio/flac" -> "flac"
+                else -> "mp3"
+            }
+            val mimeType = inspection.actualMimeType ?: when (actualExt) {
+                "m4a" -> "audio/mp4"
+                "opus" -> "audio/opus"
+                "ogg" -> "audio/ogg"
+                "flac" -> "audio/flac"
+                else -> "audio/mpeg"
             }
 
             val displayArtist = metadata.artist?.ifBlank { providerName } ?: providerName
-            val fileName = "$displayArtist - ${metadata.title}.mp3"
+            val fileName = "$displayArtist - ${metadata.title}.$actualExt"
             val durationMs = if (inspection.durationMs > 0L) {
                 inspection.durationMs
             } else {
@@ -203,7 +222,7 @@ internal object DirectMp3DownloadSupport {
                 context = context,
                 sourceFile = tempFile,
                 desiredFileName = fileName,
-                mimeType = "audio/mpeg",
+                mimeType = mimeType,
                 artist = displayArtist,
                 title = metadata.title,
                 durationMs = durationMs,
