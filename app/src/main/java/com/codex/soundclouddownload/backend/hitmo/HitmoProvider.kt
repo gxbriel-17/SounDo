@@ -33,6 +33,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 object HitmoProvider {
     private const val TAG = "HitmoProvider"
@@ -69,6 +70,13 @@ object HitmoProvider {
     // Circuit breaker state
     private val consecutiveFailures = AtomicInteger(0)
     private val circuitCooldownUntilMs = AtomicLong(0L)
+    private val lastWorkingHost = AtomicReference<String?>(null)
+
+    private fun orderedHostsToTry(): List<String> {
+        val defaults = listOf(PRIMARY_HOST) + FALLBACK_MIRRORS
+        val sticky = lastWorkingHost.get()?.takeIf { it in defaults } ?: return defaults
+        return listOf(sticky) + defaults.filterNot { it == sticky }
+    }
 
     // In-memory cache for resolved track metadata
     private val metadataCache = android.util.LruCache<String, HitmoTrack>(200)
@@ -102,7 +110,7 @@ object HitmoProvider {
 
         AppLogger.i(TAG, "Hitmo search started query=\"$trimmed\" limit=$limit")
 
-        val hostsToTry = listOf(PRIMARY_HOST) + FALLBACK_MIRRORS
+        val hostsToTry = orderedHostsToTry()
         for (host in hostsToTry) {
             try {
                 val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
@@ -139,6 +147,7 @@ object HitmoProvider {
                 AppLogger.i(TAG, "Hitmo parsed ${tracks.size} tracks from host=$host")
 
                 if (tracks.isNotEmpty()) {
+                    lastWorkingHost.set(host)
                     onProviderSuccess()
                     // Cache tracks for direct resolve / download
                     for (track in tracks) {
@@ -184,7 +193,7 @@ object HitmoProvider {
         val parsedUrl = cleanUrl.toHttpUrlOrNull()
         val isDirectMp3 = parsedUrl?.encodedPath?.endsWith(".mp3", ignoreCase = true) == true
         if (!isDirectMp3) {
-            val hostsToTry = listOf(PRIMARY_HOST) + FALLBACK_MIRRORS
+            val hostsToTry = orderedHostsToTry()
             for (host in hostsToTry) {
                 try {
                     val resolvedUrl = if (cleanUrl.startsWith("http")) cleanUrl else "$host/$cleanUrl"
@@ -200,6 +209,7 @@ object HitmoProvider {
                         val html = response.body?.string().orEmpty()
                         val track = HitmoHtmlParser.parseSingleTrackPage(html, resolvedUrl, host)
                         if (track != null) {
+                            lastWorkingHost.set(host)
                             metadataCache.put(track.id, track)
                             metadataCache.put(cleanUrl, track)
                             return@withContext track.toSoundCloudMetadata()

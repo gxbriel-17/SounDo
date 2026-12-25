@@ -28,6 +28,9 @@
 # Keep Models used in serialization and IPC
 -keep class com.gxbriel.soundo.backend.ModelsKt** { *; }
 -keep class com.gxbriel.soundo.backend.hitmo.** { *; }
+-keep class com.gxbriel.soundo.backend.muzofond.** { *; }
+-keep class com.gxbriel.soundo.backend.lmusic.** { *; }
+-keep class com.gxbriel.soundo.backend.zvyki.** { *; }
 -keep class com.gxbriel.soundo.playback.PlaybackModelsKt** { *; }
 -keep class com.gxbriel.soundo.network.models.** { *; }
 
