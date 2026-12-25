@@ -82,7 +82,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -187,6 +186,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -640,13 +640,6 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
         }
         val downloadNotificationsGranted = remember(context, permissionRefreshSnapshot) {
             PermissionCoordinator.isGranted(context, PermissionCapability.DOWNLOAD_NOTIFICATIONS)
-        }
-
-        LaunchedEffect(hasVisitedLibrary) {
-            if (!hasVisitedLibrary) {
-                delay(350)
-                hasVisitedLibrary = true
-            }
         }
 
         val confirmationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -1735,8 +1728,10 @@ private fun DownloadScreen(
             derivedStateOf { imeInsets.getBottom(density) == 0 }
         }
         var stableViewportHeight by remember(maxWidth) { mutableStateOf(maxHeight) }
-        if (isImeClosed && maxHeight != stableViewportHeight && maxHeight >= stableViewportHeight * 0.85f) {
-            stableViewportHeight = maxHeight
+        SideEffect {
+            if (isImeClosed && maxHeight != stableViewportHeight && maxHeight >= stableViewportHeight * 0.85f) {
+                stableViewportHeight = maxHeight
+            }
         }
         val viewportHeight = stableViewportHeight
         val maxTop = (viewportHeight - capsuleHeight - 132.dp).coerceAtLeast(dockedTop)
@@ -3381,19 +3376,30 @@ private fun LibraryScreen(
         deviceAudioItems = result.second
     }
 
+    val deviceProjectionCache = remember {
+        com.gxbriel.soundo.library.LibraryUiProjectionCache<DeviceAudioEntity, TrackUiModel>(
+            keyOf = { it.contentUri },
+            project = { it.toTrackUiModel() },
+        )
+    }
     val deviceTrackModels by androidx.compose.runtime.produceState(
         initialValue = emptyList<TrackUiModel>(),
         deviceAudioItems,
         trackModels,
         audioAccessGranted,
+        deviceAudioEnabled,
     ) {
-        value = if (!audioAccessGranted) emptyList() else withContext(Dispatchers.Default) {
+        value = if (!audioAccessGranted || !deviceAudioEnabled) {
+            withContext(Dispatchers.Default) { deviceProjectionCache.clear() }
+            emptyList()
+        } else withContext(Dispatchers.Default) {
             val storedByUri = trackModels.associateBy { it.fileUri }
             val storedByStorageKey = trackModels.mapNotNull { track ->
                 track.storageKey?.let { it to track }
             }.toMap()
-            deviceAudioItems.map { device ->
-                val deviceTrack = device.toTrackUiModel()
+            val projected = deviceProjectionCache.projectAll(deviceAudioItems)
+            deviceAudioItems.mapIndexed { index, device ->
+                val deviceTrack = projected[index]
                 storedByUri[device.contentUri]
                     ?: deviceTrack.mediaStoreAliasUri?.let(storedByUri::get)
                     ?: deviceTrack.storageKey?.let(storedByStorageKey::get)
@@ -5420,6 +5426,28 @@ private fun ArtistDetailScreen(
     }
 }
 
+/** The sheet keeps the same outline geometry throughout the player transition. */
+private data class PlayerMorphOutline(
+    val inset: Float,
+    val visibleHeight: Float,
+    val topRadius: Float,
+    val bottomRadius: Float,
+) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density,
+    ): androidx.compose.ui.graphics.Outline = androidx.compose.ui.graphics.Outline.Rounded(
+        RoundRect(
+            rect = Rect(inset, 0f, (size.width - inset).coerceAtLeast(inset + 1f), visibleHeight),
+            topLeft = CornerRadius(topRadius),
+            topRight = CornerRadius(topRadius),
+            bottomLeft = CornerRadius(bottomRadius),
+            bottomRight = CornerRadius(bottomRadius),
+        ),
+    )
+}
+
 @Composable
 private fun UnifiedPlayerHost(
     presentationState: PlayerPresentationState,
@@ -5437,9 +5465,7 @@ private fun UnifiedPlayerHost(
                 previous.shuffleEnabled == next.shuffleEnabled &&
                 previous.repeatMode == next.repeatMode &&
                 previous.playbackSpeed == next.playbackSpeed &&
-                previous.sleepTimerMinutes == next.sleepTimerMinutes &&
-                previous.sleepTimerRemainingSeconds == next.sleepTimerRemainingSeconds &&
-                previous.sleepTimerEndOfTrack == next.sleepTimerEndOfTrack
+                previous.sleepTimerMinutes == next.sleepTimerMinutes
         }
     }
     val playerState by playerChromeFlow.collectAsStateWithLifecycle(
@@ -5637,17 +5663,7 @@ private fun UnifiedPlayerHost(
                                     val radiusPx = SoundoRadius.large.toPx()
                                     val bottomRadiusPx = radiusPx * collapsedFrac
 
-                                    shape = GenericShape { size, _ ->
-                                        addRoundRect(
-                                            RoundRect(
-                                                rect = Rect(horizInset, 0f, (size.width - horizInset).coerceAtLeast(horizInset + 1f), visibleH),
-                                                topLeft = CornerRadius(radiusPx),
-                                                topRight = CornerRadius(radiusPx),
-                                                bottomLeft = CornerRadius(bottomRadiusPx),
-                                                bottomRight = CornerRadius(bottomRadiusPx),
-                                            )
-                                        )
-                                    }
+                                    shape = PlayerMorphOutline(horizInset, visibleH, radiusPx, bottomRadiusPx)
                                     clip = true
                                     shadowElevation = 8.dp.toPx() * (1f - collapsedFrac * 0.3f)
                                 }
@@ -5989,6 +6005,11 @@ private fun ExpandedPlayerContent(
     modifier: Modifier = Modifier,
     onCollapse: () -> Unit,
 ) {
+    val sleepTimerState by remember {
+        PlayerRepository.hostState
+            .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null to false)
     val view = LocalView.current
     val context = LocalContext.current
     val track = playerState.currentTrack
@@ -6194,17 +6215,18 @@ private fun ExpandedPlayerContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val remainingSeconds = sleepTimerState.first
                     Column {
                         Text(stringResource(R.string.player_sleep_timer), style = SoundoTypography.screenTitle, color = SoundoColors.textPrimary)
                         Text(stringResource(R.string.player_sleep_description), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
                     }
-                    if (playerState.sleepTimerRemainingSeconds != null && playerState.sleepTimerRemainingSeconds > 0) {
+                    if (remainingSeconds != null && remainingSeconds > 0) {
                         Surface(
                             shape = CircleShape,
                             color = SoundoColors.primary.copy(alpha = 0.15f),
                         ) {
-                            val mins = playerState.sleepTimerRemainingSeconds / 60
-                            val secs = playerState.sleepTimerRemainingSeconds % 60
+                            val mins = remainingSeconds / 60
+                            val secs = remainingSeconds % 60
                             Text(
                                 text = String.format(Locale.US, "%02d:%02d", mins, secs),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -6212,7 +6234,7 @@ private fun ExpandedPlayerContent(
                                 color = SoundoColors.primary,
                             )
                         }
-                    } else if (playerState.sleepTimerEndOfTrack) {
+                    } else if (sleepTimerState.second) {
                         Surface(
                             shape = CircleShape,
                             color = SoundoColors.primary.copy(alpha = 0.15f),
@@ -6241,14 +6263,14 @@ private fun ExpandedPlayerContent(
                                 showSleepTimerSheet = false
                             },
                             shape = RoundedCornerShape(SoundoRadius.medium),
-                            color = if (playerState.sleepTimerEndOfTrack) SoundoColors.primary.copy(alpha = 0.2f) else SoundoColors.surfaceElevated,
-                            border = if (playerState.sleepTimerEndOfTrack) BorderStroke(1.dp, SoundoColors.primary) else null,
+                            color = if (sleepTimerState.second) SoundoColors.primary.copy(alpha = 0.2f) else SoundoColors.surfaceElevated,
+                            border = if (sleepTimerState.second) BorderStroke(1.dp, SoundoColors.primary) else null,
                         ) {
                             Text(
                                 text = stringResource(R.string.player_timer_end),
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                                 style = SoundoTypography.body.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (playerState.sleepTimerEndOfTrack) SoundoColors.primary else SoundoColors.textPrimary,
+                                color = if (sleepTimerState.second) SoundoColors.primary else SoundoColors.textPrimary,
                             )
                         }
                     }
@@ -6274,7 +6296,8 @@ private fun ExpandedPlayerContent(
                     }
                 }
 
-                if ((playerState.sleepTimerRemainingSeconds != null && playerState.sleepTimerRemainingSeconds > 0) || playerState.sleepTimerEndOfTrack) {
+                val remainingSeconds = sleepTimerState.first
+                if ((remainingSeconds != null && remainingSeconds > 0) || sleepTimerState.second) {
                     Button(
                         onClick = {
                             SoundoHaptics.toggle(view, false)

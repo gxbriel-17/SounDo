@@ -2161,16 +2161,32 @@ fun SoundoAnimatedAuroraBackground(
     // at 60 samples/second leaves GPU headroom on high-refresh displays without limiting UI input.
     val displayRefreshRate = LocalView.current.display?.refreshRate ?: 60f
     val auroraFrameIntervalNanos = (1_000_000_000f / displayRefreshRate.coerceIn(1f, 60f)).toLong()
-    val drifts = rememberThrottledAuroraDrifts(auroraFrameIntervalNanos, paused = paused)
+    // Experimental controls are available only in the isolated benchmark build.
+    val benchmarkOptions = remember(context) {
+        val intent = context.findActivity()?.intent?.takeIf { BuildConfig.BUILD_TYPE == "benchmark" }
+        Triple(
+            intent?.getIntExtra("com.gxbriel.soundo.benchmark.extra.AURORA_SCALE_PERCENT", 0) ?: 0,
+            intent?.getIntExtra("com.gxbriel.soundo.benchmark.extra.AURORA_FPS", 0) ?: 0,
+            intent?.getBooleanExtra("com.gxbriel.soundo.benchmark.extra.AURORA_HOLD", false) == true,
+        )
+    }
+    val sampleInterval = if (benchmarkOptions.second == 30) {
+        maxOf(auroraFrameIntervalNanos, 1_000_000_000L / 30)
+    } else auroraFrameIntervalNanos
+    val drifts = rememberThrottledAuroraDrifts(sampleInterval, paused = paused || benchmarkOptions.third)
 
     BoxWithConstraints(modifier = modifier.clipToBounds()) {
-        // The aurora is an intentionally soft background, so a half-resolution texture is
-        // visually sufficient and cuts shader fill work to one quarter of the screen pixels.
+        val offscreenScale = benchmarkOptions.first.takeIf { it in setOf(50, 25, 12) }
+        val layerScale = (offscreenScale ?: 50) / 100f
         val lowResolutionLayer = Modifier
-            .size(maxWidth * 0.5f, maxHeight * 0.5f)
+            .size(maxWidth * layerScale, maxHeight * layerScale)
             .graphicsLayer {
-                scaleX = 2f
-                scaleY = 2f
+                // Experimental offscreen buffers have real, reduced pixel dimensions.
+                if (offscreenScale != null) {
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                }
+                scaleX = 1f / layerScale
+                scaleY = 1f / layerScale
                 transformOrigin = TransformOrigin(0f, 0f)
             }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2240,8 +2256,12 @@ private fun rememberThrottledAuroraDrifts(
                 withInfiniteAnimationFrameNanos { frameNanos ->
                     clock.elapsedNanos += frameNanos - lastFrameNanos
                     lastFrameNanos = frameNanos
-                    if (frameNanos - lastUpdateNanos >= currentFrameIntervalNanos.value) {
-                        lastUpdateNanos = frameNanos
+                    val interval = currentFrameIntervalNanos.value.coerceAtLeast(1L)
+                    val sinceUpdate = frameNanos - lastUpdateNanos
+                    // Vsync intervals fluctuate slightly around the advertised refresh rate.
+                    // Keep the sampling phase instead of dropping every other frame on 60 Hz.
+                    if (sinceUpdate + interval / 100 >= interval) {
+                        lastUpdateNanos = if (sinceUpdate >= interval * 2) frameNanos else lastUpdateNanos + interval
                         val first = auroraDriftAt(
                             clock.elapsedNanos,
                             AURORA_DRIFT_FAST_LEG_MS,
@@ -2338,11 +2358,17 @@ private fun SoundoAnimatedAuroraAgsl(
                 val invR2_1 = 1f / (r1 * r1)
                 val invR2_2 = 1f / (r2 * r2)
                 val invR2_3 = 1f / (r3 * r3)
+                // Rebuild these uniforms only when the theme or layer size changes.
+                val bg = currentBaseBg
+                val b1 = currentBlobPrimary
+                val b2 = currentBlobWarm
+                val b3 = currentBlobDeep
+                shader.setFloatUniform("uInvR2_3", invR2_3)
+                shader.setFloatUniform("uBaseBg", bg.red, bg.green, bg.blue, 1f)
+                shader.setFloatUniform("uBlob1Color", b1.red, b1.green, b1.blue, b1.alpha)
+                shader.setFloatUniform("uBlob2Color", b2.red, b2.green, b2.blue, b2.alpha)
+                shader.setFloatUniform("uBlob3Color", b3.red, b3.green, b3.blue, b3.alpha)
                 onDrawBehind {
-                    val bg = currentBaseBg
-                    val b1 = currentBlobPrimary
-                    val b2 = currentBlobWarm
-                    val b3 = currentBlobDeep
                     val d1 = drifts.first.floatValue
                     val d2 = drifts.second.floatValue
                     val d3 = drifts.third.floatValue
@@ -2360,11 +2386,6 @@ private fun SoundoAnimatedAuroraAgsl(
                         invR2_1,
                         invR2_2,
                     )
-                    shader.setFloatUniform("uInvR2_3", invR2_3)
-                    shader.setFloatUniform("uBaseBg", bg.red, bg.green, bg.blue, 1f)
-                    shader.setFloatUniform("uBlob1Color", b1.red, b1.green, b1.blue, b1.alpha)
-                    shader.setFloatUniform("uBlob2Color", b2.red, b2.green, b2.blue, b2.alpha)
-                    shader.setFloatUniform("uBlob3Color", b3.red, b3.green, b3.blue, b3.alpha)
                     drawRect(brush = shaderBrush)
                 }
             },
