@@ -14,6 +14,7 @@ enum class VariantCategory(val defaultPenalty: Float, val requestedBonus: Float)
     INSTRUMENTAL(defaultPenalty = 0.35f, requestedBonus = 0.40f),
     MASHUP(defaultPenalty = 0.40f, requestedBonus = 0.40f),
     EDIT(defaultPenalty = 0.35f, requestedBonus = 0.35f),
+    ACOUSTIC(defaultPenalty = 0.25f, requestedBonus = 0.40f),
     LIVE(defaultPenalty = 0.25f, requestedBonus = 0.35f),
     LOOP(defaultPenalty = 0.45f, requestedBonus = 0.40f),
     EXTENDED(defaultPenalty = 0.20f, requestedBonus = 0.30f),
@@ -125,6 +126,10 @@ object VariantClassifier {
             listOf(
                 Regex("""\b(edit|эдит|tiktok\s*edit|tik\s*tok\s*edit|short\s*version|audio\s*edit)\b""", RegexOption.IGNORE_CASE),
             ),
+        ),
+        CategoryPattern(
+            VariantCategory.ACOUSTIC,
+            listOf(Regex("""\b(acoustic|unplugged|\u0430\u043a\u0443\u0441\u0442\u0438\u043a\w*)\b""", RegexOption.IGNORE_CASE)),
         ),
         CategoryPattern(
             VariantCategory.LIVE,

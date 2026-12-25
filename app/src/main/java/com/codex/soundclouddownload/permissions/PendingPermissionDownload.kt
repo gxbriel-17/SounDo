@@ -1,5 +1,7 @@
 package com.gxbriel.soundo.permissions
 
+import com.gxbriel.soundo.backend.SearchSource
+import com.gxbriel.soundo.backend.TrackSearchResult
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,6 +27,7 @@ data class PendingPermissionDownloadAction(
     val url: String,
     val sourceId: String? = null,
     val formatKey: String? = null,
+    val searchResult: TrackSearchResult? = null,
 ) {
     companion object {
         fun create(
@@ -32,12 +35,14 @@ data class PendingPermissionDownloadAction(
             url: String,
             sourceId: String? = null,
             formatKey: String? = null,
+            searchResult: TrackSearchResult? = null,
         ) = PendingPermissionDownloadAction(
             id = UUID.randomUUID().toString(),
             type = type,
             url = url,
             sourceId = sourceId,
             formatKey = formatKey,
+            searchResult = searchResult,
         )
     }
 }
@@ -54,12 +59,20 @@ internal class PendingPermissionActionStateMachine(
             ?: return null.also { clear() }
         val url = savedState.get<String>(KEY_URL)?.takeIf(String::isNotBlank)
             ?: return null.also { clear() }
+        val source = savedState.get<String>(KEY_SEARCH_SOURCE)?.let { runCatching { SearchSource.valueOf(it) }.getOrNull() }
+        val result = source?.let {
+            TrackSearchResult(savedState.get<String>(KEY_SOURCE_ID).orEmpty(), it,
+                savedState.get<String>(KEY_TITLE).orEmpty(), savedState.get<String>(KEY_ARTIST).orEmpty(),
+                savedState.get<Long>(KEY_DURATION), savedState.get<String>(KEY_ARTWORK), url,
+                downloadUrl = savedState.get<String>(KEY_DOWNLOAD_URL))
+        }
         return PendingPermissionDownloadAction(
             id = id,
             type = type,
             url = url,
             sourceId = savedState.get(KEY_SOURCE_ID),
             formatKey = savedState.get(KEY_FORMAT_KEY),
+            searchResult = result,
         )
     }
 
@@ -70,6 +83,13 @@ internal class PendingPermissionActionStateMachine(
         savedState[KEY_URL] = action.url
         savedState[KEY_SOURCE_ID] = action.sourceId
         savedState[KEY_FORMAT_KEY] = action.formatKey
+        val result = action.searchResult
+        savedState[KEY_SEARCH_SOURCE] = result?.source?.name
+        savedState[KEY_TITLE] = result?.title
+        savedState[KEY_ARTIST] = result?.artist
+        savedState[KEY_DURATION] = result?.durationMs
+        savedState[KEY_ARTWORK] = result?.artworkUrl
+        savedState[KEY_DOWNLOAD_URL] = result?.downloadUrl
         savedState[KEY_PHASE] = PHASE_WAITING
         savedState[KEY_OWNER] = null
         return true
@@ -103,7 +123,8 @@ internal class PendingPermissionActionStateMachine(
     fun cancel() = clear()
 
     private fun clear() {
-        listOf(KEY_ID, KEY_TYPE, KEY_URL, KEY_SOURCE_ID, KEY_FORMAT_KEY, KEY_PHASE, KEY_OWNER)
+        listOf(KEY_ID, KEY_TYPE, KEY_URL, KEY_SOURCE_ID, KEY_FORMAT_KEY, KEY_PHASE, KEY_OWNER,
+            KEY_SEARCH_SOURCE, KEY_TITLE, KEY_ARTIST, KEY_DURATION, KEY_ARTWORK, KEY_DOWNLOAD_URL)
             .forEach { savedState.remove<Any?>(it) }
     }
 
@@ -113,6 +134,12 @@ internal class PendingPermissionActionStateMachine(
         const val KEY_URL = "permission_download.url"
         const val KEY_SOURCE_ID = "permission_download.source_id"
         const val KEY_FORMAT_KEY = "permission_download.format_key"
+        const val KEY_SEARCH_SOURCE = "permission_download.search_source"
+        const val KEY_TITLE = "permission_download.title"
+        const val KEY_ARTIST = "permission_download.artist"
+        const val KEY_DURATION = "permission_download.duration"
+        const val KEY_ARTWORK = "permission_download.artwork"
+        const val KEY_DOWNLOAD_URL = "permission_download.download_url"
         const val KEY_PHASE = "permission_download.phase"
         const val KEY_OWNER = "permission_download.owner"
         const val PHASE_WAITING = "waiting"

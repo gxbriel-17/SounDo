@@ -40,6 +40,8 @@ android {
         versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["stalledAudioAuthority"] = if (providers.gradleProperty("isolatedSearchQa").isPresent)
+            "com.gxbriel.soundo.searchqa.test.stalled-audio" else "com.gxbriel.soundo.test.stalled-audio"
         val soundCloudGatewayBaseUrl = providers.gradleProperty("soundcloudGatewayBaseUrl")
             .orElse(providers.environmentVariable("SOUNDCLOUD_GATEWAY_BASE_URL"))
             .orElse("")
@@ -135,6 +137,10 @@ android {
 
     buildTypes {
         debug {
+            // An isolated package for device QA when the user's production app is installed.
+            if (providers.gradleProperty("isolatedSearchQa").isPresent) {
+                applicationIdSuffix = ".searchqa"
+            }
             buildConfigField("boolean", "LIBRARY_DIAGNOSTICS_ALLOWED", "true")
             // No ads in SoundCloud project
             val stagingCheckoutToken = providers.environmentVariable("PRO_STAGING_CHECKOUT_TOKEN").orElse("").get()

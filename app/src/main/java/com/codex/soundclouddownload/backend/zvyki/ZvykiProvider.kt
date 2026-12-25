@@ -1,5 +1,7 @@
 package com.gxbriel.soundo.backend.zvyki
 
+import com.gxbriel.soundo.backend.awaitSearchResponse
+
 import android.content.Context
 import android.util.LruCache
 import com.gxbriel.soundo.backend.AppLogger
@@ -37,6 +39,8 @@ data class ZvykiTrack(
             durationMs = durationMs,
             artworkUrl = null,
             canonicalUrl = sourcePageUrl ?: downloadUrl,
+            downloadUrl = downloadUrl,
+            metadataOrigin = "Zvyki",
         )
 
     fun toSoundCloudMetadata(): SoundCloudMetadata {
@@ -145,38 +149,59 @@ object ZvykiProvider {
         return lower.contains("zvyki.com")
     }
 
-    suspend fun search(query: String, limit: Int = 5): List<TrackSearchResult> = withContext(Dispatchers.IO) {
-        if (!ZVYKI_PROVIDER_ENABLED) return@withContext emptyList()
-        val trimmed = query.trim()
-        if (trimmed.isBlank()) return@withContext emptyList()
-        if (System.currentTimeMillis() < circuitCooldownUntilMs.get()) return@withContext emptyList()
+    suspend fun search(query: String, limit: Int = 5): List<TrackSearchResult> =
+        searchOutcome(query, limit, offset = 0).results
 
+    suspend fun searchOutcome(
+        query: String,
+        limit: Int = 5,
+        offset: Int = 0,
+    ): com.gxbriel.soundo.backend.ProviderSearchOutcome = withContext(Dispatchers.IO) {
+        val support = com.gxbriel.soundo.backend.ProviderSearchSupport
+        val source = SearchSource.ZVYKI
+        val trimmed = query.trim()
+        if (!ZVYKI_PROVIDER_ENABLED) return@withContext com.gxbriel.soundo.backend.ProviderSearchOutcome(source, status = com.gxbriel.soundo.backend.ProviderStatus.DISABLED)
+        if (trimmed.isBlank()) return@withContext com.gxbriel.soundo.backend.ProviderSearchOutcome(source, status = com.gxbriel.soundo.backend.ProviderStatus.EMPTY)
+        support.getCachedSlice(source, trimmed, offset, limit)?.let { return@withContext it }
+        if (System.currentTimeMillis() < circuitCooldownUntilMs.get())
+            return@withContext com.gxbriel.soundo.backend.ProviderSearchOutcome(source, status = com.gxbriel.soundo.backend.ProviderStatus.FAILED, error = "circuit cooldown")
+        val started = System.currentTimeMillis()
         try {
+            val next = support.nextPage(source, trimmed, offset)
+            if (offset > 0 && next == null) return@withContext com.gxbriel.soundo.backend.ProviderSearchOutcome(
+                source, status = com.gxbriel.soundo.backend.ProviderStatus.EMPTY)
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val searchUrl = "$PRIMARY_HOST/api/search?q=$encoded"
-            val request = DirectMp3DownloadSupport.buildBrowserGet(searchUrl, "$PRIMARY_HOST/")
-            DirectMp3DownloadSupport.searchHttpClient.newCall(request).execute().use { response ->
+            val url = next?.first ?: "$PRIMARY_HOST/api/search?q=$encoded"
+            val request = DirectMp3DownloadSupport.buildBrowserGet(url, "$PRIMARY_HOST/")
+            DirectMp3DownloadSupport.searchHttpClient.newCall(request).awaitSearchResponse().use { response ->
+                if (response.code == 404 && offset == 0)
+                    return@use com.gxbriel.soundo.backend.ProviderSearchOutcome(source, status = com.gxbriel.soundo.backend.ProviderStatus.EMPTY)
                 if (!response.isSuccessful) {
-                    if (response.code != 404) onFailure()
-                    return@withContext emptyList()
+                    onFailure()
+                    return@use support.httpFailure(source, response.code, System.currentTimeMillis() - started)
                 }
                 val html = response.body?.string().orEmpty()
                 val tracks = ZvykiHtmlParser.parseSearchPage(html, PRIMARY_HOST)
-                AppLogger.i(TAG, "Zvyki parsed ${tracks.size} tracks")
-                if (tracks.isEmpty()) return@withContext emptyList()
-                onSuccess()
                 for (track in tracks) {
                     metadataCache.put(track.id, track)
                     metadataCache.put("zvyki_${track.id}", track)
                     metadataCache.put(track.downloadUrl, track)
                     track.sourcePageUrl?.let { metadataCache.put(it, track) }
                 }
-                tracks.take(limit.coerceIn(1, 5)).map { it.toTrackSearchResult() }
+                onSuccess()
+                val mapped = tracks.map { it.toTrackSearchResult() }
+                if (next != null) {
+                    val rows = (next.second + mapped).distinctBy { it.id }.take(limit)
+                    com.gxbriel.soundo.backend.ProviderSearchOutcome(source, rows,
+                        if (rows.isEmpty()) com.gxbriel.soundo.backend.ProviderStatus.EMPTY else com.gxbriel.soundo.backend.ProviderStatus.SUCCESS,
+                        System.currentTimeMillis() - started)
+                } else {
+                    support.sliceOutcome(source, trimmed, mapped, offset, limit, System.currentTimeMillis() - started,
+                        nextUrl = support.nextSearchUrl(html, PRIMARY_HOST, source))
+                }
             }
         } catch (t: Throwable) {
-            AppLogger.w(TAG, "Zvyki search error failure=${DownloadDiagnostics.failureSummary(t)}")
-            onFailure()
-            emptyList()
+            support.failureOutcome(source, t, System.currentTimeMillis() - started).also { onFailure() }
         }
     }
 
@@ -242,4 +267,11 @@ object ZvykiProvider {
 object ZvykiSearchProvider {
     suspend fun search(query: String, limit: Int = 5): List<TrackSearchResult> =
         ZvykiProvider.search(query, limit)
+
+    suspend fun searchOutcome(
+        query: String,
+        limit: Int = 5,
+        offset: Int = 0,
+    ): com.gxbriel.soundo.backend.ProviderSearchOutcome =
+        ZvykiProvider.searchOutcome(query, limit, offset)
 }

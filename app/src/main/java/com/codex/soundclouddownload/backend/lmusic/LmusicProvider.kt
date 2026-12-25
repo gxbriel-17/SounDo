@@ -1,5 +1,7 @@
 package com.gxbriel.soundo.backend.lmusic
 
+import com.gxbriel.soundo.backend.awaitSearchResponse
+
 import android.content.Context
 import android.util.LruCache
 import com.gxbriel.soundo.backend.AppLogger
@@ -38,6 +40,8 @@ data class LmusicTrack(
             durationMs = durationMs,
             artworkUrl = artworkUrl,
             canonicalUrl = sourcePageUrl ?: downloadUrl,
+            downloadUrl = downloadUrl,
+            metadataOrigin = "Lmusic",
         )
 
     fun toSoundCloudMetadata(): SoundCloudMetadata {
@@ -140,38 +144,44 @@ object LmusicProvider {
     fun isLmusicUrl(url: String): Boolean =
         url.trim().lowercase().contains("lmusic.kz")
 
-    suspend fun search(query: String, limit: Int = 5): List<TrackSearchResult> = withContext(Dispatchers.IO) {
-        if (!LMUSIC_PROVIDER_ENABLED) return@withContext emptyList()
-        val trimmed = query.trim()
-        if (trimmed.isBlank()) return@withContext emptyList()
-        if (System.currentTimeMillis() < circuitCooldownUntilMs.get()) return@withContext emptyList()
+    suspend fun search(query: String, limit: Int = 5): List<TrackSearchResult> =
+        searchOutcome(query, limit, offset = 0).results
 
-        try {
+    suspend fun searchOutcome(
+        query: String,
+        limit: Int = 5,
+        offset: Int = 0,
+    ): com.gxbriel.soundo.backend.ProviderSearchOutcome = withContext(Dispatchers.IO) {
+        com.gxbriel.soundo.backend.ProviderSearchSupport.executeCachedHtmlSearch(
+            source = SearchSource.LMUSIC,
+            enabled = LMUSIC_PROVIDER_ENABLED,
+            query = query,
+            limit = limit,
+            offset = offset,
+            cooldownUntilMs = circuitCooldownUntilMs.get(),
+            onSuccess = ::onSuccess,
+            onFailure = { onFailure() },
+        ) { trimmed ->
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
             val searchUrl = "$PRIMARY_HOST/search?q=$encoded"
             val request = DirectMp3DownloadSupport.buildBrowserGet(searchUrl, "$PRIMARY_HOST/")
-            DirectMp3DownloadSupport.searchHttpClient.newCall(request).execute().use { response ->
+            DirectMp3DownloadSupport.searchHttpClient.newCall(request).awaitSearchResponse().use { response ->
+                val code = response.code
                 if (!response.isSuccessful) {
-                    onFailure()
-                    return@withContext emptyList()
+                    code to emptyList()
+                } else {
+                    val html = response.body?.string().orEmpty()
+                    val tracks = LmusicHtmlParser.parseSearchPage(html, PRIMARY_HOST)
+                    AppLogger.i(TAG, "Lmusic parsed ${tracks.size} tracks")
+                    for (track in tracks) {
+                        metadataCache.put(track.id, track)
+                        metadataCache.put("lmusic_${track.id}", track)
+                        metadataCache.put(track.downloadUrl, track)
+                        track.sourcePageUrl?.let { metadataCache.put(it, track) }
+                    }
+                    code to tracks.map { it.toTrackSearchResult() }
                 }
-                val html = response.body?.string().orEmpty()
-                val tracks = LmusicHtmlParser.parseSearchPage(html, PRIMARY_HOST)
-                AppLogger.i(TAG, "Lmusic parsed ${tracks.size} tracks")
-                if (tracks.isEmpty()) return@withContext emptyList()
-                onSuccess()
-                for (track in tracks) {
-                    metadataCache.put(track.id, track)
-                    metadataCache.put("lmusic_${track.id}", track)
-                    metadataCache.put(track.downloadUrl, track)
-                    track.sourcePageUrl?.let { metadataCache.put(it, track) }
-                }
-                tracks.take(limit.coerceIn(1, 5)).map { it.toTrackSearchResult() }
             }
-        } catch (t: Throwable) {
-            AppLogger.w(TAG, "Lmusic search error failure=${DownloadDiagnostics.failureSummary(t)}")
-            onFailure()
-            emptyList()
         }
     }
 
@@ -253,4 +263,11 @@ object LmusicProvider {
 object LmusicSearchProvider {
     suspend fun search(query: String, limit: Int = 5): List<TrackSearchResult> =
         LmusicProvider.search(query, limit)
+
+    suspend fun searchOutcome(
+        query: String,
+        limit: Int = 5,
+        offset: Int = 0,
+    ): com.gxbriel.soundo.backend.ProviderSearchOutcome =
+        LmusicProvider.searchOutcome(query, limit, offset)
 }

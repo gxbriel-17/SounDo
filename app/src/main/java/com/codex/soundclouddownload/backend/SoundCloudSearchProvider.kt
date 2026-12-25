@@ -34,6 +34,7 @@ object SoundCloudSearchProvider {
         context: Context,
         query: String,
         limit: Int = 10,
+        offset: Int = 0,
     ): List<TrackSearchResult> = withContext(Dispatchers.IO) {
         val profileId = NetworkRouteManager.getCurrentProfileId(context)
         val repo = SoundCloudProfileRepository.getInstance(context)
@@ -44,6 +45,7 @@ object SoundCloudSearchProvider {
         )
         val tried = mutableSetOf<String>()
         var lastError: Throwable? = null
+        var triedDirect = false
         val deadline = System.currentTimeMillis() + FALLBACK_BUDGET_MS
 
         AppLogger.i(TAG, "SC_ROUTE_OPERATION type=SEARCH pool_size=${orderedPool.size} queryPresent=${query.isNotBlank()}")
@@ -65,7 +67,21 @@ object SoundCloudSearchProvider {
                 AppLogger.w(TAG, "SC_ROUTE_FAIL route=${DownloadDiagnostics.safeLabel(strategy.id)} failure=${DownloadDiagnostics.failureSummary(e)}")
                 lastError = e
                 null
-            } ?: continue
+            }
+            if (route == null) {
+                // A broken local proxy runtime affects every strategy using that engine.
+                // Try the ordinary direct transport once before spending the whole budget.
+                if (!triedDirect) {
+                    triedDirect = true
+                    try {
+                        return@withContext executeSearch(context, query, limit, null, offset)
+                    } catch (t: Throwable) {
+                        if (t is CancellationException || t is InterruptedException) throw t
+                        lastError = t
+                    }
+                }
+                continue
+            }
 
             // Lightweight probe for unproven candidates to avoid slow hanging network requests
             val isPreferred = strategy.id == RouteCacheManager.getLastWorkingStrategy(context)
@@ -83,7 +99,7 @@ object SoundCloudSearchProvider {
 
             val startOpTime = System.currentTimeMillis()
             try {
-                val results = executeSearch(context, query, limit, route.proxyUrl)
+                val results = executeSearch(context, query, limit, route.proxyUrl, offset)
                 val opDuration = System.currentTimeMillis() - startOpTime
                 RouteCacheManager.recordSuccess(
                     context = context,
@@ -116,12 +132,50 @@ object SoundCloudSearchProvider {
             ?: SoundCloudException(SoundCloudError.Extraction("Не удалось подключиться. Нажмите «Повторить», чтобы продолжить поиск подключения."))
     }
 
+    suspend fun searchOutcome(
+        context: Context,
+        query: String,
+        limit: Int = 5,
+        offset: Int = 0,
+    ): ProviderSearchOutcome = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            return@withContext ProviderSearchOutcome(SearchSource.SOUNDCLOUD, emptyList(), ProviderStatus.EMPTY)
+        }
+        val effectiveLimit = limit.coerceIn(1, 20)
+        ProviderSearchSupport.getCachedSlice(SearchSource.SOUNDCLOUD, trimmed, offset, effectiveLimit)?.let {
+            return@withContext it
+        }
+        val startedMs = System.currentTimeMillis()
+        try {
+            // Fetch a slightly deeper first wave so Wave 2 pagination can fill dedup gaps instantaneously
+            val fetchLimit = if (offset == 0) maxOf(effectiveLimit * 3, 15) else effectiveLimit
+            val allResults = search(context, trimmed, fetchLimit, offset)
+            val latencyMs = System.currentTimeMillis() - startedMs
+            ProviderSearchSupport.sliceOutcome(
+                source = SearchSource.SOUNDCLOUD,
+                query = trimmed,
+                allResults = allResults,
+                offset = offset,
+                limit = effectiveLimit,
+                latencyMs = latencyMs,
+                cacheAll = offset == 0,
+            ).let { outcome ->
+                // SoundCloud API v2 can still have more tracks beyond offset+fetchLimit
+                outcome.copy(hasMore = outcome.hasMore || allResults.size >= fetchLimit)
+            }
+        } catch (t: Throwable) {
+            ProviderSearchSupport.failureOutcome(SearchSource.SOUNDCLOUD, t, System.currentTimeMillis() - startedMs)
+        }
+    }
+
     private suspend fun executeSearch(
         context: Context,
         query: String,
         limit: Int,
         proxyUrl: String?,
+        offset: Int = 0,
     ): List<TrackSearchResult> {
-        return SoundCloudSearchEngine.search(context, query, limit, proxyUrl)
+        return SoundCloudSearchEngine.search(context, query, limit, proxyUrl, offset)
     }
 }

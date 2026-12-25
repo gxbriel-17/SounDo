@@ -1,5 +1,7 @@
 package com.gxbriel.soundo.backend.hitmo
 
+import com.gxbriel.soundo.backend.awaitSearchResponse
+
 import android.content.Context
 import android.net.Uri
 import com.gxbriel.soundo.backend.AppLogger
@@ -96,20 +98,82 @@ object HitmoProvider {
     suspend fun search(
         query: String,
         limit: Int = 5,
-    ): List<TrackSearchResult> = withContext(Dispatchers.IO) {
-        if (!HITMO_PROVIDER_ENABLED) return@withContext emptyList()
+    ): List<TrackSearchResult> = searchOutcome(query = query, limit = limit, offset = 0).results
+
+    suspend fun searchOutcome(
+        query: String,
+        limit: Int = 5,
+        offset: Int = 0,
+    ): com.gxbriel.soundo.backend.ProviderSearchOutcome = withContext(Dispatchers.IO) {
+        if (!HITMO_PROVIDER_ENABLED) {
+            return@withContext com.gxbriel.soundo.backend.ProviderSearchOutcome(
+                source = com.gxbriel.soundo.backend.SearchSource.HITMO,
+                status = com.gxbriel.soundo.backend.ProviderStatus.DISABLED,
+            )
+        }
 
         val trimmed = query.trim()
-        if (trimmed.isBlank()) return@withContext emptyList()
+        if (trimmed.isBlank()) {
+            return@withContext com.gxbriel.soundo.backend.ProviderSearchOutcome(
+                source = com.gxbriel.soundo.backend.SearchSource.HITMO,
+                status = com.gxbriel.soundo.backend.ProviderStatus.EMPTY,
+            )
+        }
+
+        val effectiveLimit = limit.coerceIn(1, 20)
+        com.gxbriel.soundo.backend.ProviderSearchSupport.getCachedSlice(
+            source = com.gxbriel.soundo.backend.SearchSource.HITMO,
+            query = trimmed,
+            offset = offset,
+            limit = effectiveLimit,
+        )?.let { return@withContext it }
 
         val now = System.currentTimeMillis()
         if (now < circuitCooldownUntilMs.get()) {
             AppLogger.i(TAG, "Hitmo temporarily in circuit-breaker cooldown, skipping query=\"$trimmed\"")
-            return@withContext emptyList()
+            return@withContext com.gxbriel.soundo.backend.ProviderSearchOutcome(
+                source = com.gxbriel.soundo.backend.SearchSource.HITMO,
+                status = com.gxbriel.soundo.backend.ProviderStatus.FAILED,
+                error = "circuit cooldown",
+            )
         }
 
-        AppLogger.i(TAG, "Hitmo search started query=\"$trimmed\" limit=$limit")
+        AppLogger.i(TAG, "Hitmo search started query=\"$trimmed\" limit=$effectiveLimit offset=$offset")
 
+        val startedMs = System.currentTimeMillis()
+        val nextPage = com.gxbriel.soundo.backend.ProviderSearchSupport.nextPage(
+            com.gxbriel.soundo.backend.SearchSource.HITMO, trimmed, offset)
+        if (nextPage != null) {
+            return@withContext try {
+                val (url, remainder) = nextPage
+                val request = Request.Builder().url(url).header("User-Agent", USER_AGENT)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8").build()
+                httpClient.newCall(request).awaitSearchResponse().use { response ->
+                    if (!response.isSuccessful) {
+                        com.gxbriel.soundo.backend.ProviderSearchSupport.httpFailure(
+                            com.gxbriel.soundo.backend.SearchSource.HITMO, response.code, System.currentTimeMillis() - startedMs)
+                    } else {
+                        val tracks = HitmoHtmlParser.parseSearchPage(response.body?.string().orEmpty(), java.net.URI(url).let { "https://" + it.host })
+                        tracks.forEach { track ->
+                            metadataCache.put(track.id, track)
+                            track.sourcePageUrl?.let { metadataCache.put(it, track) }
+                            metadataCache.put(track.downloadUrl, track)
+                        }
+                        val rows = (remainder + tracks.map { it.toTrackSearchResult() }).distinctBy { it.id }.take(effectiveLimit)
+                        com.gxbriel.soundo.backend.ProviderSearchOutcome(
+                            com.gxbriel.soundo.backend.SearchSource.HITMO, rows,
+                            if (rows.isEmpty()) com.gxbriel.soundo.backend.ProviderStatus.EMPTY else com.gxbriel.soundo.backend.ProviderStatus.SUCCESS,
+                            System.currentTimeMillis() - startedMs)
+                    }
+                }
+            } catch (t: Throwable) {
+                com.gxbriel.soundo.backend.ProviderSearchSupport.failureOutcome(
+                    com.gxbriel.soundo.backend.SearchSource.HITMO, t, System.currentTimeMillis() - startedMs)
+            }
+        }
+        if (offset > 0) return@withContext com.gxbriel.soundo.backend.ProviderSearchOutcome(
+            com.gxbriel.soundo.backend.SearchSource.HITMO, status = com.gxbriel.soundo.backend.ProviderStatus.EMPTY)
+        var lastOutcome: com.gxbriel.soundo.backend.ProviderSearchOutcome? = null
         val hostsToTry = orderedHostsToTry()
         for (host in hostsToTry) {
             try {
@@ -125,7 +189,7 @@ object HitmoProvider {
                     .build()
 
                 val startTime = System.currentTimeMillis()
-                val response = httpClient.newCall(request).execute()
+                val response = httpClient.newCall(request).awaitSearchResponse()
                 val latency = System.currentTimeMillis() - startTime
 
                 val statusCode = response.code
@@ -134,12 +198,23 @@ object HitmoProvider {
                 if (!response.isSuccessful) {
                     response.close()
                     onProviderFailure()
+                    lastOutcome = com.gxbriel.soundo.backend.ProviderSearchSupport.httpFailure(
+                        com.gxbriel.soundo.backend.SearchSource.HITMO,
+                        statusCode,
+                        System.currentTimeMillis() - startedMs,
+                    )
                     continue
                 }
 
                 val html = response.body?.string().orEmpty()
                 if (html.isBlank()) {
                     onProviderFailure()
+                    lastOutcome = com.gxbriel.soundo.backend.ProviderSearchOutcome(
+                        source = com.gxbriel.soundo.backend.SearchSource.HITMO,
+                        status = com.gxbriel.soundo.backend.ProviderStatus.FAILED,
+                        latencyMs = System.currentTimeMillis() - startedMs,
+                        error = "empty response body",
+                    )
                     continue
                 }
 
@@ -149,7 +224,6 @@ object HitmoProvider {
                 if (tracks.isNotEmpty()) {
                     lastWorkingHost.set(host)
                     onProviderSuccess()
-                    // Cache tracks for direct resolve / download
                     for (track in tracks) {
                         metadataCache.put(track.id, track)
                         if (!track.sourcePageUrl.isNullOrBlank()) {
@@ -158,18 +232,45 @@ object HitmoProvider {
                         metadataCache.put(track.downloadUrl, track)
                     }
 
-                    val effectiveLimit = limit.coerceIn(1, 5)
-                    val result = tracks.take(effectiveLimit).map { it.toTrackSearchResult() }
-                    AppLogger.i(TAG, "Hitmo returned ${result.size} tracks")
-                    return@withContext result
+                    val mappedAll = tracks.map { it.toTrackSearchResult() }
+                    val outcome = com.gxbriel.soundo.backend.ProviderSearchSupport.sliceOutcome(
+                        source = com.gxbriel.soundo.backend.SearchSource.HITMO,
+                        query = trimmed,
+                        allResults = mappedAll,
+                        offset = offset,
+                        limit = effectiveLimit,
+                        latencyMs = System.currentTimeMillis() - startedMs,
+                        nextUrl = com.gxbriel.soundo.backend.ProviderSearchSupport.nextSearchUrl(
+                            html, host, com.gxbriel.soundo.backend.SearchSource.HITMO),
+                    )
+                    AppLogger.i(TAG, "Hitmo returned ${outcome.results.size} tracks")
+                    return@withContext outcome
+                } else {
+                    lastWorkingHost.set(host)
+                    onProviderSuccess()
+                    return@withContext com.gxbriel.soundo.backend.ProviderSearchOutcome(
+                        source = com.gxbriel.soundo.backend.SearchSource.HITMO,
+                        results = emptyList(),
+                        status = com.gxbriel.soundo.backend.ProviderStatus.EMPTY,
+                        latencyMs = System.currentTimeMillis() - startedMs,
+                    )
                 }
             } catch (t: Throwable) {
+                lastOutcome = com.gxbriel.soundo.backend.ProviderSearchSupport.failureOutcome(
+                    com.gxbriel.soundo.backend.SearchSource.HITMO,
+                    t,
+                    System.currentTimeMillis() - startedMs,
+                )
                 AppLogger.w(TAG, "Hitmo search error host=${DownloadDiagnostics.safeLabel(host)} failure=${DownloadDiagnostics.failureSummary(t)}")
                 onProviderFailure()
             }
         }
 
-        emptyList()
+        lastOutcome ?: com.gxbriel.soundo.backend.ProviderSearchOutcome(
+            source = com.gxbriel.soundo.backend.SearchSource.HITMO,
+            status = com.gxbriel.soundo.backend.ProviderStatus.EMPTY,
+            latencyMs = System.currentTimeMillis() - startedMs,
+        )
     }
 
     suspend fun fetchMetadata(

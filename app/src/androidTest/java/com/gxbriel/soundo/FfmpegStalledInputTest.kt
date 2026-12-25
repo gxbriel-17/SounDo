@@ -52,7 +52,7 @@ class FfmpegStalledInputTest {
         assumeTrue("Bundled FFmpeg must be initialized",
             File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so").exists() &&
                 File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib").exists())
-        val uri = Uri.parse("content://com.gxbriel.soundo.test.stalled-audio/audio")
+        val uri = Uri.parse("content://${androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().context.packageName}.stalled-audio/audio")
         val resolver = context.contentResolver
         val decode = async(Dispatchers.IO) { FfmpegWaveformDecoder.tryDecode(context, uri, 120_000_000L) }
         try {

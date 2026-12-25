@@ -30,6 +30,16 @@ object MusicCandidateConfidence {
         RegexOption.IGNORE_CASE
     )
 
+    private val NON_MUSIC_GENRE_REGEX = Regex(
+        """\b(новости|политика|игры|гейминг|кино|фильмы|сериалы|подкаст|интервью|юмор|спорт|кулинария|обучение|авто|путешествия|технологии|news|politics|gaming|podcast|audiobook|comedy|sports|education|vlog)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val MUSIC_GENRE_REGEX = Regex(
+        """\b(музыка|music|pop|rock|rap|hip[\s\-]?hop|electronic|dance|phonk|house|techno|indie|metal|jazz|classical|r&b|lo[\s\-]?fi|trap|edm|punk|synth|ambient|drum|bass)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
     /**
      * Evaluates the confidence [0.0..1.0] that a search candidate is a music audio track.
      */
@@ -39,13 +49,10 @@ object MusicCandidateConfidence {
         durationMs: Long?,
         source: SearchSource,
         description: String? = null,
+        genre: String? = null,
+        containsMusic: Boolean? = null,
     ): MusicConfidenceResult {
-        var score = if (source == SearchSource.SOUNDCLOUD ||
-            source == SearchSource.HITMO ||
-            source == SearchSource.MUZOFOND ||
-            source == SearchSource.LMUSIC ||
-            source == SearchSource.ZVYKI
-        ) 0.85f else 0.50f
+        var score = 0.50f
         val reasons = mutableListOf<String>()
 
         // 1. Duration sanity check
@@ -61,26 +68,54 @@ object MusicCandidateConfidence {
             reasons += "Very short clip penalty (${dur / 1000}s)"
         }
 
-        // 2. Music-specific markers in title/author
-        if (MUSIC_TITLE_KEYWORDS.containsMatchIn(title)) {
+        // 2. Music-specific markers in title/author/description
+        val titleHasMusicMarker = MUSIC_TITLE_KEYWORDS.containsMatchIn(title)
+        if (titleHasMusicMarker) {
             score += 0.20f
             reasons += "Music title markers"
+        } else if (!description.isNullOrBlank() && MUSIC_TITLE_KEYWORDS.containsMatchIn(description)) {
+            score += 0.08f
+            reasons += "Music description markers"
         }
         if (MUSIC_CHANNEL_KEYWORDS.containsMatchIn(author)) {
             score += 0.15f
             reasons += "Music channel/author keywords"
         }
 
-        // 3. Structural "Artist - Title" format
+        // 3. Genre / containsMusic metadata signals
+        if (containsMusic == true) {
+            score += 0.12f
+            reasons += "ContainsMusic metadata flag"
+        } else if (containsMusic == false) {
+            score -= 0.25f
+            reasons += "Explicit non-music flag"
+        }
+        if (!genre.isNullOrBlank()) {
+            when {
+                NON_MUSIC_GENRE_REGEX.containsMatchIn(genre) -> {
+                    score -= 0.40f
+                    reasons += "Non-music category/genre ($genre)"
+                }
+                MUSIC_GENRE_REGEX.containsMatchIn(genre) -> {
+                    score += 0.15f
+                    reasons += "Music genre/category ($genre)"
+                }
+            }
+        }
+
+        // 4. Structural "Artist - Title" format
         if (title.contains(" - ") || title.contains(" — ") || title.contains(" – ")) {
             score += 0.15f
             reasons += "Artist - Title delimiter formatting"
         }
 
-        // 4. Non-music penalties (news, weather, recipes, game walkthroughs)
+        // 5. Non-music penalties (news, weather, recipes, game walkthroughs)
         if (NON_MUSIC_TITLE_REGEX.containsMatchIn(title)) {
             score -= 0.50f
             reasons += "Non-music title keywords (news/weather/gameplay/vlog)"
+        } else if (!description.isNullOrBlank() && NON_MUSIC_TITLE_REGEX.containsMatchIn(description)) {
+            score -= 0.25f
+            reasons += "Non-music description keywords"
         }
         if (NON_MUSIC_CHANNEL_REGEX.containsMatchIn(author) && !MUSIC_CHANNEL_KEYWORDS.containsMatchIn(author)) {
             score -= 0.30f

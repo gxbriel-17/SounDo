@@ -451,4 +451,8 @@
     <string name="playlist_banner_progress">%1$d из %2$d треков загружено</string>
     <string name="playlist_banner_dismiss">Скрыть баннер</string>
     <string name="library_unfinished_downloads">Незавершённые загрузки</string>
+    <string name="search_providers_failed">Источники не ответили: %1$s</string>
+    <string name="search_source_timeout">таймаут</string>
+    <string name="search_source_rate_limited">лимит 429</string>
+    <string name="search_source_error">ошибка</string>
 </resources>
