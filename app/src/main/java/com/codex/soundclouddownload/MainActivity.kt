@@ -987,6 +987,10 @@ private fun SoundoApp(permissionActionViewModel: PermissionActionViewModel) {
                             compositingStrategy = tabCompositingStrategy,
                         ) {
                             LibraryScreen(
+                                onOpenUnfinishedDownload = { id ->
+                                    DownloadScreenState.requestedSessionId = id
+                                    selectedTab = AppTab.Download
+                                },
                                 onSettingsClick = openSettings,
                                 onRequestAudioAccess = { requestCapability(PermissionCapability.AUDIO_LIBRARY) },
                                 audioAccessGranted = audioLibraryPermissionGranted,
@@ -1266,6 +1270,7 @@ private object DownloadScreenState {
     var input by mutableStateOf("")
     var metadata by mutableStateOf<SoundCloudMetadata?>(null)
     var playlistQueue by mutableStateOf<PlaylistQueue?>(null)
+    var requestedSessionId by mutableStateOf<String?>(null)
     var playlistItems by mutableStateOf<List<TrackQueueItem>>(emptyList())
     var searchResults by mutableStateOf<List<TrackSearchResult>>(emptyList())
     var selectedFormat by mutableIntStateOf(0)
@@ -1401,8 +1406,7 @@ private fun DownloadScreen(
             PermissionDownloadActionType.PLAYLIST,
             PermissionDownloadActionType.RETRY_PLAYLIST -> {
                 val queue = DownloadScreenState.playlistQueue?.takeIf { it.sourceUrl == action.url }
-                    ?: PlaylistDownloadOrchestrator.restoreActiveSessions(context)
-                        .firstOrNull { it.sourceUrl == action.url }
+                    ?: PlaylistDownloadOrchestrator.loadSession(context, action.url)?.queue
                     ?: PlaylistDownloadOrchestrator.resolveQueue(context, action.url)
                 playlistQueue = queue
                 playlistItems = queue.items
@@ -1492,16 +1496,8 @@ private fun DownloadScreen(
         currentNetworkProfileId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             NetworkFingerprint.cachedOrCompute(context).profileId
         }
-        if (DownloadScreenState.playlistQueue == null) {
-            runCatching { PlaylistDownloadOrchestrator.restoreActiveSessions(context).firstOrNull() }
-                .onFailure { AppLogger.e("UI", "Failed to restore playlist session: ${it.message}", it) }
-                .getOrNull()
-                ?.let { restoredQueue ->
-                    playlistQueue = restoredQueue
-                    playlistItems = restoredQueue.items
-                    AppLogger.i("UI", "PLAYLIST_SESSION_RESTORED title=\"${restoredQueue.title}\" tasks=${restoredQueue.items.size}")
-                }
-        }
+        runCatching { PlaylistDownloadOrchestrator.recoverInterruptedSessions(context) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else AppLogger.e("UI", "Playlist recovery failed", it) }
         runCatching {
             val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val text = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
@@ -1509,6 +1505,61 @@ private fun DownloadScreen(
                 clipboardScUrl = text
             }
         }
+    }
+
+    val sessionFlow = remember(context) {
+        com.gxbriel.soundo.library.SoundoDatabase.get(context).libraryDao().observeUnfinishedPlaylistSessions()
+    }
+    val unfinishedSessions by sessionFlow.collectAsTabActiveState(emptyList())
+    var showUnfinishedDownloads by remember { mutableStateOf(false) }
+    var isResumingSession by remember { mutableStateOf(false) }
+    fun continueSession(id: String) {
+        if (isDownloading || isResumingSession) return
+        isResumingSession = true
+        scope.launch {
+            try {
+                val restored = PlaylistDownloadOrchestrator.loadSession(context, id) ?: return@launch
+                val action = PendingPermissionDownloadAction.create(
+                    type = PermissionDownloadActionType.RETRY_PLAYLIST,
+                    url = restored.queue.sourceUrl ?: return@launch,
+                )
+                if (!requireDownloadPermission(action)) return@launch
+                playlistQueue = restored.queue
+                playlistItems = restored.queue.items
+                DownloadScreenState.hasSubmittedSearch = true
+                showUnfinishedDownloads = false
+                replayPendingDownload(action)
+            } finally {
+                isResumingSession = false
+            }
+        }
+    }
+    fun dismissSession(id: String) {
+        scope.launch { PlaylistDownloadOrchestrator.dismissSessionBanner(context, id) }
+    }
+    var cancelSessionId by remember { mutableStateOf<String?>(null) }
+    cancelSessionId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { cancelSessionId = null },
+            title = { Text(stringResource(R.string.cancel_download)) },
+            confirmButton = { TextButton(onClick = {
+                cancelSessionId = null
+                if (!DownloadScreenState.isDownloading &&
+                    (DownloadScreenState.playlistQueue?.sourceUrl ?: DownloadScreenState.playlistQueue?.title) == id
+                ) {
+                    DownloadScreenState.playlistQueue = null
+                    DownloadScreenState.playlistItems = emptyList()
+                    DownloadScreenState.hasSubmittedSearch = false
+                }
+                scope.launch { PlaylistDownloadOrchestrator.cancelSession(context, id) }
+            }) { Text(stringResource(R.string.cancel_download)) } },
+            dismissButton = { TextButton(onClick = { cancelSessionId = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    LaunchedEffect(DownloadScreenState.requestedSessionId) {
+        val id = DownloadScreenState.requestedSessionId ?: return@LaunchedEffect
+        DownloadScreenState.requestedSessionId = null
+        continueSession(id)
     }
 
     LaunchedEffect(calibrationState.isComplete) {
@@ -1630,7 +1681,7 @@ private fun DownloadScreen(
         searchResults = emptyList()
     }
 
-    TabScopedBackHandler(enabled = isSearchActive && !isDownloading) {
+    TabScopedBackHandler(enabled = isSearchActive) {
         input = ""
         resetSearchToIdle()
     }
@@ -1743,6 +1794,16 @@ private fun DownloadScreen(
             ) {
                 SoundoPasteLinkChip(onClick = pasteFromClipboard)
 
+                val banner = unfinishedSessions.firstOrNull { it.dismissedAt == null && it.status != "DOWNLOADING" && it.status != "QUEUED" }
+                if (banner != null) {
+                    UnfinishedPlaylistBanner(banner, ::continueSession, ::dismissSession) { cancelSessionId = it }
+                    if (unfinishedSessions.size > 1) {
+                        TextButton(onClick = { showUnfinishedDownloads = true }) {
+                            Text(stringResource(R.string.library_unfinished_downloads))
+                        }
+                    }
+                }
+
                 if (!clipboardScUrl.isNullOrBlank() && clipboardScUrl != input && clipboardScUrl != dismissedClipboardUrl) {
                     Surface(
                         shape = RoundedCornerShape(SoundoRadius.medium),
@@ -1813,7 +1874,7 @@ private fun DownloadScreen(
                     }
                 }
 
-                if (input.isEmpty() && searchHistory.isNotEmpty()) {
+                if (banner == null && input.isEmpty() && searchHistory.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                         modifier = Modifier.fillMaxWidth(),
@@ -1851,6 +1912,13 @@ private fun DownloadScreen(
                     }
                 }
             }
+        }
+
+        if (showUnfinishedDownloads) {
+            UnfinishedPlaylistDialog(unfinishedSessions, { showUnfinishedDownloads = false }, ::continueSession, { id ->
+                showUnfinishedDownloads = false
+                cancelSessionId = id
+            })
         }
 
         // Single persistent search capsule gliding smoothly between center and top
@@ -2078,6 +2146,8 @@ private fun DownloadScreen(
             }
         }
         playlistQueue?.let { queue ->
+            val sessionKey = queue.sourceUrl ?: queue.title
+            val hasUnfinishedPersisted = unfinishedSessions.any { it.id == sessionKey }
             item {
                 PlaylistPreviewCard(
                     queue = queue,
@@ -2086,6 +2156,7 @@ private fun DownloadScreen(
                     onToggleExpanded = { playlistExpanded = !playlistExpanded },
                     isDownloading = isDownloading,
                     isPaused = isPaused,
+                    canCancelSession = hasUnfinishedPersisted,
                     progressProvider = { progressState.value },
                     onDownload = {
                         scope.launch {
@@ -2130,12 +2201,17 @@ private fun DownloadScreen(
                             PlaylistDownloadOrchestrator.pauseDownload()
                             isPaused = true
                         }
+                        val paused = isPaused
+                        scope.launch { PlaylistDownloadOrchestrator.persistPauseState(context, queue.sourceUrl ?: queue.title, paused) }
                     },
                     onSkip = { PlaylistDownloadOrchestrator.skipCurrentDownload() },
                     onCancel = {
-                        PlaylistDownloadOrchestrator.cancelDownload()
-                        isDownloading = false
-                        isPaused = false
+                        val id = queue.sourceUrl ?: queue.title
+                        if (isDownloading) {
+                            scope.launch { PlaylistDownloadOrchestrator.cancelSession(context, id) }
+                        } else {
+                            cancelSessionId = id
+                        }
                     },
                     onRetryFailed = {
                         scope.launch {
@@ -2475,6 +2551,83 @@ private fun SearchResultItem(
 }
 
 @Composable
+private fun UnfinishedPlaylistBanner(
+    session: com.gxbriel.soundo.library.PlaylistDownloadSessionEntity,
+    onContinue: (String) -> Unit,
+    onDismiss: (String) -> Unit,
+    onCancel: (String) -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("restored_playlist_banner"),
+        shape = RoundedCornerShape(SoundoRadius.medium),
+        color = SoundoColors.surface,
+        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+    ) {
+        Column(Modifier.padding(SoundoSpacing.m), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.playlist_banner_title), style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+                    Text(
+                        if (session.status == "FAILED") stringResource(R.string.playlist_banner_failed)
+                        else stringResource(R.string.playlist_banner_paused),
+                        style = SoundoTypography.meta, color = SoundoColors.primary,
+                    )
+                }
+                IconButton(
+                    onClick = { onDismiss(session.id) },
+                    modifier = Modifier.testTag("restored_playlist_banner_dismiss"),
+                ) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.playlist_banner_dismiss), tint = SoundoColors.textSecondary)
+                }
+            }
+            Text(session.title, style = SoundoTypography.sectionTitle, color = SoundoColors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                stringResource(R.string.playlist_banner_progress, session.completedTracks + session.skippedTracks, session.totalTracks),
+                style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = { onContinue(session.id) },
+                    modifier = Modifier.testTag("restored_playlist_banner_continue"),
+                ) { Text(stringResource(R.string.continue_action), color = SoundoColors.primary) }
+                TextButton(
+                    onClick = { onCancel(session.id) },
+                    modifier = Modifier.testTag("restored_playlist_banner_cancel"),
+                ) { Text(stringResource(R.string.cancel_download), color = SoundoColors.textSecondary) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnfinishedPlaylistDialog(
+    sessions: List<com.gxbriel.soundo.library.PlaylistDownloadSessionEntity>,
+    onDismiss: () -> Unit,
+    onContinue: (String) -> Unit,
+    onCancel: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.library_unfinished_downloads)) },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                sessions.forEach { session ->
+                    Text(session.title, style = SoundoTypography.sectionTitle, color = SoundoColors.textPrimary)
+                    Text(stringResource(R.string.playlist_banner_progress, session.completedTracks + session.skippedTracks, session.totalTracks), color = SoundoColors.textSecondary)
+                    Row {
+                        TextButton(onClick = { onContinue(session.id) }) { Text(stringResource(R.string.continue_action)) }
+                        TextButton(onClick = { onCancel(session.id) }) { Text(stringResource(R.string.cancel_download)) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+@Composable
 private fun PlaylistPreviewCard(
     queue: PlaylistQueue,
     items: List<TrackQueueItem>,
@@ -2482,6 +2635,7 @@ private fun PlaylistPreviewCard(
     onToggleExpanded: () -> Unit,
     isDownloading: Boolean,
     isPaused: Boolean,
+    canCancelSession: Boolean = false,
     progressProvider: () -> DownloadProgress,
     onDownload: () -> Unit,
     onPauseResume: () -> Unit,
@@ -2787,6 +2941,20 @@ private fun PlaylistPreviewCard(
                         icon = Icons.Rounded.Download,
                     )
                 }
+                if (!isComplete && (doneCount > 0 || failedCount > 0 || canCancelSession)) {
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .testTag("playlist_cancel_session_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cancel_download),
+                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                            color = SoundoColors.error,
+                        )
+                    }
+                }
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3053,6 +3221,7 @@ private fun PlaylistTrackRow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryScreen(
+    onOpenUnfinishedDownload: (String) -> Unit,
     onSettingsClick: () -> Unit,
     onRequestAudioAccess: () -> Unit,
     audioAccessGranted: Boolean,
@@ -3064,6 +3233,36 @@ private fun LibraryScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val sessionsFlow = remember(context) {
+        com.gxbriel.soundo.library.SoundoDatabase.get(context).libraryDao().observeUnfinishedPlaylistSessions()
+    }
+    val sessions by sessionsFlow.collectAsTabActiveState(emptyList())
+    var showSessions by remember { mutableStateOf(false) }
+    var cancelSessionId by remember { mutableStateOf<String?>(null) }
+    if (showSessions) {
+        UnfinishedPlaylistDialog(sessions, { showSessions = false }, { id ->
+            showSessions = false
+            onOpenUnfinishedDownload(id)
+        }, { id -> showSessions = false; cancelSessionId = id })
+    }
+    cancelSessionId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { cancelSessionId = null },
+            title = { Text(stringResource(R.string.cancel_download)) },
+            confirmButton = { TextButton(onClick = {
+                cancelSessionId = null
+                if (!DownloadScreenState.isDownloading &&
+                    (DownloadScreenState.playlistQueue?.sourceUrl ?: DownloadScreenState.playlistQueue?.title) == id
+                ) {
+                    DownloadScreenState.playlistQueue = null
+                    DownloadScreenState.playlistItems = emptyList()
+                    DownloadScreenState.hasSubmittedSearch = false
+                }
+                scope.launch { PlaylistDownloadOrchestrator.cancelSession(context, id) }
+            }) { Text(stringResource(R.string.cancel_download)) } },
+            dismissButton = { TextButton(onClick = { cancelSessionId = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     val trackModelsFlow = remember(context) { LibraryRepository.observeTrackUiModels(context) }
     val playlistsFlow = remember(context) { LibraryRepository.observePlaylists(context) }
     val currentTrackFlow = remember { PlayerRepository.currentTrackState }
@@ -3690,6 +3889,40 @@ private fun LibraryScreen(
                                     selected = tab == tabItem,
                                     onClick = { tab = tabItem },
                                     modifier = Modifier.testTag("segment_$index"),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (sessions.isNotEmpty()) {
+                    item(
+                        key = "unfinished-downloads",
+                        contentType = "unfinished-downloads",
+                    ) {
+                        Surface(
+                            onClick = { showSessions = true },
+                            shape = RoundedCornerShape(SoundoRadius.medium),
+                            color = SoundoColors.surface,
+                            border = BorderStroke(1.dp, SoundoColors.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("library_unfinished_downloads_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "${stringResource(R.string.library_unfinished_downloads)} (${sessions.size})",
+                                    style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = SoundoColors.primary,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = SoundoColors.primary,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }

@@ -3,6 +3,16 @@ package com.gxbriel.soundo.backend
 import com.gxbriel.soundo.library.PlaylistDownloadSessionEntity
 import com.gxbriel.soundo.library.PlaylistDownloadTaskEntity
 
+data class RestoredPlaylistSession(
+    val sessionId: String,
+    val queue: PlaylistQueue,
+    val status: String,
+    val completedCount: Int,
+    val failedCount: Int,
+    val totalCount: Int,
+    val isDismissed: Boolean,
+)
+
 internal object PlaylistSessionRecovery {
     fun reconcileTasks(
         fresh: List<PlaylistDownloadTaskEntity>,
@@ -81,7 +91,8 @@ internal object PlaylistSessionRecovery {
         error = task.error,
     )
 
-    fun statusAfterRun(items: List<TrackQueueItem>): String {
+    fun statusAfterRun(items: List<TrackQueueItem>, cancelled: Boolean = false): String {
+        if (cancelled) return "CANCELLED"
         val hasPending = items.any {
             it.downloadState == TrackQueueState.WAITING ||
                 it.downloadState == TrackQueueState.DOWNLOADING ||
@@ -93,5 +104,29 @@ internal object PlaylistSessionRecovery {
             items.any { it.downloadState == TrackQueueState.FAILED } -> "FAILED"
             else -> "COMPLETED"
         }
+    }
+
+    fun toRestoredSession(
+        session: PlaylistDownloadSessionEntity,
+        tasks: List<PlaylistDownloadTaskEntity>,
+        effectiveStatus: String,
+    ): RestoredPlaylistSession {
+        val queue = toQueue(session, tasks)
+        val completed = queue.items.count {
+            it.downloadState == TrackQueueState.COMPLETED ||
+                it.downloadState == TrackQueueState.SKIPPED ||
+                it.downloadState == TrackQueueState.SKIPPED_EXISTS
+        }
+        val failed = queue.items.count { it.downloadState == TrackQueueState.FAILED }
+        val total = session.totalTracks.coerceAtLeast(queue.items.size)
+        return RestoredPlaylistSession(
+            sessionId = session.id,
+            queue = queue,
+            status = effectiveStatus,
+            completedCount = completed,
+            failedCount = failed,
+            totalCount = total,
+            isDismissed = session.dismissedAt != null,
+        )
     }
 }

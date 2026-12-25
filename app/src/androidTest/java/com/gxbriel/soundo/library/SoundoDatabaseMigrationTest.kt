@@ -20,6 +20,24 @@ class SoundoDatabaseMigrationTest {
         FrameworkSQLiteOpenHelperFactory(),
     )
 
+    @Test fun migration15PreservesPlaylistSessionsAndAddsDismissal() {
+        val name = "playlist_dismissal_" + System.nanoTime()
+        helper.createDatabase(name, 15).apply {
+            execSQL("""INSERT INTO playlist_download_sessions
+                (id, playlistUrl, title, totalTracks, completedTracks, failedTracks, skippedTracks, status, createdAtMs, updatedAtMs)
+                VALUES ('p', 'p', 'Playlist', 3, 1, 0, 0, 'DOWNLOADING', 1, 2)""")
+            close()
+        }
+        helper.runMigrationsAndValidate(name, 16, true, *SoundoDatabase.ALL_MIGRATIONS).use { db ->
+            db.query("SELECT status, completedTracks, dismissedAt FROM playlist_download_sessions WHERE id = 'p'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("DOWNLOADING", it.getString(0))
+                assertEquals(1, it.getInt(1))
+                assertTrue(it.isNull(2))
+            }
+        }
+    }
+
     @Test fun allMigrationsReachCurrentSchema() {
         val name = "migration_all_" + System.nanoTime()
         helper.createDatabase(name, 1).apply {
