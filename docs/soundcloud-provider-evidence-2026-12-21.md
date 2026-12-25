@@ -61,3 +61,25 @@ content and access method.
 Next qualification requires an authorized test recording and playlist, a
 documented service allowance, and measured endpoint and media responses.
 Until then, keep the existing production routing unchanged.
+
+## Live device qualification — 25 December 2026 (`OUKITELS11526013`, Russia network)
+
+Direct endpoint reachability, schema, and media transfer checks executed from
+the connected Android device (`adb -s OUKITELS11526013 shell curl`) against
+public test queries and public tracks:
+
+| Candidate | Reachability from device | Endpoint / Transfer result | Speed / Error | Verdict |
+| --- | --- | --- | --- | --- |
+| Prexzy (`prexzyapis.com` / `docs.prexzyapis.com`) | Root `HTTP 200` (`2.39s`) | `/search/soundcloud?q=lofi` -> `HTTP 200`; `/search/soundcloud-v2` -> `1.69 MB` timed out at `12s`; `/search/misc-soundcloude` -> `HTTP 200` (`3.67s`) | Search works; `soundcloud-v2` heavy payload | `RESEARCH_ONLY` (no RuStore prod allowance; target is WhatsApp bots, no bulk scraping) |
+| Prexzy `/download/soundcloud` (JSON) | `HTTP 200` | Returns `streams.hq` (`aac_160k` `.m3u8`) and `streams.lq` (`aac_96k` `.m3u8`) on `playback.media-streaming.soundcloud.cloud` | Same SoundCloud CDN as native resolver; no independent audio transport | `NOT ELIGIBLE` as alternative transport |
+| Prexzy `/download/soundcloud?mode=audio` | `HTTP 200` (ASCII) / `HTTP 400` (Unicode) | Non-ASCII track title fails (`Invalid character in header content ["Content-Disposition"]`); ASCII track (`554484609`, `4.24 MB` `hq`, `audio/mp4`) | `TTFB 2.56s`, `TOTAL 23.61s`, `179.6 KB/s` (`lq`: `2.56 MB`, `16.95s`, `151.1 KB/s`) | `NOT ELIGIBLE` (breaks on Unicode titles; slower than parallel native HLS; no prod allowance) |
+| Prexzy `/download/soundcloudv2` | `HTTP 200` (`4.56s`) | Resolves to `dl.telecdn.com` (`audio/mp4`, `3.27 MB`) | `TTFB 5.40s`, stalled at `107 B/s` (`3,234` bytes in `30s` timeout) | `REJECTED` (stalled transfer) |
+| Baseline native CDN (`playback.media-streaming.soundcloud.cloud`) | `HTTP 200` | Same track (`554484609`, `aac_160k` `.m3u8`, `21` segments) | `.m3u8` `0.74s`; segment 0 (`202 KB`): `TTFB 0.16s`, `1.10s`, `183.0 KB/s` (parallel HLS runs 4–6 segments concurrently) | Active production baseline |
+| SIPUTZX (`app.siputzx.my.id`) | `HTTP 000` | DNS resolving timed out after `6.0s` | `curl: (28) Resolving timed out` | `NOT ELIGIBLE` (unreachable from Russia) |
+| BTCH (`backend1.tioo.eu.org`) | `HTTP 000` | DNS resolving timed out after `6.0s` | `curl: (28) Resolving timed out` | `NOT ELIGIBLE` (unreachable from Russia) |
+
+### Qualification conclusion (#198 / #199)
+
+- **SIPUTZX** and **BTCH** remain unreachable from the target Russia network (`HTTP 000` DNS timeout in `6s`).
+- **Prexzy** is reachable, but fails production eligibility: `soundcloudv2` (`dl.telecdn.com`) stalls at `107 B/s`, `mode=audio` returns `HTTP 400` on non-ASCII track titles, JSON `streams` points back to the same `playback.media-streaming.soundcloud.cloud` CDN, transfer speed (`179.6 KB/s` single stream) does not beat the parallel native HLS pipeline (`183.0 KB/s` per segment × concurrent segments), and no RuStore production allowance is granted.
+- Per #199 acceptance criteria, **no external provider runtime traffic is enabled** and existing native + `yt-dlp` routing remains unchanged.
