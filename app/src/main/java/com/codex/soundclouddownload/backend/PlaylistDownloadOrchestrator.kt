@@ -69,8 +69,8 @@ object PlaylistDownloadOrchestrator {
     @Volatile private var prefetchSessionRoute: ActiveRoute? = null
     @Volatile private var currentPrefetchGeneration: Long = 0L
     @Volatile private var sessionRoutesExhausted: Boolean = false
-    @Volatile private var isCancelled: Boolean = false
-    @Volatile private var isPaused: Boolean = false
+    private val isCancelled: Boolean get() = controlStateFlow.value.cancelled
+    private val isPaused: Boolean get() = controlStateFlow.value.paused
     @Volatile private var activeSessionId: String? = null
 
     private fun activatePrefetchGeneration(requestedGeneration: Long): Long = synchronized(prefetchGenerationLock) {
@@ -95,16 +95,18 @@ object PlaylistDownloadOrchestrator {
             true
         }
 
+    @Synchronized
     fun pauseDownload() {
-        isPaused = true
-        controlStateFlow.value = PauseCancelState(paused = true, cancelled = isCancelled)
+        if (isCancelled || isPaused) return
+        controlStateFlow.value = PauseCancelState(paused = true)
         SoundCloudDownloadEngine.pauseDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_PAUSED")
     }
 
+    @Synchronized
     fun resumeDownload() {
-        isPaused = false
-        controlStateFlow.value = PauseCancelState(paused = false, cancelled = isCancelled)
+        if (isCancelled || !isPaused) return
+        controlStateFlow.value = PauseCancelState()
         SoundCloudDownloadEngine.resumeDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_RESUMED")
     }
@@ -121,13 +123,14 @@ object PlaylistDownloadOrchestrator {
 
     fun skipCurrentDownload() {
         skipController.requestCurrent()
-        SoundCloudDownloadEngine.cancelDownload()
+        // The selected worker observes the request in its progress callback.
+        // Cancelling the shared engine would also cancel unrelated workers.
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_SKIP")
     }
 
+    @Synchronized
     fun cancelDownload() {
-        isCancelled = true
-        isPaused = false
+        if (isCancelled) return
         controlStateFlow.value = PauseCancelState(paused = false, cancelled = true)
         skipController.reset()
         SoundCloudDownloadEngine.cancelDownload()
@@ -135,9 +138,18 @@ object PlaylistDownloadOrchestrator {
     }
 
     internal suspend fun awaitUnpausedOrCancelled() {
-        if (!isPaused || isCancelled) return
         controlStateFlow.first { !it.paused || it.cancelled }
     }
+
+    @Synchronized
+    internal fun beginControlSession() {
+        controlStateFlow.value = PauseCancelState()
+        SoundCloudDownloadEngine.resetControl()
+    }
+
+    @Synchronized
+    private fun claimNextIndex(next: AtomicInteger): Int? =
+        if (isPaused || isCancelled) null else next.getAndIncrement()
 
     suspend fun resolveQueue(context: Context, playlistUrl: String): PlaylistQueue = withContext(Dispatchers.IO) {
         val generation = activatePrefetchGeneration(requestedGeneration = 0L)
@@ -309,8 +321,7 @@ object PlaylistDownloadOrchestrator {
         // Update session in DB to DOWNLOADING and clear any previous banner dismissal
         dao.resumePlaylistSession(sessionId, "DOWNLOADING", now)
         activeSessionId = sessionId
-        isCancelled = false
-        controlStateFlow.value = PauseCancelState(paused = isPaused, cancelled = false)
+        beginControlSession()
         lastPersistedProgress = null
 
         // The screen may still hold the initial queue after a previous run.
@@ -361,13 +372,12 @@ object PlaylistDownloadOrchestrator {
                                 }
                                 awaitUnpausedOrCancelled()
                             }
-                            if (isPaused && isCancelled) isPaused = false
                             if (isCancelled) {
                                 AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_CANCELLED_BREAK")
                                 break
                             }
 
-                            val index = nextIndex.getAndIncrement()
+                            val index = claimNextIndex(nextIndex) ?: continue
                             if (index >= mutableItems.size) break
                             val item = stateLock.withLock { mutableItems[index] }
                             val position = index + 1
@@ -535,6 +545,7 @@ object PlaylistDownloadOrchestrator {
                                         proxyUrl = downloadRoute.proxyUrl,
                                         priority = SoundCloudRequestPriority.BACKGROUND,
                                         retryAttempts = 1,
+                                        preserveControlState = true,
                                     ) { progress ->
                                         if (isCancelled) {
                                             throw SoundCloudException(SoundCloudError.DownloadCancelled())
