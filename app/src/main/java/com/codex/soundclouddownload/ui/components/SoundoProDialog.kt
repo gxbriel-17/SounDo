@@ -38,6 +38,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalClipboardManager
 import com.gxbriel.soundo.pro.ProRecoveryTxtFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -107,6 +110,7 @@ fun SoundoProDialog(
     var restoreCode by rememberSaveable { mutableStateOf("") }
     var recoveryFeedback by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val createTxtLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val code = recoveryCode ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
@@ -123,12 +127,19 @@ fun SoundoProDialog(
     }
     val openTxtLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val content = runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-        }.getOrNull().orEmpty()
-        val extracted = ProRecoveryTxtFormatter.extractRecoveryCode(content)
-        if (extracted.length >= 32) {
-            restoreCode = extracted
+        scope.launch {
+            val extracted = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use(ProRecoveryTxtFormatter::readRecoveryTxt)
+                        ?.let(ProRecoveryTxtFormatter::parseRecoveryTxt)
+                }.getOrNull()
+            }
+            if (extracted != null) {
+                restoreCode = extracted
+                recoveryFeedback = null
+            } else {
+                recoveryFeedback = context.getString(R.string.pro_recovery_txt_import_invalid)
+            }
         }
     }
     val clipboard = LocalClipboardManager.current
