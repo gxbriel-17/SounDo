@@ -2,6 +2,7 @@ package com.gxbriel.soundo
 
 import android.app.Activity
 import android.content.Context
+import com.gxbriel.soundo.analytics.AnalyticsManager
 import com.gxbriel.soundo.backend.AppLogger
 import ru.rustore.sdk.review.RuStoreReviewManagerFactory
 
@@ -38,6 +39,7 @@ object RuStoreReviewHelper {
 
     fun requestReview(activity: Activity) {
         runCatching {
+            AnalyticsManager.review("prompt_requested")
             val prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val manager = RuStoreReviewManagerFactory.create(activity.applicationContext)
             manager.requestReviewFlow()
@@ -46,17 +48,21 @@ object RuStoreReviewHelper {
                         manager.launchReviewFlow(reviewInfo)
                             .addOnSuccessListener {
                                 prefs.edit().putBoolean(KEY_HAS_RATED, true).apply()
+                                AnalyticsManager.review("flow_launched")
                             }
                             .addOnFailureListener { e ->
                                 AppLogger.w(TAG, "launchReviewFlow failed: ${e.message}")
+                                AnalyticsManager.review("flow_failed", e.message)
                             }
                     }
                 }
                 .addOnFailureListener { e ->
                     AppLogger.w(TAG, "requestReviewFlow failed: ${e.message}")
+                    AnalyticsManager.review("request_failed", e.message)
                 }
         }.onFailure { e ->
             AppLogger.w(TAG, "RuStore review unavailable: ${e.message}")
+            AnalyticsManager.review("unavailable", e.message)
         }
     }
 }
