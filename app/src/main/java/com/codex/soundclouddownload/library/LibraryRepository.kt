@@ -46,7 +46,6 @@ import java.net.URI
 import java.net.Proxy
 import java.security.MessageDigest
 import java.util.LinkedHashMap
-import java.util.concurrent.ConcurrentHashMap
 
 enum class LibrarySyncState {
     NOT_STARTED,
@@ -63,7 +62,7 @@ object LibraryRepository {
     private const val KEY_MEDIASTORE_GENERATION = "media_store_generation"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncRequests = StorageSyncRequestGate()
-    private val filesWithoutEmbeddedArtwork = ConcurrentHashMap.newKeySet<String>()
+    private val filesWithoutEmbeddedArtwork = ExpiringNegativeCache()
     private val artworkResolutionCache = object : LinkedHashMap<String, Int>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 256
     }
@@ -554,6 +553,7 @@ object LibraryRepository {
 
     fun syncFromStorageAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
+        if (force) filesWithoutEmbeddedArtwork.clear()
         val workerToken = syncRequests.request(force) ?: run {
             AppLogger.i(TAG, "MEDIASTORE_SYNC_COALESCED force=$force")
             return
@@ -961,7 +961,6 @@ object LibraryRepository {
                         AppLogger.i(TAG, "ARTWORK_CACHE_SUCCESS path=\"${file.absolutePath}\"")
                         return@runCatching Uri.fromFile(file).toString()
                     }.onFailure {
-                        file.delete()
                         lastError = it
                         AppLogger.w(TAG, "ARTWORK_DOWNLOAD_FAILED url=\"$candidate\" route=$routeName reason=\"${it.message}\"")
                     }.getOrNull()?.let { return@runCatching it }
@@ -1035,6 +1034,22 @@ object LibraryRepository {
             Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port))
         }.getOrNull()
 
+    private const val MAX_ARTWORK_BYTES = 16L * 1024 * 1024
+
+    private fun publishArtworkFile(file: File, write: (java.io.OutputStream) -> Unit) {
+        val temporary = File.createTempFile("artwork-", ".tmp", file.parentFile)
+        try {
+            temporary.outputStream().use(write)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(temporary.absolutePath, bounds)
+            require(bounds.outWidth in 1..16384 && bounds.outHeight in 1..16384 &&
+                bounds.outWidth.toLong() * bounds.outHeight <= 64_000_000L) { "invalid artwork dimensions" }
+            android.system.Os.rename(temporary.absolutePath, file.absolutePath)
+        } finally {
+            temporary.delete()
+        }
+    }
+
     private fun downloadArtwork(url: String, file: File, proxy: Proxy?) {
         val connection = if (proxy != null) {
             URI(url).toURL().openConnection(proxy)
@@ -1050,10 +1065,25 @@ object LibraryRepository {
         } else if (SoundoNetworkDispatcher.isSoundCloudUrl(url)) {
             connection.setRequestProperty("Referer", "https://soundcloud.com/")
         }
-        connection.inputStream.use { input ->
-            file.outputStream().use { output -> input.copyTo(output) }
+        try {
+            require(connection.contentLengthLong <= MAX_ARTWORK_BYTES) { "artwork response too large" }
+            connection.inputStream.use { input ->
+                publishArtworkFile(file) { output ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= MAX_ARTWORK_BYTES) { "artwork response too large" }
+                        output.write(buffer, 0, count)
+                    }
+                    check(total > 0L) { "empty artwork response" }
+                }
+            }
+        } finally {
+            connection.disconnect()
         }
-        check(file.length() > 0L) { "empty artwork response" }
     }
 
     private suspend fun cacheArtworkForSyncedItems(
@@ -1158,7 +1188,7 @@ object LibraryRepository {
         if (targetFile.exists() && targetFile.length() > 0L) {
             return Uri.fromFile(targetFile).toString()
         }
-        if (fileUri in filesWithoutEmbeddedArtwork) return null
+        if (filesWithoutEmbeddedArtwork.contains(fileUri)) return null
 
         val retriever = android.media.MediaMetadataRetriever()
         return try {
@@ -1170,14 +1200,13 @@ object LibraryRepository {
                 retriever.setDataSource(fileUri.removePrefix("file://"))
             }
             val pictureBytes = retriever.embeddedPicture ?: run {
-                filesWithoutEmbeddedArtwork.add(fileUri)
+                filesWithoutEmbeddedArtwork.put(fileUri)
                 return null
             }
             if (pictureBytes.isEmpty()) return null
 
-            targetFile.outputStream().use { out ->
-                out.write(pictureBytes)
-            }
+            require(pictureBytes.size <= MAX_ARTWORK_BYTES) { "embedded artwork too large" }
+            publishArtworkFile(targetFile) { out -> out.write(pictureBytes) }
             AppLogger.i(TAG, "EMBEDDED_ARTWORK_EXTRACTED uri=$fileUri path=\"${targetFile.absolutePath}\" size=${pictureBytes.size}")
             Uri.fromFile(targetFile).toString()
         } catch (e: Exception) {
