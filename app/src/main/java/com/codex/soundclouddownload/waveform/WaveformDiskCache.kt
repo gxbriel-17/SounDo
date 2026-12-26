@@ -30,6 +30,7 @@ internal object WaveformDiskCache {
 
     // A fixed stripe set bounds lock memory for long-lived sessions that profile many files.
     private val keyMutexes = Array(32) { Mutex() }
+    private val trimLock = Any()
 
     private fun mutexFor(key: String): Mutex = keyMutexes[(key.hashCode() and Int.MAX_VALUE) % keyMutexes.size]
 
@@ -91,16 +92,14 @@ internal object WaveformDiskCache {
             if (!file.exists()) return@withLock null
             val maxExpectedBytes = HEADER_BYTES + WaveformPcmAccumulator.CANONICAL_BUCKETS * BYTES_PER_BUCKET
             if (file.length() <= HEADER_BYTES || file.length() > maxExpectedBytes) {
-                file.delete()
+                AtomicFile(file).delete()
                 return@withLock null
             }
             val profile = runCatching {
                 val bytes = AtomicFile(file).readFully()
                 decode(bytes, digest)
-            }.getOrElse {
-                file.delete()
-                null
-            }
+            }.getOrNull()
+            if (profile == null) AtomicFile(file).delete()
             if (profile != null) runCatching { file.setLastModified(System.currentTimeMillis()) }
             return@withLock profile
         }
@@ -122,8 +121,8 @@ internal object WaveformDiskCache {
             } catch (_: Throwable) {
                 atomic.failWrite(stream)
             }
-            trimIfNeeded(dir)
         }
+        trimIfNeeded(File(cacheDir, DIR_NAME))
     }
 
     internal fun encode(digest: ByteArray, profile: WaveformRawProfile): ByteArray {
@@ -189,16 +188,25 @@ internal object WaveformDiskCache {
         return WaveformRawProfile(durationMs, peaks, sumSq, sampleCounts)
     }
 
-    private fun trimIfNeeded(dir: File) {
-        val files = dir.listFiles() ?: return
+    private fun trimIfNeeded(dir: File) = synchronized(trimLock) {
+        // AtomicFile may have .new or .bak files while another key is being written.
+        val files = dir.listFiles { file ->
+            file.name.length == 69 && file.name.endsWith(".swf2")
+        } ?: return@synchronized
         var total = 0L
         for (f in files) total += f.length()
-        if (total <= MAX_CACHE_BYTES) return
+        if (total <= MAX_CACHE_BYTES) return@synchronized
         files.sortBy { it.lastModified() }
         for (f in files) {
             if (total <= MAX_CACHE_BYTES * 3 / 4) break
-            val len = f.length()
-            if (f.delete()) total -= len
+            val lock = mutexFor(f.name.removeSuffix(".swf2"))
+            if (!lock.tryLock()) continue
+            try {
+                val len = f.length()
+                if (f.delete()) total -= len
+            } finally {
+                lock.unlock()
+            }
         }
     }
 }
