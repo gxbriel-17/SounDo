@@ -13,6 +13,7 @@ internal class PlayerDragEvents {
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     fun delta(pixels: Float) {
+        if (!pixels.isFinite() || pixels == 0f) return
         synchronized(pending) {
             val last = pending.lastOrNull() as? PlayerDragEvent.Delta
             if (last == null) pending.addLast(PlayerDragEvent.Delta(pixels))
@@ -25,7 +26,8 @@ internal class PlayerDragEvents {
     }
 
     fun stop(velocity: Float) {
-        synchronized(pending) { pending.addLast(PlayerDragEvent.Stop(velocity)) }
+        val safeVelocity = if (velocity.isFinite()) velocity else 0f
+        synchronized(pending) { pending.addLast(PlayerDragEvent.Stop(safeVelocity)) }
         wake.trySend(Unit)
     }
 
