@@ -21,4 +21,17 @@ class PlayerDragEventsTest {
             events.receive(),
         )
     }
+
+    @Test fun ignoresZeroAndNonFiniteDeltasAndSanitizesVelocity() = runBlocking {
+        val events = PlayerDragEvents()
+        events.delta(0f)
+        events.delta(Float.NaN)
+        events.delta(Float.POSITIVE_INFINITY)
+        events.delta(-12f)
+        events.stop(Float.NaN)
+        assertEquals(
+            listOf(PlayerDragEvent.Delta(-12f), PlayerDragEvent.Stop(0f)),
+            events.receive(),
+        )
+    }
 }
