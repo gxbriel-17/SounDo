@@ -10,6 +10,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -20,6 +21,27 @@ data class SoundCloudPlaylistResolveResult(
     val artworkUrl: String? = null,
     val author: String? = null,
 )
+
+private fun publicPageHydration(html: String): JSONArray {
+    val marker = Regex("""window\.__sc_hydration\s*=\s*""").find(html)
+        ?: error("SoundCloud page has no public playlist metadata")
+    return JSONTokener(html.substring(marker.range.last + 1)).nextValue() as? JSONArray
+        ?: error("Invalid SoundCloud page metadata")
+}
+
+internal fun parsePublicPlaylistPage(html: String, url: String): JSONObject {
+    val page = url.toHttpUrlOrNull() ?: error("Invalid SoundCloud playlist URL")
+    val hydration = publicPageHydration(html)
+    return (0 until hydration.length()).asSequence()
+        .mapNotNull { hydration.optJSONObject(it) }
+        .filter { it.optString("hydratable") == "playlist" }
+        .mapNotNull { it.optJSONObject("data") }
+        .firstOrNull {
+            val permalink = it.optString("permalink_url").toHttpUrlOrNull()
+            permalink != null && permalink.host == "soundcloud.com" &&
+                permalink.encodedPath.trimEnd('/') == page.encodedPath.trimEnd('/')
+        } ?: error("Requested public playlist metadata not found")
+}
 
 object SoundCloudResolver {
     private const val TAG = "SCResolver"
@@ -43,6 +65,40 @@ object SoundCloudResolver {
         }
         return builder.build()
     }
+
+    /** Reads public playlist metadata when the API cannot resolve the page. */
+    suspend fun resolvePublicPlaylistPage(
+        context: Context,
+        url: String,
+        proxyUrl: String?,
+    ): SoundCloudPlaylistResolveResult = withContext(Dispatchers.IO) {
+        val page = url.toHttpUrlOrNull() ?: error("Invalid SoundCloud playlist URL")
+        require(page.host in setOf("soundcloud.com", "www.soundcloud.com", "m.soundcloud.com") &&
+            page.pathSegments.contains("sets")) { "Invalid SoundCloud playlist URL" }
+        val client = buildHttpClient(proxyUrl)
+        val html = client.newCall(
+            Request.Builder().url(page)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "text/html")
+                .build(),
+        ).execute().use { response ->
+            check(response.isSuccessful) { "SoundCloud page HTTP ${response.code}" }
+            val body = requireNotNull(response.body)
+            val source = body.source()
+            check(!source.request(MAX_PLAYLIST_PAGE_BYTES + 1)) { "SoundCloud page too large" }
+            source.readUtf8()
+        }
+        val playlist = parsePublicPlaylistPage(html, page.toString())
+        val hydration = publicPageHydration(html)
+        val publicClientId = (0 until hydration.length()).asSequence()
+            .mapNotNull { hydration.optJSONObject(it) }
+            .firstOrNull { it.optString("hydratable") == "apiClient" }
+            ?.optJSONObject("data")?.optString("id").orEmpty()
+        check(publicClientId.isNotBlank()) { "SoundCloud page has no public API client metadata" }
+        parseAndFetchAllPlaylistTracks(context, playlist.toString(), publicClientId, client)
+    }
+
+    private const val MAX_PLAYLIST_PAGE_BYTES = 4L * 1024 * 1024
 
     suspend fun resolvePlaylist(
         context: Context,
@@ -124,6 +180,7 @@ object SoundCloudResolver {
             ?: playlist.optJSONArray("entries")
             ?: root.optJSONArray("collection")
             ?: throw IllegalStateException("Плейлист не содержит треков")
+        check(entriesJson.length() > 0) { "Плейлист не содержит доступных треков" }
 
         val fullTracksMap = mutableMapOf<Int, JSONObject>()
         val missingTrackIds = mutableListOf<Pair<Int, String>>() // (index, trackId)
@@ -178,9 +235,10 @@ object SoundCloudResolver {
                                     if (tid.isNotBlank()) fetchedById[tid] = trackObj
                                 }
 
-                                for ((idx, tid) in chunk) {
-                                    fetchedById[tid]?.let { fullTracksMap[idx] = it }
-                                }
+                                check(chunk.all { (idx, tid) ->
+                                    fullTracksMap[idx] = fetchedById[tid] ?: return@all false
+                                    true
+                                }) { "SoundCloud returned incomplete playlist metadata" }
                                 fetched = true
                             } else if (response.code != 429 && response.code < 500) {
                                 throw IllegalStateException("SoundCloud вернул HTTP ${response.code} при загрузке треков")

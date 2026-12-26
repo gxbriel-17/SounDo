@@ -114,12 +114,22 @@ object ProEntitlementRepository {
     }
 
     suspend fun initialize(context: Context) = lock.withLock {
-        val license = store(context).get(KEY_LICENSE)
-        _status.value = license?.let {
-            ProLicenseVerifier.verify(it, publicKeys(context), allowTestPayments = BuildConfig.DEBUG)
-        } ?: ProLicenseStatus.Free
+        val store = store(context)
+        val keys = publicKeys(context)
+        val verified = selectVerifiedLicense(store.signedLicenseCandidates(KEY_LICENSE)) { license ->
+            ProLicenseVerifier.verify(license, keys, allowTestPayments = BuildConfig.DEBUG)
+        }
+        if (verified != null) {
+            runCatching { store.saveSignedLicense(KEY_LICENSE, verified.first) }
+        }
+        _status.value = verified?.second ?: ProLicenseStatus.Free
         _initialized.value = true
-        if (_status.value is ProLicenseStatus.Pro) {
+        // A lost or unreadable local license must not prevent reconciliation
+        // of an existing order or recovery code. This only queries status.
+        if (backendConfigured && shouldReconcileLicense(
+                verified != null, store.get(KEY_RECOVERY_CODE),
+                store.get(KEY_ORDER_ID), store.get(KEY_ORDER_ACCESS),
+            )) {
             reconciliationScope.launch { runCatching { refreshPending(context.applicationContext) } }
         }
     }
@@ -389,7 +399,7 @@ object ProEntitlementRepository {
         when {
             result.status == "succeeded" && result.license != null -> activate(context, result.license)
             result.status == "refunded" -> {
-                store(context).remove(KEY_LICENSE)
+                store(context).removeSignedLicense(KEY_LICENSE)
                 _status.value = ProLicenseStatus.Free
                 applyAds(context)
             }
@@ -452,7 +462,7 @@ object ProEntitlementRepository {
             "canceled" -> _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_CANCELED)
             "rejected" -> _status.value = ProLicenseStatus.Error(ProPaymentNotice.PAYMENT_REJECTED)
             "refunded" -> {
-                store(context).remove(KEY_LICENSE)
+                store(context).removeSignedLicense(KEY_LICENSE)
                 _status.value = ProLicenseStatus.Free
                 applyAds(context)
             }
@@ -489,7 +499,7 @@ object ProEntitlementRepository {
             _status.value = ProLicenseStatus.Error(ProPaymentNotice.LICENSE_REJECTED)
             return false
         }
-        store(context).put(KEY_LICENSE, token)
+        store(context).saveSignedLicense(KEY_LICENSE, token)
         AdManager.enabled = false
         _status.value = valid
         return true
@@ -534,3 +544,18 @@ internal fun shouldRetryUncertainPayment(explicitRetry: Boolean, paymentToken: S
     explicitRetry && !paymentToken.isNullOrBlank()
 
 internal fun canStartNewTokenization(status: String?): Boolean = status in setOf("ready", "rejected", "canceled")
+
+internal fun selectVerifiedLicense(
+    candidates: List<String>,
+    verify: (String) -> ProLicenseStatus.Pro?,
+): Pair<String, ProLicenseStatus.Pro>? = candidates.firstNotNullOfOrNull { license ->
+    verify(license)?.let { license to it }
+}
+
+internal fun shouldReconcileLicense(
+    hasVerifiedLicense: Boolean,
+    recoveryCode: String?,
+    orderId: String?,
+    orderAccess: String?,
+): Boolean = hasVerifiedLicense || !recoveryCode.isNullOrBlank() ||
+    (!orderId.isNullOrBlank() && !orderAccess.isNullOrBlank())

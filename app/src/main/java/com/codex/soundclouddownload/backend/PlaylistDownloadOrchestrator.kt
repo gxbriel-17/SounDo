@@ -201,11 +201,23 @@ object PlaylistDownloadOrchestrator {
                 route = activeRoute,
             )
         }.recoverCatching { apiError ->
+            if (apiError is kotlinx.coroutines.CancellationException) throw apiError
             AppLogger.w(TAG, "SC_API_RESOLVE_FAILED failure=${DownloadDiagnostics.failureSummary(apiError)}")
-            AppLogger.i(TAG, "SC_YTDLP_FALLBACK_START host=${DownloadDiagnostics.safeHost(cleanUrl)}")
-            val ytdlpResult = resolvePlaylistViaYtDlpFallback(context, cleanUrl)
-            AppLogger.i(TAG, "SC_YTDLP_EXIT_CODE=0")
-            ResolvedPlaylistEntries(ytdlpResult.title, ytdlpResult.entries, ytdlpResult.artworkUrl, activeRoute)
+            val publicPage = try {
+                SoundCloudResolver.resolvePublicPlaylistPage(context, cleanUrl, activeRoute.proxyUrl)
+            } catch (error: Throwable) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                AppLogger.w(TAG, "SC_PUBLIC_PAGE_FAILED failure=${DownloadDiagnostics.failureSummary(error)}")
+                null
+            }
+            if (publicPage != null && publicPage.entries.isNotEmpty()) {
+                ResolvedPlaylistEntries(publicPage.title, publicPage.entries, publicPage.artworkUrl, activeRoute)
+            } else {
+                AppLogger.i(TAG, "SC_YTDLP_FALLBACK_START host=${DownloadDiagnostics.safeHost(cleanUrl)}")
+                val ytdlpResult = resolvePlaylistViaYtDlpFallback(context, cleanUrl)
+                AppLogger.i(TAG, "SC_YTDLP_EXIT_CODE=0")
+                ResolvedPlaylistEntries(ytdlpResult.title, ytdlpResult.entries, ytdlpResult.artworkUrl, activeRoute)
+            }
         }.getOrElse { throw it }
         AppLogger.i(
             TAG,
