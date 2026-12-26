@@ -417,16 +417,15 @@ internal fun SoundoAppRoot(
 
         LaunchedEffect(incomingSharedUrl) {
             if (!incomingSharedUrl.isNullOrBlank()) {
-                DownloadScreenState.input = incomingSharedUrl
-                DownloadScreenState.pendingSharedUrl = incomingSharedUrl
+                DownloadUiState.receiveSharedUrl(incomingSharedUrl)
                 onIncomingSharedUrlConsumed()
                 selectedTab = AppTab.Download
                 playerPresentation = PlayerPresentationState.COLLAPSED
             }
         }
 
-        LaunchedEffect(DownloadScreenState.pendingSharedUrl) {
-            if (DownloadScreenState.pendingSharedUrl != null) {
+        LaunchedEffect(DownloadUiState.pendingSharedUrl) {
+            if (DownloadUiState.pendingSharedUrl != null) {
                 selectedTab = AppTab.Download
                 playerPresentation = PlayerPresentationState.COLLAPSED
             }
@@ -523,7 +522,7 @@ internal fun SoundoAppRoot(
                         ) {
                             LibraryScreen(
                                 onOpenUnfinishedDownload = { id ->
-                                    DownloadScreenState.requestedSessionId = id
+                                    PlaylistScreenState.requestedSessionId = id
                                     selectedTab = AppTab.Download
                                 },
                                 onSettingsClick = openSettings,
