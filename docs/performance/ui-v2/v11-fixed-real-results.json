@@ -1,0 +1,402 @@
+[
+  {
+    "iteration": 0,
+    "phase": "baseline",
+    "cache": "process-cold",
+    "frames": 118,
+    "elapsed_ms": 3453,
+    "deadline_ms": [
+      -7.77,
+      -0.01,
+      9.5
+    ],
+    "miss_fraction": 0.051,
+    "pss_kib": 229851,
+    "gl_kib": 9513,
+    "java_kib": null,
+    "native_kib": 44613,
+    "cpuMs": 5696,
+    "allocatedBytes": 2932968,
+    "gcCount": 0
+  },
+  {
+    "iteration": 0,
+    "phase": "baseline",
+    "cache": "warm",
+    "frames": 119,
+    "elapsed_ms": 3407,
+    "deadline_ms": [
+      -6.11,
+      4.6,
+      25.72
+    ],
+    "miss_fraction": 0.109,
+    "pss_kib": 214391,
+    "gl_kib": 9513,
+    "java_kib": null,
+    "native_kib": 31953,
+    "cpuMs": 5952,
+    "allocatedBytes": 2818280,
+    "gcCount": 0
+  },
+  {
+    "iteration": 0,
+    "phase": "candidate",
+    "cache": "process-cold",
+    "frames": 118,
+    "elapsed_ms": 3406,
+    "deadline_ms": [
+      -8.69,
+      -1.2,
+      25.72
+    ],
+    "miss_fraction": 0.051,
+    "pss_kib": 267791,
+    "gl_kib": 8662,
+    "java_kib": null,
+    "native_kib": 50533,
+    "cpuMs": 5496,
+    "allocatedBytes": 2883816,
+    "gcCount": 0
+  },
+  {
+    "iteration": 0,
+    "phase": "candidate",
+    "cache": "warm",
+    "frames": 119,
+    "elapsed_ms": 3438,
+    "deadline_ms": [
+      -7.91,
+      -2.08,
+      9.42
+    ],
+    "miss_fraction": 0.042,
+    "pss_kib": 265473,
+    "gl_kib": 8662,
+    "java_kib": null,
+    "native_kib": 50729,
+    "cpuMs": 5640,
+    "allocatedBytes": 2752560,
+    "gcCount": 0
+  },
+  {
+    "iteration": 1,
+    "phase": "candidate",
+    "cache": "process-cold",
+    "frames": 119,
+    "elapsed_ms": 3422,
+    "deadline_ms": [
+      -7.28,
+      2.98,
+      26.0
+    ],
+    "miss_fraction": 0.067,
+    "pss_kib": 233090,
+    "gl_kib": 8658,
+    "java_kib": null,
+    "native_kib": 50921,
+    "cpuMs": 5803,
+    "allocatedBytes": 3031272,
+    "gcCount": 0
+  },
+  {
+    "iteration": 1,
+    "phase": "candidate",
+    "cache": "warm",
+    "frames": 119,
+    "elapsed_ms": 3406,
+    "deadline_ms": [
+      -8.57,
+      -3.0,
+      13.05
+    ],
+    "miss_fraction": 0.042,
+    "pss_kib": 231231,
+    "gl_kib": 8658,
+    "java_kib": null,
+    "native_kib": 49553,
+    "cpuMs": 5373,
+    "allocatedBytes": 2867248,
+    "gcCount": 0
+  },
+  {
+    "iteration": 1,
+    "phase": "baseline",
+    "cache": "process-cold",
+    "frames": 119,
+    "elapsed_ms": 3422,
+    "deadline_ms": [
+      -7.2,
+      2.9,
+      26.26
+    ],
+    "miss_fraction": 0.059,
+    "pss_kib": 222604,
+    "gl_kib": 8658,
+    "java_kib": null,
+    "native_kib": 38805,
+    "cpuMs": 5681,
+    "allocatedBytes": 2916584,
+    "gcCount": 0
+  },
+  {
+    "iteration": 1,
+    "phase": "baseline",
+    "cache": "warm",
+    "frames": 119,
+    "elapsed_ms": 3422,
+    "deadline_ms": [
+      -8.42,
+      -1.53,
+      19.56
+    ],
+    "miss_fraction": 0.042,
+    "pss_kib": 232630,
+    "gl_kib": 8658,
+    "java_kib": null,
+    "native_kib": 52289,
+    "cpuMs": 5315,
+    "allocatedBytes": 2785328,
+    "gcCount": 0
+  },
+  {
+    "iteration": 2,
+    "phase": "baseline",
+    "cache": "process-cold",
+    "frames": 119,
+    "elapsed_ms": 3422,
+    "deadline_ms": [
+      -7.21,
+      1.93,
+      23.51
+    ],
+    "miss_fraction": 0.067,
+    "pss_kib": 223563,
+    "gl_kib": 8658,
+    "java_kib": null,
+    "native_kib": 42105,
+    "cpuMs": 5556,
+    "allocatedBytes": 2802104,
+    "gcCount": 0
+  },
+  {
+    "iteration": 2,
+    "phase": "baseline",
+    "cache": "warm",
+    "frames": 118,
+    "elapsed_ms": 3391,
+    "deadline_ms": [
+      -8.55,
+      -3.02,
+      8.8
+    ],
+    "miss_fraction": 0.042,
+    "pss_kib": 225679,
+    "gl_kib": 8658,
+    "java_kib": null,
+    "native_kib": 47125,
+    "cpuMs": 5264,
+    "allocatedBytes": 2834480,
+    "gcCount": 0
+  },
+  {
+    "iteration": 2,
+    "phase": "candidate",
+    "cache": "process-cold",
+    "frames": 119,
+    "elapsed_ms": 3422,
+    "deadline_ms": [
+      -7.88,
+      1.58,
+      24.15
+    ],
+    "miss_fraction": 0.059,
+    "pss_kib": 222996,
+    "gl_kib": 8658,
+    "java_kib": null,
+    "native_kib": 42305,
+    "cpuMs": 5568,
+    "allocatedBytes": 2900224,
+    "gcCount": 0
+  },
+  {
+    "iteration": 2,
+    "phase": "candidate",
+    "cache": "warm",
+    "frames": 119,
+    "elapsed_ms": 3438,
+    "deadline_ms": [
+      -9.06,
+      0.05,
+      24.21
+    ],
+    "miss_fraction": 0.059,
+    "pss_kib": 223649,
+    "gl_kib": 9513,
+    "java_kib": null,
+    "native_kib": 42709,
+    "cpuMs": 5259,
+    "allocatedBytes": 2768944,
+    "gcCount": 0
+  },
+  {
+    "iteration": 3,
+    "phase": "candidate",
+    "cache": "process-cold",
+    "frames": 119,
+    "elapsed_ms": 3453,
+    "deadline_ms": [
+      -7.27,
+      2.94,
+      24.39
+    ],
+    "miss_fraction": 0.059,
+    "pss_kib": 221810,
+    "gl_kib": 8654,
+    "java_kib": null,
+    "native_kib": 42113,
+    "cpuMs": 5747,
+    "allocatedBytes": 2785536,
+    "gcCount": 0
+  },
+  {
+    "iteration": 3,
+    "phase": "candidate",
+    "cache": "warm",
+    "frames": 119,
+    "elapsed_ms": 3360,
+    "deadline_ms": [
+      -7.6,
+      -2.22,
+      10.3
+    ],
+    "miss_fraction": 0.025,
+    "pss_kib": 226468,
+    "gl_kib": 9509,
+    "java_kib": null,
+    "native_kib": 46401,
+    "cpuMs": 5106,
+    "allocatedBytes": 2802080,
+    "gcCount": 0
+  },
+  {
+    "iteration": 3,
+    "phase": "baseline",
+    "cache": "process-cold",
+    "frames": 119,
+    "elapsed_ms": 3422,
+    "deadline_ms": [
+      -8.49,
+      -1.01,
+      25.3
+    ],
+    "miss_fraction": 0.042,
+    "pss_kib": 225214,
+    "gl_kib": 8658,
+    "java_kib": null,
+    "native_kib": 44037,
+    "cpuMs": 5549,
+    "allocatedBytes": 2965776,
+    "gcCount": 0
+  },
+  {
+    "iteration": 3,
+    "phase": "baseline",
+    "cache": "warm",
+    "frames": 118,
+    "elapsed_ms": 3421,
+    "deadline_ms": [
+      -8.65,
+      -4.03,
+      4.32
+    ],
+    "miss_fraction": 0.034,
+    "pss_kib": 222269,
+    "gl_kib": 9513,
+    "java_kib": null,
+    "native_kib": 43377,
+    "cpuMs": 5250,
+    "allocatedBytes": 2916400,
+    "gcCount": 0
+  },
+  {
+    "iteration": 4,
+    "phase": "baseline",
+    "cache": "process-cold",
+    "frames": 119,
+    "elapsed_ms": 3422,
+    "deadline_ms": [
+      -8.04,
+      -3.04,
+      24.33
+    ],
+    "miss_fraction": 0.05,
+    "pss_kib": 224809,
+    "gl_kib": 8662,
+    "java_kib": null,
+    "native_kib": 43037,
+    "cpuMs": 5481,
+    "allocatedBytes": 2916592,
+    "gcCount": 0
+  },
+  {
+    "iteration": 4,
+    "phase": "baseline",
+    "cache": "warm",
+    "frames": 119,
+    "elapsed_ms": 3375,
+    "deadline_ms": [
+      -8.37,
+      1.27,
+      23.7
+    ],
+    "miss_fraction": 0.067,
+    "pss_kib": 222728,
+    "gl_kib": 8662,
+    "java_kib": null,
+    "native_kib": 43849,
+    "cpuMs": 5143,
+    "allocatedBytes": 2703408,
+    "gcCount": 0
+  },
+  {
+    "iteration": 4,
+    "phase": "candidate",
+    "cache": "process-cold",
+    "frames": 119,
+    "elapsed_ms": 3391,
+    "deadline_ms": [
+      -7.88,
+      -0.92,
+      24.74
+    ],
+    "miss_fraction": 0.042,
+    "pss_kib": 225261,
+    "gl_kib": 8662,
+    "java_kib": null,
+    "native_kib": 43953,
+    "cpuMs": 5561,
+    "allocatedBytes": 2851056,
+    "gcCount": 0
+  },
+  {
+    "iteration": 4,
+    "phase": "candidate",
+    "cache": "warm",
+    "frames": 119,
+    "elapsed_ms": 3406,
+    "deadline_ms": [
+      -7.76,
+      -0.47,
+      24.25
+    ],
+    "miss_fraction": 0.05,
+    "pss_kib": 214597,
+    "gl_kib": 8662,
+    "java_kib": null,
+    "native_kib": 35077,
+    "cpuMs": 5360,
+    "allocatedBytes": 2883632,
+    "gcCount": 0
+  }
+]
