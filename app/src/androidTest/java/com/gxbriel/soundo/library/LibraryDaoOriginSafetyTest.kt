@@ -129,6 +129,25 @@ class LibraryDaoOriginSafetyTest {
         assertTrue(dao.getTracks().isEmpty())
     }
 
+    @Test fun targetedReconciliationProtectsConcurrentChangesAndOtherOrigins() = runBlocking {
+        val changed = track("changed", TrackOrigin.SOUNDO_DOWNLOAD, updatedAt = 200L)
+        val removed = track("removed", TrackOrigin.SOUNDO_DOWNLOAD)
+        val device = track("device", TrackOrigin.DEVICE_AUDIO)
+        dao.upsertTracks(listOf(changed, removed, device))
+        val deleted = dao.reconcileStorageScan(
+            tracks = listOf(changed.copy(title = "Stale"), track("new", TrackOrigin.SOUNDO_DOWNLOAD)),
+            trackIds = listOf("changed", "new"),
+            scanStartedAtMs = 100L,
+            scanComplete = true,
+            existingTrackIdsAtScanStart = setOf("changed", "removed", "device"),
+            knownStaleIds = setOf("removed", "device"),
+        )
+        val rows = dao.getTracks().associateBy { it.id }
+        assertEquals(1, deleted)
+        assertEquals(setOf("changed", "device", "new"), rows.keys)
+        assertEquals(changed.title, rows.getValue("changed").title)
+    }
+
     @Test fun staleArtworkCannotOverwriteOrRecreateTrack() = runBlocking {
         val original = track("managed", TrackOrigin.SOUNDO_DOWNLOAD)
         dao.upsertTrack(original)

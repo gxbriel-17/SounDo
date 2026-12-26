@@ -7,11 +7,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 internal object DownloadSearchState {
     var input by mutableStateOf("")
+    var hasSubmittedSearch by mutableStateOf(false)
+}
+
+internal class DownloadSearchResultsState {
     var searchResults by mutableStateOf<List<TrackSearchResult>>(emptyList())
     var providerOutcomes by mutableStateOf<Map<SearchSource, ProviderSearchOutcome>>(emptyMap())
     var isResolving by mutableStateOf(false)
     var resolveJob: kotlinx.coroutines.Job? = null
-    var hasSubmittedSearch by mutableStateOf(false)
+
+    fun clearResults() {
+        val job = resolveJob
+        resolveJob = null
+        job?.cancel()
+        searchResults = emptyList()
+        providerOutcomes = emptyMap()
+        isResolving = false
+        DownloadSearchState.hasSubmittedSearch = false
+    }
 }
 
 internal object PlaylistScreenState {

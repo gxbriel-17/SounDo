@@ -333,6 +333,10 @@ internal fun UnifiedPlayerHost(
             )
         }
 
+        val radiusPx = with(density) { SoundoRadius.large.toPx() }
+        val shadowElevationPx = with(density) { 8.dp.toPx() }
+        val expandedTranslationYPx = with(density) { 24.dp.toPx() }
+        val collapsedTranslationYPx = with(density) { 12.dp.toPx() }
         val expandedRootShape = remember {
             RoundedCornerShape(
                 topStart = SoundoRadius.large,
@@ -359,12 +363,11 @@ internal fun UnifiedPlayerHost(
                                     val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
                                     val visibleH = collapsedHeightPx + (fullHeightPx - collapsedHeightPx) * expandedFrac
                                     val horizInset = horizontalPaddingMaxPx * collapsedFrac
-                                    val radiusPx = SoundoRadius.large.toPx()
                                     val bottomRadiusPx = radiusPx * collapsedFrac
 
                                     shape = PlayerMorphOutline(horizInset, visibleH, radiusPx, bottomRadiusPx)
                                     clip = true
-                                    shadowElevation = 8.dp.toPx()
+                                    shadowElevation = shadowElevationPx
                                 }
                             }
                     } else {
@@ -430,7 +433,7 @@ internal fun UnifiedPlayerHost(
                                 }
                                 val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
                                 alpha = ((expandedFrac - 0.20f) / 0.80f).coerceIn(0f, 1f)
-                                translationY = 24.dp.toPx() * (1f - expandedFrac)
+                                translationY = expandedTranslationYPx * (1f - expandedFrac)
                             },
                         onCollapse = {
                             onPresentationChange(PlayerPresentationState.COLLAPSED)
@@ -453,7 +456,7 @@ internal fun UnifiedPlayerHost(
                                 }
                                 val expandedFrac = (1f - collapsedFrac).coerceIn(0f, 1f)
                                 alpha = if (isExpandedOrMoving) ((collapsedFrac - 0.35f) / 0.65f).coerceIn(0f, 1f) else 1f
-                                translationY = if (isExpandedOrMoving) -12.dp.toPx() * expandedFrac else 0f
+                                translationY = if (isExpandedOrMoving) -collapsedTranslationYPx * expandedFrac else 0f
                             },
                         onOpen = {
                             onPresentationChange(PlayerPresentationState.EXPANDED)
@@ -516,7 +519,7 @@ internal fun UnifiedPlayerHost(
                                     scaleY = scale
                                     shape = artworkShapes[(expandedFrac * 120).roundToInt().coerceIn(0, 120)]
                                     clip = true
-                                    shadowElevation = 8.dp.toPx()
+                                    shadowElevation = shadowElevationPx
                                 }
                             }
                         }
