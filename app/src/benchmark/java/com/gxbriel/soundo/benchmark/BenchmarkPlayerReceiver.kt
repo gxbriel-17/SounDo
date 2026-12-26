@@ -10,6 +10,9 @@ import android.os.Process
 import android.os.SystemClock
 import android.os.Trace
 import com.gxbriel.soundo.library.SoundoDatabase
+import com.gxbriel.soundo.library.LibraryRepository
+import com.gxbriel.soundo.library.LibraryResourceAudit
+import com.gxbriel.soundo.library.LibrarySyncState
 import com.gxbriel.soundo.library.TrackEntity
 import com.gxbriel.soundo.library.TrackOrigin
 import com.gxbriel.soundo.playback.PlayableTrack
@@ -36,6 +39,16 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 when (intent.action) {
+                    ACTION_START_LIBRARY_SYNC_AUDIT -> {
+                        check(appContext.packageName == BENCHMARK_PACKAGE)
+                        check(LibraryRepository.syncState.value != LibrarySyncState.SYNCING)
+                        LibraryResourceAudit.begin()
+                        LibraryRepository.syncFromStorageAsync(appContext, force = true)
+                    }
+                    ACTION_FINISH_LIBRARY_SYNC_AUDIT -> {
+                        check(appContext.packageName == BENCHMARK_PACKAGE)
+                        pending.setResultData(LibraryResourceAudit.finish())
+                    }
                     ACTION_PREPARE_PLAYER_BENCHMARK -> prepareBenchmark(appContext)
                     ACTION_START_PLAYER_FIXTURE -> startFixture(appContext)
                     ACTION_CLEAR_PLAYER_FIXTURE -> clearFixture(appContext)
@@ -231,6 +244,8 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
         }
 
         @Volatile private var allocationWindow: AllocationSnapshot? = null
+        const val ACTION_START_LIBRARY_SYNC_AUDIT = "com.gxbriel.soundo.benchmark.action.START_LIBRARY_SYNC_AUDIT"
+        const val ACTION_FINISH_LIBRARY_SYNC_AUDIT = "com.gxbriel.soundo.benchmark.action.FINISH_LIBRARY_SYNC_AUDIT"
         const val ACTION_BEGIN_LIBRARY_ALLOCATION_WINDOW = "com.gxbriel.soundo.benchmark.action.BEGIN_LIBRARY_ALLOCATION_WINDOW"
         const val ACTION_END_LIBRARY_ALLOCATION_WINDOW = "com.gxbriel.soundo.benchmark.action.END_LIBRARY_ALLOCATION_WINDOW"
         private const val BENCHMARK_PACKAGE = "com.gxbriel.soundo.benchmark"

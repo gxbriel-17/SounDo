@@ -714,6 +714,7 @@ object LibraryRepository {
             val existingTracks = StartupTrace.traceSuspend("SounDo:Library.RoomFirstQuery") {
                 libraryDao.getTracks()
             }
+            LibraryResourceAudit.tracks(existingTracks.size)
             val existingById = existingTracks.associateBy { it.id }
             val playlistsAtScanStart = libraryDao.getPlaylists().associateBy { it.id }
             val scanSnapshot = captureMediaStoreSnapshot(context)
@@ -794,6 +795,7 @@ object LibraryRepository {
                 scanStartedAtMs,
                 scan.isComplete,
                 existingTrackIdsAtScanStart = existingById.keys,
+                knownStaleIds = idsToDelete,
             )
 
             val playlists = playlistManifestMutex.withLock {
@@ -838,12 +840,14 @@ object LibraryRepository {
         } finally {
             if (syncCompleted) lastSyncAtMs = SystemClock.elapsedRealtime()
             _syncState.value = LibrarySyncState.READY
+            LibraryResourceAudit.syncFinished(syncCompleted)
         }
         result
     }
 
     fun extractDurationMs(context: Context, uri: Uri): Long {
         return runCatching {
+            LibraryResourceAudit.retriever()
             val retriever = android.media.MediaMetadataRetriever()
             try {
                 if (uri.toString().startsWith("content://")) {
@@ -1202,6 +1206,7 @@ object LibraryRepository {
             return null
         }
 
+        LibraryResourceAudit.retriever()
         val retriever = android.media.MediaMetadataRetriever()
         return try {
             if (fileUri.startsWith("content://")) {

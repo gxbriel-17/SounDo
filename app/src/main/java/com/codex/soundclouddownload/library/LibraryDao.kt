@@ -75,6 +75,9 @@ interface LibraryDao {
     @Query("SELECT id, updatedAt, origin FROM tracks")
     suspend fun getTrackUpdateStamps(): List<TrackUpdateStamp>
 
+    @Query("SELECT id, updatedAt, origin FROM tracks WHERE id IN (:ids)")
+    suspend fun getTrackUpdateStampsByIds(ids: List<String>): List<TrackUpdateStamp>
+
     @Query("SELECT * FROM device_audio_index ORDER BY title ASC, contentUri ASC LIMIT :limit OFFSET :offset")
     suspend fun getDeviceAudioPage(limit: Int, offset: Int): List<DeviceAudioEntity>
 
@@ -169,11 +172,20 @@ interface LibraryDao {
         scanStartedAtMs: Long,
         scanComplete: Boolean,
         existingTrackIdsAtScanStart: Set<String> = emptySet(),
+        knownStaleIds: Set<String>? = null,
     ): Int {
         // A failed/partial query is not authoritative. Never let it upsert partial results
         // or interpret a missing row as removed from storage.
         if (!scanComplete) return 0
-        val latestUpdateById = getTrackUpdateStamps().associateBy { it.id }
+        val stamps = if (knownStaleIds == null) {
+            getTrackUpdateStamps()
+        } else {
+            // The scan already materialized the snapshot. Recheck only rows being
+            // upserted; deletion is guarded by origin and timestamp in SQL.
+            staleTrackIdBatches(tracks.map { it.id }).flatMap { getTrackUpdateStampsByIds(it) }
+        }
+        LibraryResourceAudit.stamps(stamps.size)
+        val latestUpdateById = stamps.associateBy { it.id }
         val safeTracks = tracks.filter { track ->
             val latest = latestUpdateById[track.id]
             if (latest == null) track.id !in existingTrackIdsAtScanStart
@@ -183,7 +195,7 @@ interface LibraryDao {
         if (trackIds.isEmpty()) return deleteTracksNotInEmptyScan(scanStartedAtMs)
 
         val scannedIdSet = trackIds.toHashSet()
-        val staleIds = latestUpdateById.entries
+        val staleIds = knownStaleIds?.toList() ?: latestUpdateById.entries
             .asSequence()
             .filter { (id, stamp) ->
                 stamp.origin == TrackOrigin.SOUNDO_DOWNLOAD &&
