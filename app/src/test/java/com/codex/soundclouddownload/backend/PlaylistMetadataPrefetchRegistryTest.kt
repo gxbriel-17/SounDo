@@ -3,9 +3,11 @@ package com.gxbriel.soundo.backend
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -14,6 +16,28 @@ import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
 class PlaylistMetadataPrefetchRegistryTest {
+    @Test
+    fun `cancelled noncooperative worker cannot publish over replacement`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val registry = PlaylistMetadataPrefetchRegistry<String, String>(maxEntries = 4)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val old = registry.startOrJoin(scope, "track", work = {
+            withContext(NonCancellable) {
+                started.complete(Unit)
+                release.await()
+            }
+            "old"
+        }, onSuccess = { throw AssertionError("stale callback") }, onFailure = {})
+        started.await()
+        registry.cancelAllAndClear()
+        val replacement = registry.startOrJoin(scope, "track", work = { "new" }, onSuccess = {}, onFailure = {})
+        replacement.join()
+        release.complete(Unit)
+        old.join()
+        assertEquals("new", registry.cached("track"))
+        scope.cancel()
+    }
     @Test
     fun `concurrent requests for same key share one worker and clear completed job`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

@@ -11,6 +11,7 @@ import com.gxbriel.soundo.network.NetworkRetryPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
@@ -52,6 +53,7 @@ object PlaylistDownloadOrchestrator {
     private val metadataPrefetch = PlaylistMetadataPrefetchRegistry<PrefetchKey, PrefetchMetadataRoute>(maxEntries = 256)
     private val prefetchGenerationSequence = AtomicLong()
     private val prefetchGenerationLock = Any()
+    private var initialPrefetchJob: Job? = null
     private val skipController = PlaylistSkipController()
     private val sessionFailedRoutes = Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -80,6 +82,8 @@ object PlaylistDownloadOrchestrator {
         val generation = requestedGeneration.takeIf { it > 0L } ?: prefetchGenerationSequence.incrementAndGet()
         if (generation != currentPrefetchGeneration) {
             currentPrefetchGeneration = generation
+            initialPrefetchJob?.cancel()
+            initialPrefetchJob = null
             metadataPrefetch.cancelAllAndClear()
             prefetchSessionRoute = null
             sessionRoutesExhausted = false
@@ -99,6 +103,11 @@ object PlaylistDownloadOrchestrator {
     fun pauseDownload() {
         if (isCancelled || isPaused) return
         controlStateFlow.value = PauseCancelState(paused = true)
+        synchronized(prefetchGenerationLock) {
+            initialPrefetchJob?.cancel()
+            initialPrefetchJob = null
+            metadataPrefetch.cancelAllAndClear()
+        }
         SoundCloudDownloadEngine.pauseDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_PAUSED")
     }
@@ -132,6 +141,15 @@ object PlaylistDownloadOrchestrator {
     fun cancelDownload() {
         if (isCancelled) return
         controlStateFlow.value = PauseCancelState(paused = false, cancelled = true)
+        synchronized(prefetchGenerationLock) {
+            // Invalidate callbacks before cancelling work that may already be returning.
+            currentPrefetchGeneration = prefetchGenerationSequence.updateAndGet {
+                maxOf(it, currentPrefetchGeneration) + 1L
+            }
+            initialPrefetchJob?.cancel()
+            initialPrefetchJob = null
+            metadataPrefetch.cancelAllAndClear()
+        }
         skipController.reset()
         SoundCloudDownloadEngine.cancelDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_CANCELLED")
@@ -248,12 +266,16 @@ object PlaylistDownloadOrchestrator {
         onPrefetchMetadata: (Long, String, SoundCloudMetadata) -> Unit,
     ) {
         val generation = activatePrefetchGeneration(queue.prefetchGeneration)
-        scope.launch {
-            if (generation != currentPrefetchGeneration) return@launch
-            val route = queue.route?.let { ensurePlaylistByedpiReady(context, it) }
-                ?: ensurePlaylistByedpiReady(context, NetworkRouteManager.activateRouteForDownload(context))
-            if (generation == currentPrefetchGeneration) {
-                prefetchWindow(context, queue.items, 0, INITIAL_PREFETCH_WINDOW, route, generation, onPrefetchMetadata)
+        synchronized(prefetchGenerationLock) {
+            if (generation != currentPrefetchGeneration) return
+            initialPrefetchJob?.cancel()
+            initialPrefetchJob = scope.launch {
+                if (generation != currentPrefetchGeneration) return@launch
+                val route = queue.route?.let { ensurePlaylistByedpiReady(context, it) }
+                    ?: ensurePlaylistByedpiReady(context, NetworkRouteManager.activateRouteForDownload(context))
+                if (generation == currentPrefetchGeneration) {
+                    prefetchWindow(context, queue.items, 0, INITIAL_PREFETCH_WINDOW, route, generation, onPrefetchMetadata)
+                }
             }
         }
     }
@@ -1037,7 +1059,9 @@ object PlaylistDownloadOrchestrator {
         items.drop(startIndex).take(count).forEach { item ->
             val key = PrefetchKey(generation, item.url)
             if (item.url.isBlank() || metadataPrefetch.cached(key) != null) return@forEach
-            metadataPrefetch.startOrJoin(
+            synchronized(prefetchGenerationLock) {
+                if (generation != currentPrefetchGeneration || isPaused) return
+                metadataPrefetch.startOrJoin(
                 scope = scope,
                 key = key,
                 work = {
@@ -1062,7 +1086,8 @@ object PlaylistDownloadOrchestrator {
                         AppLogger.w(TAG, "SC_PLAYLIST_METADATA_PREFETCH_FAILED track=${item.position} failure=${DownloadDiagnostics.failureSummary(failure)}")
                     }
                 },
-            )
+                )
+            }
         }
     }
 
@@ -1108,7 +1133,11 @@ object PlaylistDownloadOrchestrator {
             throw t
         }
         AppLogger.i(TAG, "SC_TRACK_METADATA_SUCCESS host=${DownloadDiagnostics.safeHost(item.url)} artwork_present=${!metadata.thumbnailUrl.isNullOrBlank()} duration=${metadata.durationSeconds}")
-        metadataPrefetch.cache(key, PrefetchMetadataRoute(metadata, currentRoute))
+        synchronized(prefetchGenerationLock) {
+            if (generation == currentPrefetchGeneration && !isPaused && !isCancelled) {
+                metadataPrefetch.cache(key, PrefetchMetadataRoute(metadata, currentRoute))
+            }
+        }
         return MetadataRoute(metadata, currentRoute)
     }
 
