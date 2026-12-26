@@ -3,40 +3,50 @@ package com.gxbriel.soundo.backend
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 object SoundCloudDownloadEngine {
     private const val TAG = "SCDownloadEngine"
 
-    @Volatile
-    private var isPausedState = false
+    private data class Control(val paused: Boolean = false, val cancelled: Boolean = false)
+    private val control = MutableStateFlow(Control())
+    private val controlMonitor = Object()
 
-    @Volatile
-    private var isCancelledState = false
+    private fun updateControl(value: Control) = synchronized(controlMonitor) {
+        control.value = value
+        controlMonitor.notifyAll()
+    }
+
+    internal fun resetControl() = updateControl(Control())
 
     fun pauseDownload() {
-        isPausedState = true
+        synchronized(controlMonitor) {
+            if (!control.value.cancelled) updateControl(Control(paused = true))
+        }
         AppLogger.i(TAG, "Download pause requested")
     }
 
     fun resumeDownload() {
-        isPausedState = false
+        synchronized(controlMonitor) {
+            if (!control.value.cancelled) updateControl(Control())
+        }
         AppLogger.i(TAG, "Download resume requested")
     }
 
     fun cancelDownload() {
-        isCancelledState = true
+        updateControl(Control(cancelled = true))
         AppLogger.i(TAG, "Download cancel requested")
         RutubeProvider.cancelDownload()
     }
 
-    fun isPaused(): Boolean = isPausedState
-    fun isCancelled(): Boolean = isCancelledState
+    fun isPaused(): Boolean = control.value.paused
+    fun isCancelled(): Boolean = control.value.cancelled
 
     internal suspend fun awaitRetryAllowed() {
-        while (isPausedState && !isCancelledState) delay(300)
-        if (isCancelledState) throw CancellationException("Download cancelled")
+        val state = control.first { !it.paused || it.cancelled }
+        if (state.cancelled) throw CancellationException("Download cancelled")
     }
 
     suspend fun executeDownload(
@@ -46,10 +56,10 @@ object SoundCloudDownloadEngine {
         proxyUrl: String? = null,
         priority: SoundCloudRequestPriority = SoundCloudRequestPriority.INTERACTIVE,
         retryAttempts: Int = 3,
+        preserveControlState: Boolean = false,
         onProgress: (DownloadProgress) -> Unit
     ): DownloadResult = withContext(Dispatchers.IO) {
-        isPausedState = false
-        isCancelledState = false
+        if (!preserveControlState) resetControl()
         AppLogger.i(TAG, "Executing music download for '${metadata.title}' (source=${metadata.sourceName})")
 
         DownloadRetryExecutor.execute(
@@ -120,12 +130,19 @@ object SoundCloudDownloadEngine {
     }
 
     private fun emitProgress(progress: DownloadProgress, onProgress: (DownloadProgress) -> Unit) {
-        if (isCancelledState) throw SoundCloudException(SoundCloudError.DownloadCancelled())
-        while (isPausedState && !isCancelledState) {
+        if (isCancelled()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
+        if (isPaused()) {
             onProgress(progress.copy(phase = DownloadPhase.PAUSED, statusText = "Загрузка приостановлена"))
-            Thread.sleep(300)
+            synchronized(controlMonitor) {
+                try {
+                    while (isPaused() && !isCancelled()) controlMonitor.wait()
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw CancellationException("Download interrupted")
+                }
+            }
         }
-        if (isCancelledState) throw SoundCloudException(SoundCloudError.DownloadCancelled())
+        if (isCancelled()) throw SoundCloudException(SoundCloudError.DownloadCancelled())
         onProgress(progress)
     }
 }
