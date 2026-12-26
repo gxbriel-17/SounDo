@@ -66,6 +66,9 @@ internal object NativeWaveformDecoder {
             if (durationMs <= 0L || (fallbackDurationMs > 0L &&
                     !WaveformDecodeCoverage.isComplete(fallbackDurationMs * 1_000L, durationMs, 1_000))
             ) {
+                if (com.gxbriel.soundo.BuildConfig.DEBUG) {
+                    Log.w(TAG, "Native profile rejected: decodedMs=$durationMs expectedMs=$fallbackDurationMs")
+                }
                 null
             } else {
                 val elapsedMs = SystemClock.elapsedRealtime() - startMs

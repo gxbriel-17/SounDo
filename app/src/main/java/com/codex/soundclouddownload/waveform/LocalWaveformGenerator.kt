@@ -85,12 +85,29 @@ internal object LocalWaveformGenerator {
             if (SystemClock.elapsedRealtime() >= deadlineMs) return@withContext null
 
             extractor.selectTrack(audioTrackIndex)
+            // Fragmented containers can have an incomplete seek index as well as
+            // an incorrect duration. Walk audio sample timestamps without decoding.
+            var lastSampleUs = -1L
+            var sampleCount = 0
+            while (extractor.sampleTrackIndex >= 0) {
+                val time = extractor.sampleTime
+                if (time < 0L) break
+                lastSampleUs = maxOf(lastSampleUs, time)
+                if (lastSampleUs > MAX_DURATION_US || SystemClock.elapsedRealtime() >= deadlineMs) {
+                    return@withContext null
+                }
+                if (++sampleCount % 256 == 0) currentCoroutineContext().ensureActive()
+                if (!extractor.advance()) break
+            }
+            extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            val decodeDurationUs = waveformDecodeDurationUs(durationUs, lastSampleUs)
+            if (decodeDurationUs > MAX_DURATION_US) return@withContext null
             decoder = MediaCodec.createDecoderByType(mime)
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
             val totalStartedAtMs = SystemClock.elapsedRealtime()
-            val accumulator = WaveformPcmAccumulator(durationUs, WaveformPcmAccumulator.CANONICAL_BUCKETS)
+            val accumulator = WaveformPcmAccumulator(decodeDurationUs, WaveformPcmAccumulator.CANONICAL_BUCKETS)
             val info = MediaCodec.BufferInfo()
             val decodeStartedAtMs = SystemClock.elapsedRealtime()
             val setupMs = decodeStartedAtMs - totalStartedAtMs
@@ -180,16 +197,23 @@ internal object LocalWaveformGenerator {
                 }
             }
 
-            if (!outputEnded || maxOutputPtsUs > durationUs + WaveformDecodeCoverage.toleranceUs(durationUs) || !WaveformDecodeCoverage.isComplete(
-                    durationUs, accumulator.validFrameCount, sampleRate,
+            if (!outputEnded || maxOutputPtsUs > decodeDurationUs + WaveformDecodeCoverage.toleranceUs(decodeDurationUs) || !WaveformDecodeCoverage.isComplete(
+                    decodeDurationUs, accumulator.validFrameCount, sampleRate,
                 ) || accumulator.maxCoveredPtsUs + 1_000_000L / sampleRate <
-                durationUs - WaveformDecodeCoverage.toleranceUs(durationUs)
-            ) return@withContext null
-            val profile = accumulator.toProfile((durationUs / 1_000L).coerceAtLeast(1L))
+                decodeDurationUs - WaveformDecodeCoverage.toleranceUs(decodeDurationUs)
+            ) {
+                if (com.gxbriel.soundo.BuildConfig.DEBUG) {
+                    android.util.Log.w(TAG, "Incomplete profile: expectedUs=$decodeDurationUs formatUs=$formatDurationUs " +
+                        "frames=${accumulator.validFrameCount} rate=$sampleRate coveredUs=${accumulator.maxCoveredPtsUs} " +
+                        "lastPtsUs=$maxOutputPtsUs ended=$outputEnded")
+                }
+                return@withContext null
+            }
+            val profile = accumulator.toProfile((decodeDurationUs / 1_000L).coerceAtLeast(1L))
             val totalDecodeMs = SystemClock.elapsedRealtime() - decodeStartedAtMs
             android.util.Log.i(
                 TAG,
-                "Decoded waveform: durMs=${durationUs / 1000}, setupMs=$setupMs, decodeMs=$totalDecodeMs, " +
+                "Decoded waveform: durMs=${decodeDurationUs / 1000}, setupMs=$setupMs, decodeMs=$totalDecodeMs, " +
                     "pcmMs=${pcmAccumNs / 1_000_000}, in=$inputBuffersFed, out=$outputBuffersDrained, " +
                     "tryAgain=$tryAgainCount, sr=$sampleRate, ch=$channelCount, enc=$pcmEncoding",
             )
