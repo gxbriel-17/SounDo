@@ -1,81 +1,47 @@
 package com.gxbriel.soundo.ui.components
 
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
 
-/** Drag updates are synchronous on the UI thread. Only the released motion is animated. */
-internal class PlayerMorphMotion(initialOffset: Float) {
-    var value by mutableFloatStateOf(initialOffset)
-        private set
-    var isRunning by mutableStateOf(false)
-        private set
-    var targetValue = initialOffset
-        private set
-    private var animation: Job? = null
-    private var generation = 0L
+internal sealed interface PlayerDragEvent {
+    data class Delta(val pixels: Float) : PlayerDragEvent
+    data class Stop(val velocity: Float) : PlayerDragEvent
+}
 
-    fun drag(delta: Float, expanded: Float, collapsed: Float) {
-        if (!delta.isFinite() || delta == 0f) return
-        generation++
-        animation?.cancel()
-        animation = null
-        isRunning = false
-        value = playerDragOffset(value, delta, expanded, collapsed)
-        targetValue = value
-    }
+/** Coalesces adjacent deltas while preserving the ordering of gesture endings. */
+internal class PlayerDragEvents {
+    private val pending = ArrayDeque<PlayerDragEvent>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
-    fun snap(target: Float) {
-        generation++
-        animation?.cancel()
-        animation = null
-        isRunning = false
-        value = target
-        targetValue = target
-    }
-
-    fun settle(scope: CoroutineScope, target: Float, velocity: Float = 0f) {
-        val currentGeneration = ++generation
-        animation?.cancel()
-        targetValue = target
-        if (value == target) {
-            isRunning = false
-            return
-        }
-        animation = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            isRunning = true
-            try {
-                animate(
-                    initialValue = value,
-                    targetValue = target,
-                    initialVelocity = velocity.takeIf { it.isFinite() } ?: 0f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                ) { frame, _ -> if (generation == currentGeneration) value = frame }
-            } finally {
-                if (generation == currentGeneration) isRunning = false
+    fun delta(pixels: Float) {
+        if (!pixels.isFinite() || pixels == 0f) return
+        synchronized(pending) {
+            val last = pending.lastOrNull() as? PlayerDragEvent.Delta
+            if (last == null) pending.addLast(PlayerDragEvent.Delta(pixels))
+            else {
+                pending.removeLast()
+                pending.addLast(PlayerDragEvent.Delta(last.pixels + pixels))
             }
         }
+        wake.trySend(Unit)
+    }
+
+    fun stop(velocity: Float) {
+        val safeVelocity = if (velocity.isFinite()) velocity else 0f
+        synchronized(pending) { pending.addLast(PlayerDragEvent.Stop(safeVelocity)) }
+        wake.trySend(Unit)
+    }
+
+    suspend fun receive(): List<PlayerDragEvent> {
+        wake.receive()
+        return synchronized(pending) {
+            pending.toList().also { pending.clear() }
+        }
     }
 }
 
-internal fun playerDragOffset(offset: Float, delta: Float, expanded: Float, collapsed: Float): Float {
-    val next = offset + delta
-    return if (next < expanded) expanded + (next - expanded) * 0.25f
-    else next.coerceAtMost(collapsed)
-}
-
-internal fun playerDragExpands(offset: Float, velocity: Float, expanded: Float, collapsed: Float): Boolean {
-    val fraction = if (collapsed <= expanded) 1f else ((offset - expanded) / (collapsed - expanded)).coerceIn(0f, 1f)
-    return when {
-        velocity < -500f -> true
-        velocity > 500f -> false
-        else -> fraction < 0.65f
-    }
+/** Invalidates completion callbacks belonging to an interrupted settle animation. */
+internal class PlayerSettleGeneration {
+    private var generation = 0L
+    fun next(): Long = ++generation
+    fun isCurrent(token: Long): Boolean = token == generation
 }

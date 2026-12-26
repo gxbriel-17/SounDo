@@ -1,9 +1,11 @@
 package com.gxbriel.soundo.backend
 
+import com.gxbriel.soundo.library.LibraryDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.lang.reflect.Proxy
 
 class PlaylistOrchestratorPersistenceTest {
 
@@ -88,5 +90,60 @@ class PlaylistOrchestratorPersistenceTest {
         assertEquals(1, emissions.size)
         assertEquals(TrackQueueState.COMPLETED, emissions[0][0].downloadState)
         assertEquals(1, counters.completed)
+    }
+
+    private fun recordingDao(calls: MutableList<Pair<String, Int>>): LibraryDao {
+        return Proxy.newProxyInstance(
+            LibraryDao::class.java.classLoader,
+            arrayOf(LibraryDao::class.java),
+        ) { _, method, args ->
+            if (method.name == "updatePlaylistSessionProgress" && args != null && args.size >= 5) {
+                val completed = args[1] as Int
+                val status = args[4] as String
+                calls.add(status to completed)
+            }
+            Unit
+        } as LibraryDao
+    }
+
+    @Test
+    fun persistProgressSkipsDuplicateWritesOnStablePause() = runBlocking {
+        PlaylistDownloadOrchestrator.beginControlSession()
+        val calls = mutableListOf<Pair<String, Int>>()
+        val dao = recordingDao(calls)
+        val counters = PlaylistDownloadOrchestrator.QueueProgressCounters(
+            listOf(item(1, TrackQueueState.COMPLETED), item(2, TrackQueueState.WAITING)),
+        )
+        val sessionId = "https://soundcloud.com/artist/sets/stable-pause-${System.nanoTime()}"
+
+        PlaylistDownloadOrchestrator.pauseDownload()
+        PlaylistDownloadOrchestrator.persistProgress(dao, sessionId, counters, "PAUSED")
+        PlaylistDownloadOrchestrator.persistProgress(dao, sessionId, counters, "PAUSED")
+        PlaylistDownloadOrchestrator.persistProgress(dao, sessionId, counters, "PAUSED")
+
+        assertEquals(listOf("PAUSED" to 1), calls)
+        PlaylistDownloadOrchestrator.beginControlSession()
+    }
+
+    @Test
+    fun workerCompletionRacingWithPausePersistsPausedStatusAndSkipsRedundantWrite() = runBlocking {
+        PlaylistDownloadOrchestrator.beginControlSession()
+        val calls = mutableListOf<Pair<String, Int>>()
+        val dao = recordingDao(calls)
+        val counters = PlaylistDownloadOrchestrator.QueueProgressCounters(
+            listOf(item(1, TrackQueueState.WAITING), item(2, TrackQueueState.WAITING)),
+        )
+        val sessionId = "https://soundcloud.com/artist/sets/race-pause-${System.nanoTime()}"
+
+        // Pause happens while worker is finishing a track and calls persistProgress with "DOWNLOADING"
+        PlaylistDownloadOrchestrator.pauseDownload()
+        counters.onStateChanged(TrackQueueState.WAITING, TrackQueueState.COMPLETED)
+        PlaylistDownloadOrchestrator.persistProgress(dao, sessionId, counters, "DOWNLOADING")
+
+        // Subsequent stable pause check at top of worker loop must be a no-op
+        PlaylistDownloadOrchestrator.persistProgress(dao, sessionId, counters, "PAUSED")
+
+        assertEquals(listOf("PAUSED" to 1), calls)
+        PlaylistDownloadOrchestrator.beginControlSession()
     }
 }
