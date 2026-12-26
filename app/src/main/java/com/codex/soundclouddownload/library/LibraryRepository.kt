@@ -123,7 +123,12 @@ object LibraryRepository {
                 }
             }.stateIn(
                 scope = scope,
-                started = SharingStarted.Eagerly,
+                // Favorites are observed only by UI consumers. Release the Room
+                // observer and its set once the last consumer has gone away.
+                started = SharingStarted.WhileSubscribed(
+                    stopTimeoutMillis = 5_000,
+                    replayExpirationMillis = 0,
+                ),
                 initialValue = emptySet(),
             )
             cachedFavoritesState = state
