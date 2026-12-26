@@ -107,12 +107,13 @@ object WaveformRepository {
         val appContext = context.applicationContext
         prewarmJob?.cancel()
         prewarmJob = persistScope.launch {
-            loadOrGenerateLocalWaveform(
+            loadOrGenerateLocalWaveformInternal(
                 context = appContext,
                 trackId = trackId,
                 audioUri = audioUri,
                 durationMs = durationMs,
                 peakCount = peakCount,
+                isPrewarm = true,
             )
         }
     }
@@ -124,7 +125,26 @@ object WaveformRepository {
         audioUri: Uri,
         durationMs: Long = 0L,
         peakCount: Int = WaveformPcmAccumulator.DISPLAY_BARS,
+    ): FloatArray? = loadOrGenerateLocalWaveformInternal(
+        context = context,
+        trackId = trackId,
+        audioUri = audioUri,
+        durationMs = durationMs,
+        peakCount = peakCount,
+        isPrewarm = false,
+    )
+
+    private suspend fun loadOrGenerateLocalWaveformInternal(
+        context: Context,
+        trackId: String,
+        audioUri: Uri,
+        durationMs: Long,
+        peakCount: Int,
+        isPrewarm: Boolean,
     ): FloatArray? = withContext(Dispatchers.IO) {
+        if (!isPrewarm) {
+            prewarmJob?.cancel()
+        }
         if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return@withContext null
         val appContext = context.applicationContext
         val digest = WaveformDiskCache.computeMediaRevisionDigest(appContext, audioUri, durationMs)
