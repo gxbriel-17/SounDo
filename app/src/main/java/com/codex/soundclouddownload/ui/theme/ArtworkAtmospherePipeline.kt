@@ -21,7 +21,9 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import com.gxbriel.soundo.ui.components.ArtworkCacheKeys
 import kotlin.math.max
 import kotlin.math.min
 
@@ -90,6 +92,8 @@ object ArtworkAtmospherePipeline {
                 .data(data)
                 .size(SAMPLE_SIZE_PX, SAMPLE_SIZE_PX)
                 .allowHardware(false)
+                .memoryCacheKey(ArtworkCacheKeys.softwarePalette(data, SAMPLE_SIZE_PX))
+                .diskCacheKey(ArtworkCacheKeys.disk(data))
                 .build()
             val result = imageLoader.execute(request)
             if (result is SuccessResult) {
@@ -97,7 +101,9 @@ object ArtworkAtmospherePipeline {
             } else {
                 null
             }
-        } catch (_: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             null
         }
     }
