@@ -439,6 +439,7 @@
     <string name="pro_retry_payment_request">Повторить запрос оплаты</string>
     <string name="pro_payment_pending_notice">Ожидаем подтверждение оплаты от ЮKassa…</string>
     <string name="pro_restore_not_found_notice">Покупка по этому коду не найдена. Проверьте код и повторите попытку.</string>
+    <string name="pro_recovery_txt_import_invalid">Не удалось прочитать файл восстановления. Проверьте формат и размер файла.</string>
     <string name="pro_active_license_message">У вас активна бессрочная лицензия СаунДо PRO. Повторная покупка не требуется.</string>
     <string name="pro_settings_subtitle_free">Отключить рекламу навсегда · 99 ₽</string>
     <string name="pro_settings_subtitle_active">Бессрочная лицензия активна</string>

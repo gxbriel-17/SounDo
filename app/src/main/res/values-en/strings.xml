@@ -437,6 +437,7 @@
     <string name="pro_retry_payment_request">Retry payment request</string>
     <string name="pro_payment_pending_notice">Waiting for payment confirmation from YooKassa…</string>
     <string name="pro_restore_not_found_notice">No purchase was found for this code. Check it and try again.</string>
+    <string name="pro_recovery_txt_import_invalid">The recovery file could not be read. Check its format and file size.</string>
     <string name="pro_active_license_message">Your lifetime SounDo PRO license is active. No additional purchase is required.</string>
     <string name="pro_settings_subtitle_free">Remove ads forever · 99 ₽</string>
     <string name="pro_settings_subtitle_active">Lifetime license active</string>
