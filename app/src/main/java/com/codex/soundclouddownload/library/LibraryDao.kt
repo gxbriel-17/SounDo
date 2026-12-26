@@ -23,11 +23,29 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
     suspend fun getTrackById(id: String): TrackEntity?
 
+    @Query("SELECT * FROM tracks WHERE id IN (:ids)")
+    suspend fun getTracksByIds(ids: List<String>): List<TrackEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = :id)")
+    suspend fun trackExists(id: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE fileUri = :fileUri)")
+    suspend fun trackExistsByFileUri(fileUri: String): Boolean
+
+    @Query("SELECT fileUri FROM tracks WHERE id = :id LIMIT 1")
+    suspend fun getTrackFileUriById(id: String): String?
+
+    @Query("SELECT origin FROM tracks WHERE id = :id LIMIT 1")
+    suspend fun getTrackOriginById(id: String): String?
+
     @Query("SELECT * FROM tracks WHERE fileUri = :fileUri LIMIT 1")
     suspend fun getTrackByFileUri(fileUri: String): TrackEntity?
 
-    @Query("SELECT * FROM tracks WHERE downloadState = \"DOWNLOADED\" AND sourceUrl = :source ORDER BY createdAt DESC")
+    @Query("SELECT * FROM tracks WHERE downloadState = 'DOWNLOADED' AND sourceUrl = :source ORDER BY createdAt DESC")
     suspend fun downloadedBySource(source: String): List<TrackEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE downloadState = 'DOWNLOADED' AND sourceUrl = :source)")
+    suspend fun hasDownloadedBySource(source: String): Boolean
 
     @Query("""SELECT * FROM tracks WHERE downloadState = 'DOWNLOADED' AND sourceUrl IN (:sources)
         UNION
@@ -57,17 +75,22 @@ interface LibraryDao {
         val normalizedTitle = normalizedTrackIdentityTitle(title)
         val normalizedArtist = normalizedTrackIdentityArtist(artist)
         val includeAll = '|' in normalizedTitle || '|' in normalizedArtist
-        val matches = mutableListOf<TrackEntity>()
+        val matchingIds = mutableListOf<String>()
         var afterId: String? = null
         while (true) {
             val page = downloadedMetadataCandidatesPage(normalizedTitle, normalizedArtist, includeAll, afterId, 256)
             if (page.isEmpty()) break
             for (candidate in page) {
                 if (trackIdentityKey(candidate.title, candidate.artist) == key) {
-                    getTrackById(candidate.id)?.let(matches::add)
+                    matchingIds.add(candidate.id)
                 }
             }
             afterId = page.last().id
+        }
+        if (matchingIds.isEmpty()) return emptyList()
+        val matches = mutableListOf<TrackEntity>()
+        for (batch in staleTrackIdBatches(matchingIds)) {
+            matches.addAll(getTracksByIds(batch))
         }
         return matches.sortedByDescending { it.createdAt }
     }
