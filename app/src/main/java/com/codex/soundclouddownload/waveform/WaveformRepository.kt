@@ -53,6 +53,7 @@ object WaveformRepository {
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var prewarmJob: Job? = null
+    @Volatile private var prewarmTrackId: String? = null
     private val client = OkHttpClient.Builder()
         .connectTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -106,6 +107,7 @@ object WaveformRepository {
         if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return
         val appContext = context.applicationContext
         prewarmJob?.cancel()
+        prewarmTrackId = trackId
         prewarmJob = persistScope.launch {
             loadOrGenerateLocalWaveformInternal(
                 context = appContext,
@@ -142,7 +144,7 @@ object WaveformRepository {
         peakCount: Int,
         isPrewarm: Boolean,
     ): FloatArray? = withContext(Dispatchers.IO) {
-        if (!isPrewarm) {
+        if (!isPrewarm && prewarmTrackId != trackId) {
             prewarmJob?.cancel()
         }
         if (trackId.isBlank() || audioUri.scheme !in setOf("content", "file") || peakCount !in 24..256) return@withContext null
@@ -161,30 +163,30 @@ object WaveformRepository {
         }
 
         withWaveformGenerationPermit(localGenerationSemaphore, LOCAL_GENERATION_TIMEOUT_MS) {
-                key?.let { cacheKey ->
-                    localCache.peek(cacheKey)?.let { return@withWaveformGenerationPermit it }
+            key?.let { cacheKey ->
+                localCache.peek(cacheKey)?.let { return@withWaveformGenerationPermit it }
+            }
+            if (digest != null) {
+                WaveformDiskCache.read(appContext.cacheDir, digest)?.let { cachedProfile ->
+                    val peaks = cachedProfile.toDisplayPeaks(peakCount)
+                    key?.let { localCache.put(it, peaks) }
+                    return@withWaveformGenerationPermit peaks
                 }
-                if (digest != null) {
-                    WaveformDiskCache.read(appContext.cacheDir, digest)?.let { cachedProfile ->
-                        val peaks = cachedProfile.toDisplayPeaks(peakCount)
-                        key?.let { localCache.put(it, peaks) }
-                        return@withWaveformGenerationPermit peaks
-                    }
+            }
+            val profile = LocalWaveformGenerator.generateProfile(
+                appContext,
+                audioUri,
+                durationMs,
+            ) ?: return@withWaveformGenerationPermit null
+            currentCoroutineContext().ensureActive()
+            val peaks = profile.toDisplayPeaks(peakCount)
+            key?.let { localCache.put(it, peaks) }
+            if (digest != null) {
+                persistScope.launch {
+                    WaveformDiskCache.write(appContext.cacheDir, digest, profile)
                 }
-                val profile = LocalWaveformGenerator.generateProfile(
-                    appContext,
-                    audioUri,
-                    durationMs,
-                ) ?: return@withWaveformGenerationPermit null
-                currentCoroutineContext().ensureActive()
-                val peaks = profile.toDisplayPeaks(peakCount)
-                key?.let { localCache.put(it, peaks) }
-                if (digest != null) {
-                    persistScope.launch {
-                        WaveformDiskCache.write(appContext.cacheDir, digest, profile)
-                    }
-                }
-                peaks
+            }
+            peaks
         }
     }
 
