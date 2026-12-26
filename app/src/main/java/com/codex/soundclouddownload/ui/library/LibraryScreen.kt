@@ -1727,26 +1727,24 @@ private fun LightweightTrackRow(
     }
 
     val view = LocalView.current
-    val clickModifier = remember(track, onPlay, onLongPress, view) {
-        if (onLongPress != null) {
-            Modifier.combinedClickable(
-                onClick = {
-                    SoundoHaptics.tap(view)
-                    onPlay(track)
-                },
-                onLongClick = {
-                    SoundoHaptics.longPress(view)
-                    onLongPress(track)
-                },
-            )
-        } else {
-            Modifier.clickable(
-                onClick = {
-                    SoundoHaptics.tap(view)
-                    onPlay(track)
-                },
-            )
-        }
+    val clickModifier = if (onLongPress != null) {
+        Modifier.combinedClickable(
+            onClick = {
+                SoundoHaptics.tap(view)
+                onPlay(track)
+            },
+            onLongClick = {
+                SoundoHaptics.longPress(view)
+                onLongPress(track)
+            },
+        )
+    } else {
+        Modifier.clickable(
+            onClick = {
+                SoundoHaptics.tap(view)
+                onPlay(track)
+            },
+        )
     }
 
     Row(

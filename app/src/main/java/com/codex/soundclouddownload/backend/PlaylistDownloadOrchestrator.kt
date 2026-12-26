@@ -16,6 +16,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -53,6 +55,17 @@ object PlaylistDownloadOrchestrator {
     private val skipController = PlaylistSkipController()
     private val sessionFailedRoutes = Collections.synchronizedSet(mutableSetOf<String>())
 
+    private data class PauseCancelState(val paused: Boolean = false, val cancelled: Boolean = false)
+    private data class PersistedProgressKey(
+        val sessionId: String,
+        val completed: Int,
+        val failed: Int,
+        val skipped: Int,
+        val status: String,
+    )
+
+    private val controlStateFlow = MutableStateFlow(PauseCancelState())
+    @Volatile private var lastPersistedProgress: PersistedProgressKey? = null
     @Volatile private var prefetchSessionRoute: ActiveRoute? = null
     @Volatile private var currentPrefetchGeneration: Long = 0L
     @Volatile private var sessionRoutesExhausted: Boolean = false
@@ -84,12 +97,14 @@ object PlaylistDownloadOrchestrator {
 
     fun pauseDownload() {
         isPaused = true
+        controlStateFlow.value = PauseCancelState(paused = true, cancelled = isCancelled)
         SoundCloudDownloadEngine.pauseDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_PAUSED")
     }
 
     fun resumeDownload() {
         isPaused = false
+        controlStateFlow.value = PauseCancelState(paused = false, cancelled = isCancelled)
         SoundCloudDownloadEngine.resumeDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_RESUMED")
     }
@@ -113,9 +128,15 @@ object PlaylistDownloadOrchestrator {
     fun cancelDownload() {
         isCancelled = true
         isPaused = false
+        controlStateFlow.value = PauseCancelState(paused = false, cancelled = true)
         skipController.reset()
         SoundCloudDownloadEngine.cancelDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_CANCELLED")
+    }
+
+    internal suspend fun awaitUnpausedOrCancelled() {
+        if (!isPaused || isCancelled) return
+        controlStateFlow.first { !it.paused || it.cancelled }
     }
 
     suspend fun resolveQueue(context: Context, playlistUrl: String): PlaylistQueue = withContext(Dispatchers.IO) {
@@ -289,6 +310,8 @@ object PlaylistDownloadOrchestrator {
         dao.resumePlaylistSession(sessionId, "DOWNLOADING", now)
         activeSessionId = sessionId
         isCancelled = false
+        controlStateFlow.value = PauseCancelState(paused = isPaused, cancelled = false)
+        lastPersistedProgress = null
 
         // The screen may still hold the initial queue after a previous run.
         // Recover durable states before deciding which tracks need another attempt.
@@ -332,11 +355,11 @@ object PlaylistDownloadOrchestrator {
                 repeat(TRACK_DOWNLOAD_CONCURRENCY) {
                     launch(Dispatchers.IO) {
                         while (true) {
-                            while (isPaused && !isCancelled) {
+                            if (isPaused && !isCancelled) {
                                 stateLock.withLock {
                                     persistProgress(dao, sessionId, mutableItems, "PAUSED")
                                 }
-                                delay(300)
+                                awaitUnpausedOrCancelled()
                             }
                             if (isPaused && isCancelled) isPaused = false
                             if (isCancelled) {
@@ -800,17 +823,26 @@ object PlaylistDownloadOrchestrator {
         items: List<TrackQueueItem>,
         status: String,
     ) {
-        val completed = items.count { it.downloadState == TrackQueueState.COMPLETED }
-        val failed = items.count { it.downloadState == TrackQueueState.FAILED }
-        val skipped = items.count {
-            it.downloadState == TrackQueueState.SKIPPED || it.downloadState == TrackQueueState.SKIPPED_EXISTS
+        var completed = 0
+        var failed = 0
+        var skipped = 0
+        for (item in items) {
+            when (item.downloadState) {
+                TrackQueueState.COMPLETED -> completed++
+                TrackQueueState.FAILED -> failed++
+                TrackQueueState.SKIPPED, TrackQueueState.SKIPPED_EXISTS -> skipped++
+                else -> Unit
+            }
         }
         val effectiveStatus = when {
             isCancelled -> "CANCELLED"
             isPaused && status == "DOWNLOADING" -> "PAUSED"
             else -> status
         }
+        val key = PersistedProgressKey(sessionId, completed, failed, skipped, effectiveStatus)
+        if (lastPersistedProgress == key) return
         dao.updatePlaylistSessionProgress(sessionId, completed, failed, skipped, effectiveStatus, System.currentTimeMillis())
+        lastPersistedProgress = key
     }
 
     private suspend fun markTrackSkipped(
@@ -1061,7 +1093,7 @@ object PlaylistDownloadOrchestrator {
         return DownloadRetryExecutor.execute(
             attempts = attempts,
             beforeAttempt = {
-                while (isPaused && !isCancelled) delay(300)
+                awaitUnpausedOrCancelled()
                 if (isCancelled) throw CancellationException("Playlist download cancelled")
             },
             onRetry = { attempt, delayMs, failure ->
