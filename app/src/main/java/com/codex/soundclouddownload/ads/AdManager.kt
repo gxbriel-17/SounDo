@@ -121,8 +121,8 @@ class InterstitialManager {
                 override fun onAdFailedToLoad(error: AdRequestError) {
                     loading = false
                     loadedAd = null
-                    AppLogger.w(TAG, "AD_INTERSTITIAL_FAILED reason=${error.description}")
-                    AnalyticsManager.ad("AD_INTERSTITIAL_FAILED", placement = "sc_interstitial_download", reason = error.description)
+                    AppLogger.w(TAG, "AD_INTERSTITIAL_FAILED")
+                    AnalyticsManager.ad("AD_INTERSTITIAL_FAILED", placement = "sc_interstitial_download")
                 }
             },
         )
@@ -184,8 +184,8 @@ class InterstitialManager {
         }
         val ad = loadedAd
         if (ad == null) {
-            AppLogger.w(TAG, "AD_INTERSTITIAL_FAILED reason=not_loaded")
-            AnalyticsManager.ad("AD_INTERSTITIAL_FAILED", placement = "sc_interstitial_download", reason = "not_loaded")
+            AppLogger.w(TAG, "AD_INTERSTITIAL_FAILED")
+            AnalyticsManager.ad("AD_INTERSTITIAL_FAILED", placement = "sc_interstitial_download")
             load(activity.applicationContext)
             return
         }
@@ -222,8 +222,8 @@ class InterstitialManager {
                     }
 
                     override fun onAdFailedToShow(error: com.yandex.mobile.ads.common.AdError) {
-                        AppLogger.w(TAG, "AD_INTERSTITIAL_FAILED reason=${error.description}")
-                        AnalyticsManager.ad("AD_INTERSTITIAL_FAILED", placement = "sc_interstitial_download", reason = error.description)
+                        AppLogger.w(TAG, "AD_INTERSTITIAL_FAILED")
+                        AnalyticsManager.ad("AD_INTERSTITIAL_FAILED", placement = "sc_interstitial_download")
                         resumeOnce()
                     }
 
@@ -243,8 +243,8 @@ class InterstitialManager {
                 load(activity.applicationContext)
             }
             runCatching { ad.show(activity) }.onFailure {
-                AppLogger.w(TAG, "AD_INTERSTITIAL_FAILED reason=${it.message}")
-                AnalyticsManager.ad("AD_INTERSTITIAL_FAILED", placement = "sc_interstitial_download", reason = it.message)
+                AppLogger.w(TAG, "AD_INTERSTITIAL_FAILED")
+                AnalyticsManager.ad("AD_INTERSTITIAL_FAILED", placement = "sc_interstitial_download")
                 resumeOnce()
             }
         }

@@ -42,7 +42,8 @@ object AnalyticsManager {
             sink.report(name, attributes)
             AppLogger.i(TAG, "ANALYTICS_EVENT name=$name")
         }.onFailure {
-            AppLogger.w(TAG, "ANALYTICS_EVENT_FAILED name=$name reason=${it.message}")
+            // Exception messages can contain URLs, filenames, or provider payloads.
+            AppLogger.w(TAG, "ANALYTICS_EVENT_FAILED name=$name")
         }
     }
 
@@ -50,12 +51,11 @@ object AnalyticsManager {
         event("screen_open", mapOf("screen" to name))
     }
 
-    fun ad(name: String, placement: String? = null, reason: String? = null) {
+    fun ad(name: String, placement: String? = null) {
         event(
             name,
             buildMap {
                 placement?.let { put("placement", it) }
-                reason?.let { put("reason", it.take(80)) }
             },
         )
     }
@@ -77,23 +77,17 @@ object AnalyticsManager {
         )
     }
 
-    fun review(stage: String, reason: String? = null) {
+    fun review(stage: String) {
         event(
             "rustore_review",
-            buildMap {
-                put("stage", stage)
-                reason?.takeIf { it.isNotBlank() }?.let { put("reason", it.take(80)) }
-            },
+            mapOf("stage" to stage),
         )
     }
 
-    fun error(name: String, reason: String?, extra: Map<String, Any> = emptyMap()) {
+    fun error(name: String, extra: Map<String, Any> = emptyMap()) {
         event(
             name,
-            buildMap {
-                putAll(extra)
-                reason?.takeIf { it.isNotBlank() }?.let { put("reason", it.take(80)) }
-            },
+            extra,
         )
     }
 
