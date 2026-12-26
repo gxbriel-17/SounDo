@@ -121,8 +121,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelAndJoin
-import com.gxbriel.soundo.ui.components.PlayerDragEvent
 import com.gxbriel.soundo.ui.components.PlayerSettleGeneration
+import com.gxbriel.soundo.ui.components.PlayerMorphOffset
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -235,7 +235,7 @@ internal fun UnifiedPlayerHost(
         val collapsedTopPx = (fullHeightPx - bottomChromeHeightPx - collapsedHeightPx)
             .coerceAtLeast(0f)
         val expandedTopPx = 0f
-        val offsetY = remember { Animatable(collapsedTopPx) }
+        val offsetY = remember { PlayerMorphOffset(collapsedTopPx) }
         val horizontalPaddingMaxPx = with(density) { SoundoSpacing.l.toPx() }
         val scope = rememberCoroutineScope()
         val latestPresentation by rememberUpdatedState(presentationState)
@@ -247,34 +247,23 @@ internal fun UnifiedPlayerHost(
 
         val draggableState = rememberDraggableState { delta ->
             if (!delta.isFinite() || delta == 0f) return@rememberDraggableState
+            isDragging = true
+            offsetY.drag(delta, expandedTopPx, collapsedTopPx)
             settleJob?.cancel()
             settleJob = null
-            isDragging = true
-            val next = offsetY.value + delta
-            val clamped = if (next < expandedTopPx) {
-                expandedTopPx + (next - expandedTopPx) * 0.25f
-            } else {
-                next.coerceAtMost(collapsedTopPx)
-            }
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                offsetY.snapTo(clamped)
-            }
         }
 
         LaunchedEffect(presentationState) {
             if (isDragging) return@LaunchedEffect
             val target = if (presentationState == PlayerPresentationState.EXPANDED) expandedTopPx else collapsedTopPx
             if (offsetY.targetValue != target) {
-                offsetY.animateTo(
-                    targetValue = target,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
-                )
+                offsetY.settle(target)
             }
         }
 
         LaunchedEffect(collapsedTopPx) {
             if (presentationState == PlayerPresentationState.COLLAPSED && !isDragging && !offsetY.isRunning) {
-                offsetY.snapTo(collapsedTopPx)
+                offsetY.snap(collapsedTopPx)
             }
         }
 
@@ -358,6 +347,7 @@ internal fun UnifiedPlayerHost(
                         settleJob?.cancel()
                         settleJob = null
                         isDragging = true
+                        offsetY.cancelAnimation()
                     },
                     onDragStopped = { velocity ->
                         val safeVelocity = if (velocity.isFinite()) velocity else 0f
@@ -376,11 +366,7 @@ internal fun UnifiedPlayerHost(
                         settleJob?.cancel()
                         settleJob = scope.launch {
                             try {
-                                offsetY.animateTo(
-                                    targetValue = if (expand) expandedTopPx else collapsedTopPx,
-                                    initialVelocity = safeVelocity,
-                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                                )
+                                offsetY.settle(if (expand) expandedTopPx else collapsedTopPx, safeVelocity)
                             } finally {
                                 if (settleGeneration.isCurrent(generation)) isDragging = false
                             }

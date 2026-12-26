@@ -1,18 +1,34 @@
 package com.gxbriel.soundo.ui
 
-import com.gxbriel.soundo.ui.components.PlayerDragEvent
-import com.gxbriel.soundo.ui.components.PlayerDragEvents
 import com.gxbriel.soundo.ui.components.PlayerSettleGeneration
+import com.gxbriel.soundo.ui.components.PlayerMorphOffset
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.Assert.assertEquals
 
-class PlayerDragEventsTest {
+class PlayerMorphOffsetTest {
+    @Test fun dragOffsetChangesImmediatelyAndKeepsReversal() {
+        val offset = PlayerMorphOffset(500f)
+        offset.drag(-8f, 0f, 500f)
+        assertEquals(492f, offset.value, 0f)
+        offset.drag(-12f, 0f, 500f)
+        offset.drag(5f, 0f, 500f)
+        assertEquals(485f, offset.value, 0f)
+    }
+
+    @Test fun dragOffsetPreservesOverdragResistanceAndAnchors() {
+        val offset = PlayerMorphOffset(10f)
+        offset.drag(-50f, 0f, 500f)
+        assertEquals(-10f, offset.value, 0f)
+        offset.drag(1000f, 0f, 500f)
+        assertEquals(500f, offset.value, 0f)
+    }
+
     @Test fun interruptedSettleCannotClearNewDrag() = runBlocking {
         val generations = PlayerSettleGeneration()
         val old = generations.next()
@@ -29,42 +45,4 @@ class PlayerDragEventsTest {
         assertFalse(generations.isCurrent(old))
     }
 
-    @Test fun preservesStopBetweenCoalescedDeltas() = runBlocking {
-        val events = PlayerDragEvents()
-        events.delta(-10f)
-        events.delta(-20f)
-        events.stop(-500f)
-        events.delta(4f)
-        events.delta(6f)
-        events.stop(100f)
-        assertEquals(
-            listOf(PlayerDragEvent.Delta(-30f), PlayerDragEvent.Stop(-500f),
-                PlayerDragEvent.Delta(10f), PlayerDragEvent.Stop(100f)),
-            events.receive(),
-        )
-    }
-
-    @Test fun ignoresZeroAndNonFiniteDeltasAndSanitizesVelocity() = runBlocking {
-        val events = PlayerDragEvents()
-        events.delta(0f)
-        events.delta(Float.NaN)
-        events.delta(Float.POSITIVE_INFINITY)
-        events.delta(-12f)
-        events.stop(Float.NaN)
-        assertEquals(
-            listOf(PlayerDragEvent.Delta(-12f), PlayerDragEvent.Stop(0f)),
-            events.receive(),
-        )
-    }
-
-    @Test fun coalescesMixedSignDeltasWithoutDroppingDisplacement() = runBlocking {
-        val events = PlayerDragEvents()
-        events.delta(-15f)
-        events.delta(5f)
-        events.delta(-2.5f)
-        assertEquals(
-            listOf(PlayerDragEvent.Delta(-12.5f)),
-            events.receive(),
-        )
-    }
 }
