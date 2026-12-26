@@ -359,6 +359,9 @@ interface LibraryDao {
     @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId")
     fun observePlaylistTracks(playlistId: String): Flow<List<PlaylistTrackEntity>>
 
+    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :playlistId")
+    fun observePlaylistTrackIds(playlistId: String): Flow<List<String>>
+
     @Query(
         """
         SELECT tracks.* FROM tracks
