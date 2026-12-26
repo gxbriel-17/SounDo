@@ -171,75 +171,6 @@ private fun isSoundCloudUrl(input: String): Boolean {
     return SoundCloudProvider.isSoundCloudUrl(input)
 }
 
-internal object DownloadScreenState {
-    val scope = MainScope()
-
-    var input by mutableStateOf("")
-    var metadata by mutableStateOf<SoundCloudMetadata?>(null)
-    var playlistQueue by mutableStateOf<PlaylistQueue?>(null)
-    var requestedSessionId by mutableStateOf<String?>(null)
-    var playlistItems by mutableStateOf<List<TrackQueueItem>>(emptyList())
-    var searchResults by mutableStateOf<List<TrackSearchResult>>(emptyList())
-    var providerOutcomes by mutableStateOf<Map<SearchSource, ProviderSearchOutcome>>(emptyMap())
-    var selectedFormat by mutableIntStateOf(0)
-    val progress = MutableStateFlow(DownloadProgress())
-    var isResolving by mutableStateOf(false)
-    var isDownloading by mutableStateOf(false)
-    var isPaused by mutableStateOf(false)
-    var downloadedResult by mutableStateOf<DownloadResult?>(null)
-    var error by mutableStateOf<String?>(null)
-    var quickQueueIds by mutableStateOf(setOf<String>())
-    var activeSingleDownloadKeys by mutableStateOf(setOf<String>())
-    var completedSingleDownloads by mutableStateOf<Map<String, DownloadResult>>(emptyMap())
-    var pendingSharedUrl by mutableStateOf<String?>(null)
-    var resolveJob: kotlinx.coroutines.Job? = null
-    var hasSubmittedSearch by mutableStateOf(false)
-
-    fun singleDownloadKeys(trackId: String?, vararg urls: String?): Set<String> = buildSet {
-        addAll(SingleDownloadIdentity.keys(trackId, *urls))
-    }
-
-    fun isSingleDownloadActive(keys: Set<String>): Boolean =
-        SingleDownloadIdentity.intersects(activeSingleDownloadKeys, keys)
-
-    fun completedSingleDownload(keys: Set<String>): DownloadResult? =
-        keys.firstNotNullOfOrNull(completedSingleDownloads::get)
-
-    fun beginSingleDownload(keys: Set<String>): Boolean {
-        if (isDownloading || keys.isEmpty()) return false
-        activeSingleDownloadKeys = keys
-        isDownloading = true
-        progress.value = DownloadProgress(
-            trackId = keys.firstOrNull { it.startsWith("id:") }?.removePrefix("id:"),
-            phase = DownloadPhase.PREPARING,
-        )
-        return true
-    }
-
-    fun addActiveSingleDownloadKeys(keys: Set<String>) {
-        activeSingleDownloadKeys = activeSingleDownloadKeys + keys
-    }
-
-    fun rememberCompletedSingleDownload(keys: Set<String>, result: DownloadResult) {
-        completedSingleDownloads = CompletedSingleDownloadCache.remember(completedSingleDownloads, keys, result)
-    }
-
-    fun forgetDeletedTrack(trackUri: String) {
-        completedSingleDownloads = CompletedSingleDownloadCache.withoutIdentity(completedSingleDownloads, trackUri) { it.uri.toString() }
-    }
-
-    fun clearCompletedSingleDownloads() {
-        completedSingleDownloads = emptyMap()
-    }
-
-    fun quickDownloadKeys(result: TrackSearchResult): Set<String> =
-        SingleDownloadIdentity.keys(result.id, result.canonicalUrl)
-
-    fun finishSingleDownload() {
-        activeSingleDownloadKeys = emptySet()
-        isDownloading = false
-    }
-}
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -258,22 +189,22 @@ internal fun DownloadScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val view = LocalView.current
-    val scope = DownloadScreenState.scope
-    var input by DownloadScreenState::input
-    var metadata by DownloadScreenState::metadata
-    var playlistQueue by DownloadScreenState::playlistQueue
-    var playlistItems by DownloadScreenState::playlistItems
-    var searchResults by DownloadScreenState::searchResults
-    var providerOutcomes by DownloadScreenState::providerOutcomes
-    var selectedFormat by DownloadScreenState::selectedFormat
-    val progressFlow = remember { DownloadScreenState.progress }
+    val scope = DownloadWorkScope.scope
+    var input by DownloadSearchState::input
+    var metadata by SingleDownloadState::metadata
+    var playlistQueue by PlaylistScreenState::playlistQueue
+    var playlistItems by PlaylistScreenState::playlistItems
+    var searchResults by DownloadSearchState::searchResults
+    var providerOutcomes by DownloadSearchState::providerOutcomes
+    var selectedFormat by SingleDownloadState::selectedFormat
+    val progressFlow = remember { SingleDownloadState.progress }
     val progressState = progressFlow.collectAsTabActiveState(DownloadProgress())
-    var isResolving by DownloadScreenState::isResolving
-    var isDownloading by DownloadScreenState::isDownloading
-    var isPaused by DownloadScreenState::isPaused
-    var downloadedResult by DownloadScreenState::downloadedResult
-    var error by DownloadScreenState::error
-    var quickQueueIds by DownloadScreenState::quickQueueIds
+    var isResolving by DownloadSearchState::isResolving
+    var isDownloading by SingleDownloadState::isDownloading
+    var isPaused by SingleDownloadState::isPaused
+    var downloadedResult by SingleDownloadState::downloadedResult
+    var error by DownloadUiState::error
+    var quickQueueIds by SingleDownloadState::quickQueueIds
     val favoritesFlow = remember(context) { LibraryRepository.observeFavoriteTrackIds(context) }
     val dismissedTipFlow = remember(context) { SettingsRepository.dismissedNetworkTip(context) }
     val dismissedTipProfileFlow = remember(context) { SettingsRepository.dismissedNetworkTipProfileId(context) }
@@ -314,7 +245,7 @@ internal fun DownloadScreen(
         when (action.type) {
             PermissionDownloadActionType.PLAYLIST,
             PermissionDownloadActionType.RETRY_PLAYLIST -> {
-                val queue = DownloadScreenState.playlistQueue?.takeIf { it.sourceUrl == action.url }
+                val queue = PlaylistScreenState.playlistQueue?.takeIf { it.sourceUrl == action.url }
                     ?: PlaylistDownloadOrchestrator.loadSession(context, action.url)?.queue
                     ?: PlaylistDownloadOrchestrator.resolveQueue(context, action.url)
                 playlistQueue = queue
@@ -328,7 +259,7 @@ internal fun DownloadScreen(
                         context = context,
                         queue = queue,
                         onQueueUpdate = { playlistItems = it },
-                        onProgress = { DownloadScreenState.progress.value = it },
+                        onProgress = { SingleDownloadState.progress.value = it },
                         onPrefetchMetadata = { generation, url, metadata ->
                             if (playlistQueue?.prefetchGeneration == generation) {
                                 playlistItems = PlaylistQueueStateUpdates.withPrefetchedMetadata(playlistItems, url, metadata)
@@ -346,8 +277,8 @@ internal fun DownloadScreen(
             }
             PermissionDownloadActionType.QUICK_TRACK,
             PermissionDownloadActionType.TRACK_CARD -> {
-                val initialKeys = DownloadScreenState.singleDownloadKeys(action.sourceId ?: action.url, action.url)
-                if (!DownloadScreenState.beginSingleDownload(initialKeys)) return
+                val initialKeys = SingleDownloadState.singleDownloadKeys(action.sourceId ?: action.url, action.url)
+                if (!SingleDownloadState.beginSingleDownload(initialKeys)) return
                 val isQuick = action.type == PermissionDownloadActionType.QUICK_TRACK
                 if (isQuick) quickQueueIds = quickQueueIds + initialKeys
                 error = null
@@ -361,8 +292,8 @@ internal fun DownloadScreen(
                         ZvykiProvider.isZvykiUrl(action.url) -> ZvykiProvider.fetchMetadata(context, action.url)
                         else -> SoundCloudProvider.fetchMetadata(context, action.url)
                     }
-                    val keys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
-                    DownloadScreenState.addActiveSingleDownloadKeys(keys)
+                    val keys = SingleDownloadState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
+                    SingleDownloadState.addActiveSingleDownloadKeys(keys)
                     val duplicate = LibraryRepository.findDownloadedResult(context, meta)
                     if (duplicate == null) activity?.let { AdManager.interstitial.showBeforeSingleDownloadIfNeeded(it) }
                     val result = duplicate ?: SoundCloudDownloadEngine.executeDownload(
@@ -371,9 +302,9 @@ internal fun DownloadScreen(
                         options = DownloadRequestOptions(
                             audioFormatId = action.formatKey,
                         ),
-                        onProgress = { update -> DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id) },
+                        onProgress = { update -> SingleDownloadState.progress.value = update.copy(trackId = update.trackId ?: meta.id) },
                     )
-                    DownloadScreenState.rememberCompletedSingleDownload(initialKeys + keys, result)
+                    SingleDownloadState.rememberCompletedSingleDownload(initialKeys + keys, result)
                     if (metadata?.id == meta.id) downloadedResult = result
                     LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                     if (duplicate == null) {
@@ -388,7 +319,7 @@ internal fun DownloadScreen(
                     } else throw failure
                 } finally {
                     if (isQuick) quickQueueIds = quickQueueIds - initialKeys
-                    DownloadScreenState.finishSingleDownload()
+                    SingleDownloadState.finishSingleDownload()
                 }
             }
         }
@@ -436,7 +367,7 @@ internal fun DownloadScreen(
                 if (!requireDownloadPermission(action)) return@launch
                 playlistQueue = restored.queue
                 playlistItems = restored.queue.items
-                DownloadScreenState.hasSubmittedSearch = true
+                DownloadSearchState.hasSubmittedSearch = true
                 showUnfinishedDownloads = false
                 replayPendingDownload(action)
             } finally {
@@ -454,21 +385,21 @@ internal fun DownloadScreen(
             title = { Text(stringResource(R.string.cancel_download)) },
             confirmButton = { TextButton(onClick = {
                 cancelSessionId = null
-                if (!DownloadScreenState.isDownloading &&
-                    (DownloadScreenState.playlistQueue?.sourceUrl ?: DownloadScreenState.playlistQueue?.title) == id
+                if (!SingleDownloadState.isDownloading &&
+                    (PlaylistScreenState.playlistQueue?.sourceUrl ?: PlaylistScreenState.playlistQueue?.title) == id
                 ) {
-                    DownloadScreenState.playlistQueue = null
-                    DownloadScreenState.playlistItems = emptyList()
-                    DownloadScreenState.hasSubmittedSearch = false
+                    PlaylistScreenState.playlistQueue = null
+                    PlaylistScreenState.playlistItems = emptyList()
+                    DownloadSearchState.hasSubmittedSearch = false
                 }
                 scope.launch { PlaylistDownloadOrchestrator.cancelSession(context, id) }
             }) { Text(stringResource(R.string.cancel_download)) } },
             dismissButton = { TextButton(onClick = { cancelSessionId = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-    LaunchedEffect(DownloadScreenState.requestedSessionId) {
-        val id = DownloadScreenState.requestedSessionId ?: return@LaunchedEffect
-        DownloadScreenState.requestedSessionId = null
+    LaunchedEffect(PlaylistScreenState.requestedSessionId) {
+        val id = PlaylistScreenState.requestedSessionId ?: return@LaunchedEffect
+        PlaylistScreenState.requestedSessionId = null
         continueSession(id)
     }
 
@@ -489,8 +420,8 @@ internal fun DownloadScreen(
         keyboardController?.hide()
         focusManager.clearFocus(force = true)
         if (input.isBlank() || isDownloading) return
-        DownloadScreenState.hasSubmittedSearch = true
-        DownloadScreenState.resolveJob?.cancel()
+        DownloadSearchState.hasSubmittedSearch = true
+        DownloadSearchState.resolveJob?.cancel()
         val job = scope.launch {
             isResolving = true
             error = null
@@ -532,7 +463,7 @@ internal fun DownloadScreen(
                         wave2PerProviderLimit = 10,
                         totalLimit = 15,
                     ) { state ->
-                        if (DownloadScreenState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
+                        if (DownloadSearchState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
                             providerOutcomes = state.providerOutcomes
                             if (state.results.isNotEmpty()) {
                                 searchResults = state.results
@@ -572,24 +503,24 @@ internal fun DownloadScreen(
                 SoundoHaptics.error(view)
                 AppLogger.e("UI", "Resolve failed: ${t.message}", t)
             } finally {
-                if (DownloadScreenState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
+                if (DownloadSearchState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
                     isResolving = false
                 }
             }
         }
-        DownloadScreenState.resolveJob = job
+        DownloadSearchState.resolveJob = job
     }
 
-    LaunchedEffect(DownloadScreenState.pendingSharedUrl) {
-        val sharedUrl = DownloadScreenState.pendingSharedUrl ?: return@LaunchedEffect
+    LaunchedEffect(DownloadUiState.pendingSharedUrl) {
+        val sharedUrl = DownloadUiState.pendingSharedUrl ?: return@LaunchedEffect
         input = sharedUrl
-        DownloadScreenState.pendingSharedUrl = null
+        DownloadUiState.pendingSharedUrl = null
         resolveInput()
     }
 
     val currentTrackFlow = remember { PlayerRepository.currentTrackState }
     val currentTrackState by currentTrackFlow.collectAsTabActiveState(CurrentTrackState())
-    val isSearchActive = DownloadScreenState.hasSubmittedSearch ||
+    val isSearchActive = DownloadSearchState.hasSubmittedSearch ||
         isResolving ||
         searchResults.isNotEmpty() ||
         metadata != null ||
@@ -598,8 +529,8 @@ internal fun DownloadScreen(
     var playlistExpanded by remember(playlistQueue?.sourceUrl) { mutableStateOf(false) }
 
     val resetSearchToIdle: () -> Unit = {
-        DownloadScreenState.resolveJob?.cancel()
-        DownloadScreenState.hasSubmittedSearch = false
+        DownloadSearchState.resolveJob?.cancel()
+        DownloadSearchState.hasSubmittedSearch = false
         isResolving = false
         error = null
         metadata = null
@@ -963,14 +894,14 @@ internal fun DownloadScreen(
                 var selectedOptionIndex by remember(result.id, options.size) { mutableIntStateOf(0) }
                 val activeOption = options.getOrElse(selectedOptionIndex) { result.primarySourceOption() }
                 val activeResult = result.withSelectedSource(activeOption)
-                val quickKeys = DownloadScreenState.quickDownloadKeys(activeResult)
+                val quickKeys = SingleDownloadState.quickDownloadKeys(activeResult)
                 SearchResultItem(
                     result = activeResult,
                     sourceOptions = options,
                     selectedOptionIndex = selectedOptionIndex,
                     onSelectSourceOption = { idx -> selectedOptionIndex = idx },
                     isDownloading = quickKeys.any(quickQueueIds::contains),
-                    isDownloaded = DownloadScreenState.completedSingleDownload(quickKeys) != null,
+                    isDownloaded = SingleDownloadState.completedSingleDownload(quickKeys) != null,
                     onClick = {
                         scope.launch {
                             isResolving = true
@@ -980,8 +911,8 @@ internal fun DownloadScreen(
                             try {
                                 val meta = ProviderSearchSupport.fetchMetadataForSearchResult(context, activeResult)
                                 metadata = meta
-                                downloadedResult = DownloadScreenState.completedSingleDownload(
-                                    DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl),
+                                downloadedResult = SingleDownloadState.completedSingleDownload(
+                                    SingleDownloadState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl),
                                 )
                             } catch (t: Throwable) {
                                 if (t is kotlinx.coroutines.CancellationException) throw t
@@ -994,7 +925,7 @@ internal fun DownloadScreen(
                         }
                     },
                     onDownloadClick = {
-                        if (quickKeys.any(quickQueueIds::contains) || DownloadScreenState.completedSingleDownload(quickKeys) != null || isDownloading) return@SearchResultItem
+                        if (quickKeys.any(quickQueueIds::contains) || SingleDownloadState.completedSingleDownload(quickKeys) != null || isDownloading) return@SearchResultItem
                         scope.launch {
                             if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
                                     type = PermissionDownloadActionType.QUICK_TRACK,
@@ -1003,8 +934,8 @@ internal fun DownloadScreen(
                                     searchResult = activeResult.copy(alternativeSources = emptyList()),
                                 ))) return@launch
                             requestDownloadNotificationPermission()
-                            val initialKeys = DownloadScreenState.singleDownloadKeys(activeResult.id, activeResult.canonicalUrl)
-                            if (!DownloadScreenState.beginSingleDownload(initialKeys)) {
+                            val initialKeys = SingleDownloadState.singleDownloadKeys(activeResult.id, activeResult.canonicalUrl)
+                            if (!SingleDownloadState.beginSingleDownload(initialKeys)) {
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_active), android.widget.Toast.LENGTH_SHORT).show()
                                 return@launch
                             }
@@ -1012,14 +943,14 @@ internal fun DownloadScreen(
                             quickQueueIds = quickQueueIds + quickKeys
                             try {
                                 val meta = ProviderSearchSupport.fetchMetadataForSearchResult(context, activeResult)
-                                val downloadKeys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
-                                DownloadScreenState.addActiveSingleDownloadKeys(downloadKeys)
+                                val downloadKeys = SingleDownloadState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
+                                SingleDownloadState.addActiveSingleDownloadKeys(downloadKeys)
                                 if (metadata?.id == meta.id) {
                                     downloadedResult = null
                                 }
                                 val duplicate = LibraryRepository.findDownloadedResult(context, meta)
                                 if (duplicate != null) {
-                                    DownloadScreenState.rememberCompletedSingleDownload(initialKeys + downloadKeys, duplicate)
+                                    SingleDownloadState.rememberCompletedSingleDownload(initialKeys + downloadKeys, duplicate)
                                     if (metadata?.id == meta.id) downloadedResult = duplicate
                                     LibraryRepository.rememberSavedAudioAsync(context, duplicate, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                                     android.widget.Toast.makeText(context, context.getString(R.string.download_already_saved, duplicate.displayName), android.widget.Toast.LENGTH_SHORT).show()
@@ -1031,10 +962,10 @@ internal fun DownloadScreen(
                                     metadata = meta,
                                     options = DownloadRequestOptions(audioFormatId = null),
                                     onProgress = { update ->
-                                        DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id)
+                                        SingleDownloadState.progress.value = update.copy(trackId = update.trackId ?: meta.id)
                                     },
                                 )
-                                DownloadScreenState.rememberCompletedSingleDownload(initialKeys + downloadKeys, res)
+                                SingleDownloadState.rememberCompletedSingleDownload(initialKeys + downloadKeys, res)
                                 if (metadata?.id == meta.id) downloadedResult = res
                                 LibraryRepository.rememberSavedAudioAsync(context, res, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
@@ -1048,7 +979,7 @@ internal fun DownloadScreen(
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_failed_detail, t.userMessage(context)), android.widget.Toast.LENGTH_SHORT).show()
                             } finally {
                                 quickQueueIds = quickQueueIds - quickKeys
-                                DownloadScreenState.finishSingleDownload()
+                                SingleDownloadState.finishSingleDownload()
                             }
                         }
                     },
@@ -1085,7 +1016,7 @@ internal fun DownloadScreen(
                                     context = context,
                                     queue = queue,
                                     onQueueUpdate = { playlistItems = it },
-                                    onProgress = { DownloadScreenState.progress.value = it },
+                                    onProgress = { SingleDownloadState.progress.value = it },
                                     onPrefetchMetadata = { generation, url, metadata ->
                                         if (playlistQueue?.prefetchGeneration == generation) {
                                             playlistItems = PlaylistQueueStateUpdates.withPrefetchedMetadata(playlistItems, url, metadata)
@@ -1139,7 +1070,7 @@ internal fun DownloadScreen(
                                     context = context,
                                     queue = queue,
                                     onQueueUpdate = { playlistItems = it },
-                                    onProgress = { DownloadScreenState.progress.value = it },
+                                    onProgress = { SingleDownloadState.progress.value = it },
                                     onPrefetchMetadata = { generation, url, metadata ->
                                         if (playlistQueue?.prefetchGeneration == generation) {
                                             playlistItems = PlaylistQueueStateUpdates.withPrefetchedMetadata(playlistItems, url, metadata)
@@ -1177,8 +1108,8 @@ internal fun DownloadScreen(
         }
         metadata?.let { meta ->
             item {
-                val metadataDownloadKeys = DownloadScreenState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
-                val isThisMetadataDownloading = isDownloading && DownloadScreenState.isSingleDownloadActive(metadataDownloadKeys)
+                val metadataDownloadKeys = SingleDownloadState.singleDownloadKeys(meta.id, meta.originalUrl, meta.normalizedUrl, meta.webpageUrl)
+                val isThisMetadataDownloading = isDownloading && SingleDownloadState.isSingleDownloadActive(metadataDownloadKeys)
                 val isCardFavorite = downloadedResult != null && (favoriteIds.contains(downloadedResult?.trackId ?: meta.id))
                 SoundoTrackResultCard(
                     metadata = meta,
@@ -1199,7 +1130,7 @@ internal fun DownloadScreen(
                                     formatKey = selectedOption?.formatExpression ?: selectedOption?.id,
                                 ))) return@launch
                             requestDownloadNotificationPermission()
-                            if (!DownloadScreenState.beginSingleDownload(metadataDownloadKeys)) {
+                            if (!SingleDownloadState.beginSingleDownload(metadataDownloadKeys)) {
                                 android.widget.Toast.makeText(context, context.getString(R.string.download_active), android.widget.Toast.LENGTH_SHORT).show()
                                 return@launch
                             }
@@ -1208,7 +1139,7 @@ internal fun DownloadScreen(
                                 val duplicate = LibraryRepository.findDownloadedResult(context, meta)
                                 if (duplicate != null) {
                                     downloadedResult = duplicate
-                                    DownloadScreenState.rememberCompletedSingleDownload(metadataDownloadKeys, duplicate)
+                                    SingleDownloadState.rememberCompletedSingleDownload(metadataDownloadKeys, duplicate)
                                     SoundoHaptics.success(view)
                                     LibraryRepository.rememberSavedAudioAsync(context, duplicate, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                                     return@launch
@@ -1219,11 +1150,11 @@ internal fun DownloadScreen(
                                     metadata = meta,
                                     options = DownloadRequestOptions(audioFormatId = selectedOption?.formatExpression ?: selectedOption?.id),
                                     onProgress = { update ->
-                                        DownloadScreenState.progress.value = update.copy(trackId = update.trackId ?: meta.id)
+                                        SingleDownloadState.progress.value = update.copy(trackId = update.trackId ?: meta.id)
                                     },
                                 )
                                 downloadedResult = result
-                                DownloadScreenState.rememberCompletedSingleDownload(metadataDownloadKeys, result)
+                                SingleDownloadState.rememberCompletedSingleDownload(metadataDownloadKeys, result)
                                 SoundoHaptics.success(view)
                                 LibraryRepository.rememberSavedAudioAsync(context, result, meta.thumbnailUrl, meta.webpageUrl ?: meta.normalizedUrl)
                                 AdManager.interstitial.noteSuccessfulSingleDownload(context)
@@ -1234,7 +1165,7 @@ internal fun DownloadScreen(
                                 if (t !is kotlinx.coroutines.CancellationException) SoundoHaptics.error(view)
                                 AppLogger.e("UI", "Download failed: ${t.message}", t)
                             } finally {
-                                DownloadScreenState.finishSingleDownload()
+                                SingleDownloadState.finishSingleDownload()
                             }
                         }
                     },

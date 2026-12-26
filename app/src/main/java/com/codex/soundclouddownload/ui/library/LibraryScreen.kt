@@ -252,13 +252,7 @@ internal fun LibraryScreen(
             title = { Text(stringResource(R.string.cancel_download)) },
             confirmButton = { TextButton(onClick = {
                 cancelSessionId = null
-                if (!DownloadScreenState.isDownloading &&
-                    (DownloadScreenState.playlistQueue?.sourceUrl ?: DownloadScreenState.playlistQueue?.title) == id
-                ) {
-                    DownloadScreenState.playlistQueue = null
-                    DownloadScreenState.playlistItems = emptyList()
-                    DownloadScreenState.hasSubmittedSearch = false
-                }
+                PlaylistScreenState.closePreviewIfIdle(id)
                 scope.launch { PlaylistDownloadOrchestrator.cancelSession(context, id) }
             }) { Text(stringResource(R.string.cancel_download)) } },
             dismissButton = { TextButton(onClick = { cancelSessionId = null }) { Text(stringResource(R.string.cancel)) } },
@@ -614,7 +608,7 @@ internal fun LibraryScreen(
                         scope.launch {
                             ids.forEach { id ->
                                 LibraryRepository.deleteDownloadedTrack(context, id)?.let { uri ->
-                                    DownloadScreenState.forgetDeletedTrack(uri.toString())
+                                    SingleDownloadState.forgetDeletedTrack(uri.toString())
                                     PlayerRepository.forgetUnavailableTrack(uri)
                                 }
                             }
@@ -780,7 +774,7 @@ internal fun LibraryScreen(
                             trackToDelete = null
                             scope.launch {
                                 LibraryRepository.deleteDownloadedTrack(context, toDelete.id)?.let { uri ->
-                                    DownloadScreenState.forgetDeletedTrack(uri.toString())
+                                    SingleDownloadState.forgetDeletedTrack(uri.toString())
                                     PlayerRepository.forgetUnavailableTrack(uri)
                                 }
                             }
@@ -1679,7 +1673,7 @@ internal fun LibraryScreen(
                         trackToDelete = null
                         scope.launch {
                             LibraryRepository.deleteDownloadedTrack(context, toDelete.id)?.let { uri ->
-                                DownloadScreenState.forgetDeletedTrack(uri.toString())
+                                SingleDownloadState.forgetDeletedTrack(uri.toString())
                                 PlayerRepository.forgetUnavailableTrack(uri)
                             }
                         }
