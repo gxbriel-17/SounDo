@@ -786,11 +786,7 @@ private fun ExpandedPlayerContent(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             SoundoSystemBars()
-            val sleepTimerState by remember {
-                PlayerRepository.hostState
-                    .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
-                    .distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = null to false)
+            val sleepTimerState by PlayerRepository.sleepTimerProgress.collectAsStateWithLifecycle()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -938,11 +934,7 @@ private fun ExpandedPlayerContent(
     if (showSleepTimerSheet) {
         ModalBottomSheet(onDismissRequest = { showSleepTimerSheet = false }) {
             SoundoSystemBars()
-            val sleepTimerState by remember {
-                PlayerRepository.hostState
-                    .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
-                    .distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = null to false)
+            val sleepTimerState by PlayerRepository.sleepTimerProgress.collectAsStateWithLifecycle()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1034,11 +1026,7 @@ private fun ExpandedPlayerContent(
     if (showSpeedSheet) {
         ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
             SoundoSystemBars()
-            val sleepTimerState by remember {
-                PlayerRepository.hostState
-                    .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
-                    .distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = null to false)
+            val sleepTimerState by PlayerRepository.sleepTimerProgress.collectAsStateWithLifecycle()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

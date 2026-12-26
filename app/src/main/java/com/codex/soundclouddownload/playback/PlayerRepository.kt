@@ -68,6 +68,8 @@ object PlayerRepository {
     private var persistenceWorker: Job? = null
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+    private val _sleepTimerProgress = MutableStateFlow<Pair<Int?, Boolean>>(null to false)
+    val sleepTimerProgress: StateFlow<Pair<Int?, Boolean>> = _sleepTimerProgress.asStateFlow()
 
     /**
      * Progress-isolated state for UnifiedPlayerHost: omits frequent [positionMs] ticks
@@ -568,11 +570,13 @@ object PlayerRepository {
             AppLogger.i(TAG, "PLAYER_SLEEP_TIMER_START minutes=$minutes")
             var totalSeconds = minutes * 60
             while (totalSeconds > 0) {
-                _state.value = _state.value.copy(
-                    sleepTimerMinutes = minutes,
-                    sleepTimerRemainingSeconds = totalSeconds,
-                    sleepTimerEndOfTrack = false,
-                )
+                if (totalSeconds == minutes * 60) {
+                    _state.value = _state.value.copy(
+                        sleepTimerMinutes = minutes,
+                        sleepTimerEndOfTrack = false,
+                    )
+                }
+                _sleepTimerProgress.value = totalSeconds to false
                 if (totalSeconds <= 15) {
                     val volume = (totalSeconds / 15f).coerceIn(0f, 1f)
                     controller?.volume = volume
@@ -582,9 +586,9 @@ object PlayerRepository {
             }
             _state.value = _state.value.copy(
                 sleepTimerMinutes = null,
-                sleepTimerRemainingSeconds = null,
                 sleepTimerEndOfTrack = false,
             )
+            _sleepTimerProgress.value = null to false
             controller?.let { player ->
                 player.pause()
                 player.volume = 1f
@@ -597,10 +601,10 @@ object PlayerRepository {
     fun setSleepTimerEndOfTrack() {
         cancelSleepTimer()
         sleepTimerEndOfTrack = true
+        _sleepTimerProgress.value = null to true
         _state.value = _state.value.copy(
             sleepTimerEndOfTrack = true,
             sleepTimerMinutes = null,
-            sleepTimerRemainingSeconds = null,
         )
         AppLogger.i(TAG, "PLAYER_SLEEP_TIMER_END_OF_TRACK_ENABLED")
     }
@@ -609,6 +613,7 @@ object PlayerRepository {
     internal fun onTrackPlaybackBoundary(player: Player) {
         if (!sleepTimerEndOfTrack) return
         sleepTimerEndOfTrack = false
+        _sleepTimerProgress.value = null to false
         player.pause()
         _state.value = _state.value.copy(sleepTimerEndOfTrack = false)
         updateState(player)
@@ -619,10 +624,10 @@ object PlayerRepository {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         sleepTimerEndOfTrack = false
+        _sleepTimerProgress.value = null to false
         controller?.volume = 1f
         _state.value = _state.value.copy(
             sleepTimerMinutes = null,
-            sleepTimerRemainingSeconds = null,
             sleepTimerEndOfTrack = false,
         )
     }
@@ -1007,7 +1012,6 @@ object PlayerRepository {
                 repeatMode = repeatMode,
                 playbackSpeed = playbackSpeed,
                 sleepTimerMinutes = _state.value.sleepTimerMinutes,
-                sleepTimerRemainingSeconds = _state.value.sleepTimerRemainingSeconds,
                 sleepTimerEndOfTrack = sleepTimerEndOfTrack,
             )
             if (isPlaying || pendingSeek != null) {
