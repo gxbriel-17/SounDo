@@ -151,7 +151,6 @@ object PlaylistDownloadOrchestrator {
             metadataPrefetch.cancelAllAndClear()
         }
         skipController.reset()
-        metadataPrefetch.cancelAllAndClear()
         SoundCloudDownloadEngine.cancelDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_CANCELLED")
     }
