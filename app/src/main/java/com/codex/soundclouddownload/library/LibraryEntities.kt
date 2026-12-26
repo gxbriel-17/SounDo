@@ -101,17 +101,11 @@ fun DeviceAudioEntity.toTrackUiModel(): TrackUiModel {
             ).toString()
         }
     } else null
-    val stableId = java.security.MessageDigest.getInstance("SHA-256")
-        .digest(contentUri.toByteArray(Charsets.UTF_8))
-        .take(16)
-        .joinToString("") { "%02x".format(it) }
+    val stableId = deviceAudioStableId(contentUri)
     return TrackUiModel(
         id = "device_$stableId",
-        title = title.takeUnless { it.isBlank() || it.equals("<unknown>", ignoreCase = true) }
-            ?: "Unknown title",
-        artist = artist.trim().takeUnless {
-            it.isEmpty() || it.equals("<unknown>", ignoreCase = true) || it.equals("unknown", ignoreCase = true)
-        }.orEmpty(),
+        title = normalizedDeviceAudioTitle(title),
+        artist = normalizedDeviceAudioArtist(artist),
         artworkSource = artworkUri,
         durationText = if (seconds > 0L) "%d:%02d".format(seconds / 60L, seconds % 60L) else "",
         durationMs = durationMs,
@@ -122,6 +116,28 @@ fun DeviceAudioEntity.toTrackUiModel(): TrackUiModel {
         storageKey = storageKey(relativePath, displayName, volumeName),
         mediaStoreAliasUri = mediaStoreAliasUri,
     )
+}
+
+internal fun normalizedDeviceAudioTitle(title: String): String =
+    title.takeUnless { it.isBlank() || it.equals("<unknown>", ignoreCase = true) } ?: "Unknown title"
+
+internal fun normalizedDeviceAudioArtist(artist: String): String =
+    artist.trim().takeUnless {
+        it.isEmpty() || it.equals("<unknown>", ignoreCase = true) || it.equals("unknown", ignoreCase = true)
+    }.orEmpty()
+
+/** Preserve the original 128-bit SHA-256 prefix and lowercase hexadecimal IDs. */
+internal fun deviceAudioStableId(uri: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(uri.toByteArray(Charsets.UTF_8))
+    val hex = "0123456789abcdef"
+    return buildString(32) {
+        for (index in 0 until 16) {
+            val byte = digest[index].toInt() and 0xff
+            append(hex[byte ushr 4])
+            append(hex[byte and 15])
+        }
+    }
 }
 
 private fun storageKey(relativePath: String?, displayName: String?, volumeName: String?): String? {

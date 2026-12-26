@@ -221,12 +221,18 @@ internal suspend fun matchingDeviceAudio(
         coroutineContext.ensureActive()
         val page = dao.getDeviceAudioPage(pageSize, offset)
         matches += page.filter {
-            if (query.isBlank()) return@filter true
-            val track = it.toTrackUiModel()
-            track.title.contains(query, ignoreCase = true) || track.artist.contains(query, ignoreCase = true)
+            matchesDeviceAudioText(it.title, it.artist, query)
         }
         if (page.size < pageSize) break
         offset += page.size
     }
     return matches
+}
+
+/** Match the same display text as toTrackUiModel without constructing a UI model. */
+internal fun matchesDeviceAudioText(title: String, artist: String, query: String): Boolean {
+    if (query.isBlank()) return true
+    val displayTitle = normalizedDeviceAudioTitle(title)
+    val displayArtist = normalizedDeviceAudioArtist(artist)
+    return displayTitle.contains(query, ignoreCase = true) || displayArtist.contains(query, ignoreCase = true)
 }

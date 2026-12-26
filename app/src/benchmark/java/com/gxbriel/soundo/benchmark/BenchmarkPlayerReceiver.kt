@@ -236,7 +236,7 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
         private const val BENCHMARK_PACKAGE = "com.gxbriel.soundo.benchmark"
         private const val LIBRARY_DIRECTORY = "benchmark-scroll-fixture"
         private const val LIBRARY_ID_PREFIX = "soundo-benchmark-scroll-"
-        private const val LIBRARY_TRACK_COUNT = 40
+        private const val LIBRARY_TRACK_COUNT = 377
         const val ACTION_PREPARE_LIBRARY_FIXTURE = "com.gxbriel.soundo.benchmark.action.PREPARE_LIBRARY_FIXTURE"
         const val ACTION_CLEAR_LIBRARY_FIXTURE = "com.gxbriel.soundo.benchmark.action.CLEAR_LIBRARY_FIXTURE"
         const val ACTION_PREPARE_PLAYER_BENCHMARK = "com.gxbriel.soundo.benchmark.action.PREPARE_PLAYER_BENCHMARK"

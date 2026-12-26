@@ -87,8 +87,14 @@ object LibraryRepository {
             val existing = cachedTrackUiModelsState
             if (existing != null) return existing
             val state = kotlinx.coroutines.flow.flow {
+                // SoundCloud waveform metadata can change outside the Room row.
+                val projection = LibraryUiProjectionCache<TrackEntity, TrackUiModel>(
+                    keyOf = { it.id },
+                    canReuse = { it.soundcloudId == null },
+                    project = { it.toTrackUiModel() },
+                )
                 dao(appContext).observeTracks().collect { list ->
-                    emit(list.map { it.toTrackUiModel() })
+                    emit(projection.projectAll(list))
                 }
             }.stateIn(
                 scope = scope,
