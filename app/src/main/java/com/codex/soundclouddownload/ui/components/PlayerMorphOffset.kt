@@ -6,6 +6,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 
 /** Invalidates completion callbacks belonging to an interrupted settle animation. */
 internal class PlayerSettleGeneration {
@@ -23,11 +26,11 @@ internal class PlayerMorphOffset(initialValue: Float) {
     var isRunning by mutableStateOf(false)
         private set
     private var generation = 0L
+    private var settleOwner: Job? = null
 
     fun drag(delta: Float, expanded: Float, collapsed: Float) {
         if (!delta.isFinite() || delta == 0f) return
-        generation++
-        isRunning = false
+        cancelAnimation()
         val proposed = value + delta
         value = if (proposed < expanded) expanded + (proposed - expanded) * 0.25f
         else proposed.coerceAtMost(collapsed)
@@ -36,6 +39,8 @@ internal class PlayerMorphOffset(initialValue: Float) {
 
     fun cancelAnimation() {
         generation++
+        settleOwner?.cancel()
+        settleOwner = null
         isRunning = false
         targetValue = value
     }
@@ -47,9 +52,13 @@ internal class PlayerMorphOffset(initialValue: Float) {
     }
 
     suspend fun settle(target: Float, velocity: Float = 0f) {
+        val owner = currentCoroutineContext().job
         val token = ++generation
+        settleOwner?.takeIf { it !== owner }?.cancel()
+        settleOwner = owner
         targetValue = target
         if (value == target) {
+            if (settleOwner === owner) settleOwner = null
             isRunning = false
             return
         }
@@ -62,7 +71,10 @@ internal class PlayerMorphOffset(initialValue: Float) {
                 animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
             ) { frame, _ -> if (generation == token) value = frame }
         } finally {
-            if (generation == token) isRunning = false
+            if (settleOwner === owner) {
+                settleOwner = null
+                if (generation == token) isRunning = false
+            }
         }
     }
 }
