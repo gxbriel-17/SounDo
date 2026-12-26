@@ -1192,11 +1192,13 @@ fun SoundoTrackResultCard(
 ) {
     val artworkImageLoader = rememberSoundoArtworkImageLoader(metadata.thumbnailUrl)
     val context = LocalContext.current
-    val artworkRequest = remember(metadata.thumbnailUrl) {
-        soundoArtworkRequest(
+    val artworkSizePx = with(LocalDensity.current) { 200.dp.roundToPx() }
+    val artworkRequest = remember(metadata.thumbnailUrl, artworkSizePx) {
+        stableSoundoArtworkRequest(
             context = context,
             url = metadata.thumbnailUrl,
             contextName = "search_result",
+            targetSizePx = artworkSizePx,
         )
     }
 
