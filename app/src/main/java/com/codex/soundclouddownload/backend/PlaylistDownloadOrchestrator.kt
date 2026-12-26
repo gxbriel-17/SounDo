@@ -36,6 +36,10 @@ private data class ResolvedPlaylistEntries(
     val route: ActiveRoute? = null,
 )
 
+internal fun canStartPlaylistPrefetch(
+    generation: Long, currentGeneration: Long, paused: Boolean, cancelled: Boolean,
+): Boolean = generation == currentGeneration && !paused && !cancelled
+
 object PlaylistDownloadOrchestrator {
     private const val TAG = "SCPlaylistOrchestrator"
     private const val TRACK_DOWNLOAD_CONCURRENCY = 4
@@ -267,10 +271,10 @@ object PlaylistDownloadOrchestrator {
     ) {
         val generation = activatePrefetchGeneration(queue.prefetchGeneration)
         synchronized(prefetchGenerationLock) {
-            if (generation != currentPrefetchGeneration) return
+            if (!canStartPlaylistPrefetch(generation, currentPrefetchGeneration, isPaused, isCancelled)) return
             initialPrefetchJob?.cancel()
             initialPrefetchJob = scope.launch {
-                if (generation != currentPrefetchGeneration) return@launch
+                if (!canStartPlaylistPrefetch(generation, currentPrefetchGeneration, isPaused, isCancelled)) return@launch
                 val route = queue.route?.let { ensurePlaylistByedpiReady(context, it) }
                     ?: ensurePlaylistByedpiReady(context, NetworkRouteManager.activateRouteForDownload(context))
                 if (generation == currentPrefetchGeneration) {
@@ -1060,7 +1064,7 @@ object PlaylistDownloadOrchestrator {
             val key = PrefetchKey(generation, item.url)
             if (item.url.isBlank() || metadataPrefetch.cached(key) != null) return@forEach
             synchronized(prefetchGenerationLock) {
-                if (generation != currentPrefetchGeneration || isPaused) return
+                if (!canStartPlaylistPrefetch(generation, currentPrefetchGeneration, isPaused, isCancelled)) return
                 metadataPrefetch.startOrJoin(
                 scope = scope,
                 key = key,
@@ -1073,9 +1077,9 @@ object PlaylistDownloadOrchestrator {
                     }
                 },
                 onSuccess = { result ->
-                    if (updatePrefetchSessionRoute(generation, result.route)) {
+                    if (!isPaused && !isCancelled && updatePrefetchSessionRoute(generation, result.route)) {
                         withContext(Dispatchers.Main) {
-                            if (generation == currentPrefetchGeneration) {
+                            if (generation == currentPrefetchGeneration && !isPaused && !isCancelled) {
                                 onPrefetchMetadata(generation, item.url, result.metadata)
                             }
                         }

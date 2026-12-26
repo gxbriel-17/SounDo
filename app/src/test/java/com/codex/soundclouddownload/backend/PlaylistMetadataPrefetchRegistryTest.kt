@@ -17,6 +17,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class PlaylistMetadataPrefetchRegistryTest {
     @Test
+    fun `prefetch requires current active generation`() {
+        assertTrue(canStartPlaylistPrefetch(2, 2, paused = false, cancelled = false))
+        assertFalse(canStartPlaylistPrefetch(1, 2, paused = false, cancelled = false))
+        assertFalse(canStartPlaylistPrefetch(2, 2, paused = true, cancelled = false))
+        assertFalse(canStartPlaylistPrefetch(2, 2, paused = false, cancelled = true))
+    }
+
+    @Test
     fun `cancelled noncooperative worker cannot publish over replacement`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val registry = PlaylistMetadataPrefetchRegistry<String, String>(maxEntries = 4)
