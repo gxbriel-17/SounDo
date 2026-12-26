@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.gxbriel.soundo.BuildConfig
+import java.util.concurrent.Executor
 
 @Database(
     entities = [
@@ -36,6 +38,11 @@ abstract class SoundoDatabase : RoomDatabase() {
                     "soundo_library.db",
                 )
                     .addMigrations(*ALL_MIGRATIONS)
+                    .apply {
+                        if (BuildConfig.BUILD_TYPE == "benchmark") {
+                            setQueryCallback({ _, _ -> LibraryResourceAudit.query() }, Executor { it.run() })
+                        }
+                    }
                     .build()
                     .also { instance = it }
             }
