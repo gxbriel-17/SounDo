@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
     private val permissionActionViewModel: PermissionActionViewModel by viewModels()
+    private var pendingSharedUrl by androidx.compose.runtime.mutableStateOf<String?>(null)
+
     override fun onStart() {
         super.onStart()
         trace("SounDo:MainOnStartConnect") {
@@ -32,7 +34,11 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
             trace("SounDo:MainSetContent") {
                 setContent {
-                    SoundoAppRoot(permissionActionViewModel)
+                    SoundoAppRoot(
+                        permissionActionViewModel = permissionActionViewModel,
+                        incomingSharedUrl = pendingSharedUrl,
+                        onIncomingSharedUrlConsumed = { pendingSharedUrl = null },
+                    )
                 }
             }
         }
@@ -48,8 +54,7 @@ class MainActivity : AppCompatActivity() {
         if (intent?.action != Intent.ACTION_SEND) return
         val sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
         val sharedUrl = SharedUrlParser.firstSupportedUrl(sharedText) ?: return
-        DownloadScreenState.input = sharedUrl
-        DownloadScreenState.pendingSharedUrl = sharedUrl
+        pendingSharedUrl = sharedUrl
         intent.removeExtra(Intent.EXTRA_TEXT)
     }
 }

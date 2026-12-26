@@ -78,7 +78,11 @@ import kotlinx.coroutines.launch
 
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-internal fun SoundoAppRoot(permissionActionViewModel: PermissionActionViewModel) {
+internal fun SoundoAppRoot(
+    permissionActionViewModel: PermissionActionViewModel,
+    incomingSharedUrl: String? = null,
+    onIncomingSharedUrlConsumed: () -> Unit = {},
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
@@ -408,6 +412,16 @@ internal fun SoundoAppRoot(permissionActionViewModel: PermissionActionViewModel)
                 delay(POST_TAB_TRANSITION_WORK_DELAY_MS)
                 hasVisitedLibraryBanner = true
                 LibraryRepository.syncFromStorageAsync(context)
+            }
+        }
+
+        LaunchedEffect(incomingSharedUrl) {
+            if (!incomingSharedUrl.isNullOrBlank()) {
+                DownloadScreenState.input = incomingSharedUrl
+                DownloadScreenState.pendingSharedUrl = incomingSharedUrl
+                onIncomingSharedUrlConsumed()
+                selectedTab = AppTab.Download
+                playerPresentation = PlayerPresentationState.COLLAPSED
             }
         }
 
