@@ -45,6 +45,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -72,6 +74,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -190,16 +194,23 @@ internal fun DownloadScreen(
     val activity = context as? Activity
     val view = LocalView.current
     val scope = DownloadWorkScope.scope
+    val searchScope = rememberCoroutineScope()
+    val searchState = remember { DownloadSearchResultsState() }
+    DisposableEffect(searchScope) {
+        onDispose {
+            searchState.clearResults()
+        }
+    }
     var input by DownloadSearchState::input
     var metadata by SingleDownloadState::metadata
     var playlistQueue by PlaylistScreenState::playlistQueue
     var playlistItems by PlaylistScreenState::playlistItems
-    var searchResults by DownloadSearchState::searchResults
-    var providerOutcomes by DownloadSearchState::providerOutcomes
+    var searchResults by searchState::searchResults
+    var providerOutcomes by searchState::providerOutcomes
     var selectedFormat by SingleDownloadState::selectedFormat
     val progressFlow = remember { SingleDownloadState.progress }
     val progressState = progressFlow.collectAsTabActiveState(DownloadProgress())
-    var isResolving by DownloadSearchState::isResolving
+    var isResolving by searchState::isResolving
     var isDownloading by SingleDownloadState::isDownloading
     var isPaused by SingleDownloadState::isPaused
     var downloadedResult by SingleDownloadState::downloadedResult
@@ -421,8 +432,9 @@ internal fun DownloadScreen(
         focusManager.clearFocus(force = true)
         if (input.isBlank() || isDownloading) return
         DownloadSearchState.hasSubmittedSearch = true
-        DownloadSearchState.resolveJob?.cancel()
-        val job = scope.launch {
+        searchState.resolveJob?.cancel()
+        val submittedInput = input.trim()
+        val job = searchScope.launch(start = CoroutineStart.LAZY) {
             isResolving = true
             error = null
             metadata = null
@@ -432,19 +444,19 @@ internal fun DownloadScreen(
             providerOutcomes = emptyMap()
             downloadedResult = null
             try {
-                val trimmed = input.trim()
+                val trimmed = submittedInput
                 if (RutubeProvider.isRutubeUrl(trimmed) || trimmed.contains("rutube.ru", ignoreCase = true)) {
-                    metadata = RutubeProvider.fetchMetadata(context, trimmed)
+                    metadata = RutubeProvider.fetchMetadata(context, trimmed).also { ensureActive() }
                 } else if (HitmoProvider.isHitmoUrl(trimmed)) {
-                    metadata = HitmoProvider.fetchMetadata(context, trimmed)
+                    metadata = HitmoProvider.fetchMetadata(context, trimmed).also { ensureActive() }
                 } else if (MuzofondProvider.isMuzofondUrl(trimmed)) {
-                    metadata = MuzofondProvider.fetchMetadata(context, trimmed)
+                    metadata = MuzofondProvider.fetchMetadata(context, trimmed).also { ensureActive() }
                 } else if (LmusicProvider.isLmusicUrl(trimmed)) {
-                    metadata = LmusicProvider.fetchMetadata(context, trimmed)
+                    metadata = LmusicProvider.fetchMetadata(context, trimmed).also { ensureActive() }
                 } else if (ZvykiProvider.isZvykiUrl(trimmed)) {
-                    metadata = ZvykiProvider.fetchMetadata(context, trimmed)
+                    metadata = ZvykiProvider.fetchMetadata(context, trimmed).also { ensureActive() }
                 } else if (trimmed.contains("/sets/", ignoreCase = true)) {
-                    val queue = PlaylistDownloadOrchestrator.resolveQueue(context, trimmed)
+                    val queue = PlaylistDownloadOrchestrator.resolveQueue(context, trimmed).also { ensureActive() }
                     playlistQueue = queue
                     playlistItems = queue.items
                     PlaylistDownloadOrchestrator.prefetchInitial(context, queue) { generation, url, metadata ->
@@ -453,7 +465,7 @@ internal fun DownloadScreen(
                         }
                     }
                 } else if (isSoundCloudUrl(trimmed)) {
-                    metadata = SoundCloudProvider.fetchMetadata(context, trimmed)
+                    metadata = SoundCloudProvider.fetchMetadata(context, trimmed).also { ensureActive() }
                 } else {
                     SettingsRepository.addSearchQuery(context, trimmed)
                     val finalState = com.gxbriel.soundo.search.GlobalSearchMerger.executeProgressiveSearchOutcomes(
@@ -463,13 +475,14 @@ internal fun DownloadScreen(
                         wave2PerProviderLimit = 10,
                         totalLimit = 15,
                     ) { state ->
-                        if (DownloadSearchState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
+                        if (searchState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
                             providerOutcomes = state.providerOutcomes
                             if (state.results.isNotEmpty()) {
                                 searchResults = state.results
                             }
                         }
                     }
+                    ensureActive()
                     if (finalState.results.isEmpty()) {
                         val failedSources = finalState.providerOutcomes.values
                             .filter {
@@ -499,16 +512,19 @@ internal fun DownloadScreen(
                 }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
+                ensureActive()
                 error = t.userMessage(context, R.string.metadata_error_fallback)
                 SoundoHaptics.error(view)
                 AppLogger.e("UI", "Resolve failed: ${t.message}", t)
             } finally {
-                if (DownloadSearchState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
+                if (searchState.resolveJob === coroutineContext[kotlinx.coroutines.Job]) {
                     isResolving = false
+                    searchState.resolveJob = null
                 }
             }
         }
-        DownloadSearchState.resolveJob = job
+        searchState.resolveJob = job
+        job.start()
     }
 
     LaunchedEffect(DownloadUiState.pendingSharedUrl) {
@@ -529,7 +545,7 @@ internal fun DownloadScreen(
     var playlistExpanded by remember(playlistQueue?.sourceUrl) { mutableStateOf(false) }
 
     val resetSearchToIdle: () -> Unit = {
-        DownloadSearchState.resolveJob?.cancel()
+        searchState.resolveJob?.cancel()
         DownloadSearchState.hasSubmittedSearch = false
         isResolving = false
         error = null
