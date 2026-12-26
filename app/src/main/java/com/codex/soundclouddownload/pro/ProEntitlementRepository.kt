@@ -380,10 +380,24 @@ object ProEntitlementRepository {
 
     internal suspend fun requestRestore(context: Context, recoveryCode: String): YooKassaResult? = lock.withLock {
         if (!backendConfigured || recoveryCode.isBlank()) {
-            _status.value = ProLicenseStatus.Error(ProPaymentNotice.RESTORE_NOT_CONNECTED)
+            if (_status.value !is ProLicenseStatus.Pro) {
+                _status.value = ProLicenseStatus.Error(ProPaymentNotice.RESTORE_NOT_CONNECTED)
+            }
             return@withLock null
         }
-        _status.value = ProLicenseStatus.Pending
+        val store = store(context)
+        val verifiedCurrent = selectVerifiedLicense(store.signedLicenseCandidates(KEY_LICENSE)) { license ->
+            ProLicenseVerifier.verify(license, publicKeys(context), allowTestPayments = BuildConfig.DEBUG)
+        }
+        val currentPro = verifiedCurrent?.second ?: (_status.value as? ProLicenseStatus.Pro)
+        val currentOrderId = verifiedCurrent?.first?.let { license ->
+            ProLicenseVerifier.verifiedOrderId(
+                license,
+                publicKeys(context),
+                allowTestPayments = BuildConfig.DEBUG,
+            )
+        }
+        if (currentPro == null) _status.value = ProLicenseStatus.Pending
         val normalizedCode = recoveryCode.trim().uppercase()
         val result = try {
             backend.restore(normalizedCode)
@@ -392,19 +406,48 @@ object ProEntitlementRepository {
             val notice = if ((error as? YooKassaBackendException)?.code == "purchase_not_found") {
                 ProPaymentNotice.RESTORE_NOT_FOUND
             } else ProPaymentNotice.PAYMENT_FAILED
-            _status.value = ProLicenseStatus.Error(notice)
+            _status.value = currentPro ?: ProLicenseStatus.Error(notice)
             return@withLock null
         }
-        store(context).put(KEY_RECOVERY_CODE, normalizedCode)
         when {
-            result.status == "succeeded" && result.license != null -> activate(context, result.license)
-            result.status == "refunded" -> {
-                store(context).removeSignedLicense(KEY_LICENSE)
-                _status.value = ProLicenseStatus.Free
-                applyAds(context)
+            result.status == "succeeded" && result.license != null -> {
+                val responseOrderId = result.orderId
+                val licenseOrderId = ProLicenseVerifier.verifiedOrderId(
+                    result.license,
+                    publicKeys(context),
+                    allowTestPayments = BuildConfig.DEBUG,
+                )
+                val mayApplyRestore = ProRestorePolicy.mayPersistRecoveryCode(
+                    status = result.status,
+                    licenseVerified = licenseOrderId != null,
+                    responseOrderId = responseOrderId,
+                    licenseOrderId = licenseOrderId,
+                    currentProOrderId = currentOrderId,
+                    hasCurrentPro = currentPro != null,
+                )
+                if (!mayApplyRestore) {
+                    _status.value = currentPro ?: ProLicenseStatus.Error(ProPaymentNotice.LICENSE_REJECTED)
+                    return@withLock result
+                }
+                if (activate(context, result.license)) {
+                    store.put(KEY_RECOVERY_CODE, normalizedCode)
+                } else if (currentPro != null) {
+                    _status.value = currentPro
+                }
             }
-            result.status == "pending" -> _status.value = ProLicenseStatus.Pending
-            else -> _status.value = ProLicenseStatus.Error(ProPaymentNotice.RESTORE_NOT_FOUND)
+            result.status == "refunded" -> {
+                if (ProRestorePolicy.mayRevokeCurrentLicense(result.status, result.orderId, currentOrderId)) {
+                    store.removeSignedLicense(KEY_LICENSE)
+                    _status.value = ProLicenseStatus.Free
+                    applyAds(context)
+                } else if (currentPro == null) {
+                    _status.value = ProLicenseStatus.Free
+                } else {
+                    _status.value = currentPro
+                }
+            }
+            result.status == "pending" -> _status.value = currentPro ?: ProLicenseStatus.Pending
+            else -> _status.value = currentPro ?: ProLicenseStatus.Error(ProPaymentNotice.RESTORE_NOT_FOUND)
         }
         result
     }
