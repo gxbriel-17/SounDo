@@ -123,8 +123,8 @@ object LibraryRepository {
             val existing = cachedFavoritesState
             if (existing != null) return existing
             val state = kotlinx.coroutines.flow.flow {
-                dao(appContext).observePlaylistTracks(FAVORITES_PLAYLIST_ID).collect { list ->
-                    emit(list.map { it.trackId }.toSet())
+                dao(appContext).observePlaylistTrackIds(FAVORITES_PLAYLIST_ID).collect { list ->
+                    emit(list.toSet())
                 }
             }.stateIn(
                 scope = scope,
