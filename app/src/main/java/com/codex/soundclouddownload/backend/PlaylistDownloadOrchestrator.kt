@@ -64,6 +64,7 @@ object PlaylistDownloadOrchestrator {
         val status: String,
     )
 
+    private val controlLock = Any()
     private val controlStateFlow = MutableStateFlow(PauseCancelState())
     @Volatile private var lastPersistedProgress: PersistedProgressKey? = null
     @Volatile private var prefetchSessionRoute: ActiveRoute? = null
@@ -96,15 +97,19 @@ object PlaylistDownloadOrchestrator {
         }
 
     fun pauseDownload() {
-        isPaused = true
-        controlStateFlow.value = PauseCancelState(paused = true, cancelled = isCancelled)
+        synchronized(controlLock) {
+            isPaused = true
+            controlStateFlow.value = PauseCancelState(paused = true, cancelled = isCancelled)
+        }
         SoundCloudDownloadEngine.pauseDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_PAUSED")
     }
 
     fun resumeDownload() {
-        isPaused = false
-        controlStateFlow.value = PauseCancelState(paused = false, cancelled = isCancelled)
+        synchronized(controlLock) {
+            isPaused = false
+            controlStateFlow.value = PauseCancelState(paused = false, cancelled = isCancelled)
+        }
         SoundCloudDownloadEngine.resumeDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_RESUMED")
     }
@@ -126,9 +131,11 @@ object PlaylistDownloadOrchestrator {
     }
 
     fun cancelDownload() {
-        isCancelled = true
-        isPaused = false
-        controlStateFlow.value = PauseCancelState(paused = false, cancelled = true)
+        synchronized(controlLock) {
+            isCancelled = true
+            isPaused = false
+            controlStateFlow.value = PauseCancelState(paused = false, cancelled = true)
+        }
         skipController.reset()
         SoundCloudDownloadEngine.cancelDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_CANCELLED")
@@ -309,8 +316,10 @@ object PlaylistDownloadOrchestrator {
         // Update session in DB to DOWNLOADING and clear any previous banner dismissal
         dao.resumePlaylistSession(sessionId, "DOWNLOADING", now)
         activeSessionId = sessionId
-        isCancelled = false
-        controlStateFlow.value = PauseCancelState(paused = isPaused, cancelled = false)
+        synchronized(controlLock) {
+            isCancelled = false
+            controlStateFlow.value = PauseCancelState(paused = isPaused, cancelled = false)
+        }
         lastPersistedProgress = null
 
         // The screen may still hold the initial queue after a previous run.
@@ -361,7 +370,14 @@ object PlaylistDownloadOrchestrator {
                                 }
                                 awaitUnpausedOrCancelled()
                             }
-                            if (isPaused && isCancelled) isPaused = false
+                            if (isPaused && isCancelled) {
+                                synchronized(controlLock) {
+                                    if (isPaused && isCancelled) {
+                                        isPaused = false
+                                        controlStateFlow.value = PauseCancelState(paused = false, cancelled = true)
+                                    }
+                                }
+                            }
                             if (isCancelled) {
                                 AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_CANCELLED_BREAK")
                                 break
@@ -817,7 +833,11 @@ object PlaylistDownloadOrchestrator {
         }
     }
 
-    private suspend fun persistProgress(
+    internal fun resetProgressCacheForTest() {
+        lastPersistedProgress = null
+    }
+
+    internal suspend fun persistProgress(
         dao: com.gxbriel.soundo.library.LibraryDao,
         sessionId: String,
         items: List<TrackQueueItem>,
