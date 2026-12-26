@@ -1,0 +1,1202 @@
+[
+  {
+    "phase": "baseline",
+    "iteration": 0,
+    "scenario": "home_idle",
+    "frames": 60,
+    "elapsed_ms": 3078,
+    "draw_to_swap_ms": [
+      9.26,
+      11.16,
+      11.62
+    ],
+    "deadline_delta_ms": [
+      -7.63,
+      7.33,
+      7.57
+    ],
+    "miss_fraction": 0.25,
+    "pss_kb": 131563,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 3075,
+    "cpuMs": 4154,
+    "allocatedBytes": 5149712,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 0,
+    "scenario": "tabs",
+    "frames": 93,
+    "elapsed_ms": 2235,
+    "draw_to_swap_ms": [
+      8.75,
+      26.66,
+      42.54
+    ],
+    "deadline_delta_ms": [
+      -7.0,
+      13.89,
+      32.62
+    ],
+    "miss_fraction": 0.409,
+    "pss_kb": 129089,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 2233,
+    "cpuMs": 2323,
+    "allocatedBytes": 5461088,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 0,
+    "scenario": "library_scroll",
+    "frames": 48,
+    "elapsed_ms": 3390,
+    "draw_to_swap_ms": [
+      9.27,
+      10.44,
+      10.51
+    ],
+    "deadline_delta_ms": [
+      5.47,
+      8.52,
+      9.98
+    ],
+    "miss_fraction": 1.0,
+    "pss_kb": 169781,
+    "gl_mtrack_kb": 9405,
+    "wallMs": 3387,
+    "cpuMs": 3110,
+    "allocatedBytes": 5116720,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 0,
+    "scenario": "player_open",
+    "frames": 23,
+    "elapsed_ms": 1328,
+    "draw_to_swap_ms": [
+      36.24,
+      85.02,
+      87.26
+    ],
+    "deadline_delta_ms": [
+      2.64,
+      79.97,
+      82.42
+    ],
+    "miss_fraction": 0.652,
+    "pss_kb": 209243,
+    "gl_mtrack_kb": 9405,
+    "wallMs": 1334,
+    "cpuMs": 841,
+    "allocatedBytes": 868352,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 0,
+    "scenario": "player_close",
+    "frames": 49,
+    "elapsed_ms": 1328,
+    "draw_to_swap_ms": [
+      11.52,
+      42.94,
+      58.5
+    ],
+    "deadline_delta_ms": [
+      5.79,
+      13.42,
+      46.82
+    ],
+    "miss_fraction": 0.571,
+    "pss_kb": 213828,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 1334,
+    "cpuMs": 1111,
+    "allocatedBytes": 442368,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 0,
+    "scenario": "home_idle",
+    "frames": 119,
+    "elapsed_ms": 3063,
+    "draw_to_swap_ms": [
+      11.27,
+      12.33,
+      13.46
+    ],
+    "deadline_delta_ms": [
+      -7.14,
+      -5.44,
+      -3.89
+    ],
+    "miss_fraction": 0.008,
+    "pss_kb": 168528,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 3070,
+    "cpuMs": 3745,
+    "allocatedBytes": 491520,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 0,
+    "scenario": "tabs",
+    "frames": 119,
+    "elapsed_ms": 2219,
+    "draw_to_swap_ms": [
+      23.44,
+      27.01,
+      82.67
+    ],
+    "deadline_delta_ms": [
+      -7.02,
+      -1.43,
+      66.18
+    ],
+    "miss_fraction": 0.05,
+    "pss_kb": 173398,
+    "gl_mtrack_kb": 8934,
+    "wallMs": 2224,
+    "cpuMs": 3105,
+    "allocatedBytes": 7371136,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 0,
+    "scenario": "library_scroll",
+    "frames": 118,
+    "elapsed_ms": 3407,
+    "draw_to_swap_ms": [
+      21.34,
+      27.14,
+      34.98
+    ],
+    "deadline_delta_ms": [
+      -6.8,
+      -1.63,
+      10.26
+    ],
+    "miss_fraction": 0.042,
+    "pss_kb": 185132,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 3413,
+    "cpuMs": 4888,
+    "allocatedBytes": 4325392,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 0,
+    "scenario": "player_open",
+    "frames": 75,
+    "elapsed_ms": 1359,
+    "draw_to_swap_ms": [
+      21.86,
+      42.77,
+      46.02
+    ],
+    "deadline_delta_ms": [
+      -6.19,
+      7.93,
+      31.81
+    ],
+    "miss_fraction": 0.133,
+    "pss_kb": 228894,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1360,
+    "cpuMs": 1597,
+    "allocatedBytes": 901120,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 0,
+    "scenario": "player_close",
+    "frames": 87,
+    "elapsed_ms": 1328,
+    "draw_to_swap_ms": [
+      10.34,
+      22.1,
+      28.87
+    ],
+    "deadline_delta_ms": [
+      -10.29,
+      -5.98,
+      -3.77
+    ],
+    "miss_fraction": 0.011,
+    "pss_kb": 246351,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1336,
+    "cpuMs": 1572,
+    "allocatedBytes": 606208,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 1,
+    "scenario": "home_idle",
+    "frames": 118,
+    "elapsed_ms": 3062,
+    "draw_to_swap_ms": [
+      6.67,
+      7.62,
+      8.13
+    ],
+    "deadline_delta_ms": [
+      -7.19,
+      -6.83,
+      -6.51
+    ],
+    "miss_fraction": 0.0,
+    "pss_kb": 103859,
+    "gl_mtrack_kb": 9405,
+    "wallMs": 3063,
+    "cpuMs": 2457,
+    "allocatedBytes": 4062864,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 1,
+    "scenario": "tabs",
+    "frames": 103,
+    "elapsed_ms": 2234,
+    "draw_to_swap_ms": [
+      10.07,
+      33.34,
+      84.87
+    ],
+    "deadline_delta_ms": [
+      -7.57,
+      4.44,
+      154.26
+    ],
+    "miss_fraction": 0.058,
+    "pss_kb": 137617,
+    "gl_mtrack_kb": 8934,
+    "wallMs": 2242,
+    "cpuMs": 3050,
+    "allocatedBytes": 9249872,
+    "gcCount": 1
+  },
+  {
+    "phase": "candidate",
+    "iteration": 1,
+    "scenario": "library_scroll",
+    "frames": 119,
+    "elapsed_ms": 3390,
+    "draw_to_swap_ms": [
+      22.6,
+      27.26,
+      37.28
+    ],
+    "deadline_delta_ms": [
+      -6.94,
+      -0.63,
+      18.25
+    ],
+    "miss_fraction": 0.05,
+    "pss_kb": 147158,
+    "gl_mtrack_kb": 10173,
+    "wallMs": 3404,
+    "cpuMs": 4849,
+    "allocatedBytes": 4194320,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 1,
+    "scenario": "player_open",
+    "frames": 26,
+    "elapsed_ms": 1344,
+    "draw_to_swap_ms": [
+      19.21,
+      89.93,
+      91.6
+    ],
+    "deadline_delta_ms": [
+      -6.21,
+      69.49,
+      69.5
+    ],
+    "miss_fraction": 0.423,
+    "pss_kb": 193477,
+    "gl_mtrack_kb": 10173,
+    "wallMs": 1344,
+    "cpuMs": 805,
+    "allocatedBytes": 950272,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 1,
+    "scenario": "player_close",
+    "frames": 75,
+    "elapsed_ms": 1328,
+    "draw_to_swap_ms": [
+      8.72,
+      20.23,
+      42.67
+    ],
+    "deadline_delta_ms": [
+      -7.03,
+      -1.59,
+      11.59
+    ],
+    "miss_fraction": 0.04,
+    "pss_kb": 195655,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1339,
+    "cpuMs": 1245,
+    "allocatedBytes": 573440,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 1,
+    "scenario": "home_idle",
+    "frames": 119,
+    "elapsed_ms": 3109,
+    "draw_to_swap_ms": [
+      6.9,
+      7.57,
+      7.77
+    ],
+    "deadline_delta_ms": [
+      -7.12,
+      -6.62,
+      -5.97
+    ],
+    "miss_fraction": 0.008,
+    "pss_kb": 106044,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 3109,
+    "cpuMs": 2471,
+    "allocatedBytes": 4112480,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 1,
+    "scenario": "tabs",
+    "frames": 115,
+    "elapsed_ms": 2375,
+    "draw_to_swap_ms": [
+      9.07,
+      31.66,
+      93.47
+    ],
+    "deadline_delta_ms": [
+      -6.94,
+      30.34,
+      125.74
+    ],
+    "miss_fraction": 0.078,
+    "pss_kb": 139831,
+    "gl_mtrack_kb": 8934,
+    "wallMs": 2366,
+    "cpuMs": 3039,
+    "allocatedBytes": 9315456,
+    "gcCount": 1
+  },
+  {
+    "phase": "baseline",
+    "iteration": 1,
+    "scenario": "library_scroll",
+    "frames": 119,
+    "elapsed_ms": 3485,
+    "draw_to_swap_ms": [
+      22.95,
+      32.57,
+      37.38
+    ],
+    "deadline_delta_ms": [
+      -6.87,
+      -2.19,
+      17.75
+    ],
+    "miss_fraction": 0.05,
+    "pss_kb": 158805,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 3482,
+    "cpuMs": 5064,
+    "allocatedBytes": 4309232,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 1,
+    "scenario": "player_open",
+    "frames": 34,
+    "elapsed_ms": 1422,
+    "draw_to_swap_ms": [
+      14.96,
+      48.02,
+      71.38
+    ],
+    "deadline_delta_ms": [
+      -6.38,
+      28.54,
+      63.38
+    ],
+    "miss_fraction": 0.294,
+    "pss_kb": 214948,
+    "gl_mtrack_kb": 11027,
+    "wallMs": 1415,
+    "cpuMs": 859,
+    "allocatedBytes": 901120,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 1,
+    "scenario": "player_close",
+    "frames": 78,
+    "elapsed_ms": 1375,
+    "draw_to_swap_ms": [
+      8.73,
+      31.87,
+      49.51
+    ],
+    "deadline_delta_ms": [
+      -7.13,
+      0.89,
+      24.29
+    ],
+    "miss_fraction": 0.077,
+    "pss_kb": 219751,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1354,
+    "cpuMs": 1275,
+    "allocatedBytes": 491520,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 2,
+    "scenario": "home_idle",
+    "frames": 119,
+    "elapsed_ms": 3109,
+    "draw_to_swap_ms": [
+      10.74,
+      12.02,
+      12.63
+    ],
+    "deadline_delta_ms": [
+      -7.55,
+      -6.51,
+      -3.87
+    ],
+    "miss_fraction": 0.008,
+    "pss_kb": 140036,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 3102,
+    "cpuMs": 3596,
+    "allocatedBytes": 4227360,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 2,
+    "scenario": "tabs",
+    "frames": 119,
+    "elapsed_ms": 2266,
+    "draw_to_swap_ms": [
+      23.6,
+      32.66,
+      82.85
+    ],
+    "deadline_delta_ms": [
+      -7.51,
+      -5.48,
+      66.5
+    ],
+    "miss_fraction": 0.034,
+    "pss_kb": 143569,
+    "gl_mtrack_kb": 8934,
+    "wallMs": 2267,
+    "cpuMs": 2916,
+    "allocatedBytes": 6739152,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 2,
+    "scenario": "library_scroll",
+    "frames": 118,
+    "elapsed_ms": 3438,
+    "draw_to_swap_ms": [
+      21.87,
+      27.96,
+      39.5
+    ],
+    "deadline_delta_ms": [
+      -6.81,
+      -1.67,
+      9.38
+    ],
+    "miss_fraction": 0.042,
+    "pss_kb": 157164,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 3449,
+    "cpuMs": 4981,
+    "allocatedBytes": 4325344,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 2,
+    "scenario": "player_open",
+    "frames": 52,
+    "elapsed_ms": 1375,
+    "draw_to_swap_ms": [
+      37.46,
+      46.03,
+      75.19
+    ],
+    "deadline_delta_ms": [
+      -6.63,
+      22.83,
+      50.7
+    ],
+    "miss_fraction": 0.385,
+    "pss_kb": 203529,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1381,
+    "cpuMs": 1423,
+    "allocatedBytes": 884736,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 2,
+    "scenario": "player_close",
+    "frames": 86,
+    "elapsed_ms": 1344,
+    "draw_to_swap_ms": [
+      10.06,
+      20.2,
+      29.66
+    ],
+    "deadline_delta_ms": [
+      -9.99,
+      -5.38,
+      -1.28
+    ],
+    "miss_fraction": 0.012,
+    "pss_kb": 211235,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1342,
+    "cpuMs": 1562,
+    "allocatedBytes": 622592,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 2,
+    "scenario": "home_idle",
+    "frames": 119,
+    "elapsed_ms": 3063,
+    "draw_to_swap_ms": [
+      10.86,
+      11.97,
+      12.91
+    ],
+    "deadline_delta_ms": [
+      -7.66,
+      -6.28,
+      -5.15
+    ],
+    "miss_fraction": 0.008,
+    "pss_kb": 134455,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 3066,
+    "cpuMs": 3563,
+    "allocatedBytes": 4227360,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 2,
+    "scenario": "tabs",
+    "frames": 119,
+    "elapsed_ms": 2219,
+    "draw_to_swap_ms": [
+      24.27,
+      29.84,
+      83.92
+    ],
+    "deadline_delta_ms": [
+      -7.13,
+      -4.82,
+      67.15
+    ],
+    "miss_fraction": 0.042,
+    "pss_kb": 137507,
+    "gl_mtrack_kb": 8934,
+    "wallMs": 2215,
+    "cpuMs": 2908,
+    "allocatedBytes": 6812896,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 2,
+    "scenario": "library_scroll",
+    "frames": 119,
+    "elapsed_ms": 3390,
+    "draw_to_swap_ms": [
+      21.81,
+      26.97,
+      27.37
+    ],
+    "deadline_delta_ms": [
+      -6.69,
+      -2.06,
+      27.02
+    ],
+    "miss_fraction": 0.042,
+    "pss_kb": 150941,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 3391,
+    "cpuMs": 4947,
+    "allocatedBytes": 4308928,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 2,
+    "scenario": "player_open",
+    "frames": 52,
+    "elapsed_ms": 1344,
+    "draw_to_swap_ms": [
+      29.69,
+      45.34,
+      82.05
+    ],
+    "deadline_delta_ms": [
+      -4.54,
+      16.41,
+      40.29
+    ],
+    "miss_fraction": 0.308,
+    "pss_kb": 198122,
+    "gl_mtrack_kb": 10173,
+    "wallMs": 1337,
+    "cpuMs": 1259,
+    "allocatedBytes": 917504,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 2,
+    "scenario": "player_close",
+    "frames": 85,
+    "elapsed_ms": 1343,
+    "draw_to_swap_ms": [
+      10.61,
+      25.29,
+      35.31
+    ],
+    "deadline_delta_ms": [
+      -10.0,
+      -4.01,
+      9.8
+    ],
+    "miss_fraction": 0.035,
+    "pss_kb": 205272,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1348,
+    "cpuMs": 1580,
+    "allocatedBytes": 638976,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 3,
+    "scenario": "home_idle",
+    "frames": 119,
+    "elapsed_ms": 3078,
+    "draw_to_swap_ms": [
+      10.83,
+      11.96,
+      12.54
+    ],
+    "deadline_delta_ms": [
+      -24.13,
+      -22.95,
+      -22.18
+    ],
+    "miss_fraction": 0.008,
+    "pss_kb": 132097,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 3078,
+    "cpuMs": 3551,
+    "allocatedBytes": 4183184,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 3,
+    "scenario": "tabs",
+    "frames": 119,
+    "elapsed_ms": 2219,
+    "draw_to_swap_ms": [
+      24.16,
+      29.23,
+      74.05
+    ],
+    "deadline_delta_ms": [
+      -7.15,
+      -4.81,
+      50.92
+    ],
+    "miss_fraction": 0.042,
+    "pss_kb": 135330,
+    "gl_mtrack_kb": 8934,
+    "wallMs": 2217,
+    "cpuMs": 3053,
+    "allocatedBytes": 7005328,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 3,
+    "scenario": "library_scroll",
+    "frames": 118,
+    "elapsed_ms": 3406,
+    "draw_to_swap_ms": [
+      21.95,
+      27.29,
+      35.57
+    ],
+    "deadline_delta_ms": [
+      -6.86,
+      -2.45,
+      1.4
+    ],
+    "miss_fraction": 0.034,
+    "pss_kb": 139525,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 3407,
+    "cpuMs": 4878,
+    "allocatedBytes": 4210704,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 3,
+    "scenario": "player_open",
+    "frames": 47,
+    "elapsed_ms": 1360,
+    "draw_to_swap_ms": [
+      27.44,
+      48.86,
+      61.92
+    ],
+    "deadline_delta_ms": [
+      -2.88,
+      28.75,
+      39.44
+    ],
+    "miss_fraction": 0.255,
+    "pss_kb": 194116,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1350,
+    "cpuMs": 1141,
+    "allocatedBytes": 884736,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 3,
+    "scenario": "player_close",
+    "frames": 84,
+    "elapsed_ms": 1344,
+    "draw_to_swap_ms": [
+      11.71,
+      25.85,
+      35.88
+    ],
+    "deadline_delta_ms": [
+      -9.34,
+      -1.76,
+      8.79
+    ],
+    "miss_fraction": 0.036,
+    "pss_kb": 199722,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1338,
+    "cpuMs": 1612,
+    "allocatedBytes": 622592,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 3,
+    "scenario": "home_idle",
+    "frames": 119,
+    "elapsed_ms": 3078,
+    "draw_to_swap_ms": [
+      24.66,
+      25.73,
+      26.27
+    ],
+    "deadline_delta_ms": [
+      -7.68,
+      -7.12,
+      -6.92
+    ],
+    "miss_fraction": 0.008,
+    "pss_kb": 143270,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 3072,
+    "cpuMs": 3373,
+    "allocatedBytes": 4260128,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 3,
+    "scenario": "tabs",
+    "frames": 119,
+    "elapsed_ms": 2219,
+    "draw_to_swap_ms": [
+      10.7,
+      36.73,
+      81.1
+    ],
+    "deadline_delta_ms": [
+      -7.07,
+      0.89,
+      63.26
+    ],
+    "miss_fraction": 0.059,
+    "pss_kb": 146305,
+    "gl_mtrack_kb": 8934,
+    "wallMs": 2219,
+    "cpuMs": 2906,
+    "allocatedBytes": 6878416,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 3,
+    "scenario": "library_scroll",
+    "frames": 119,
+    "elapsed_ms": 3406,
+    "draw_to_swap_ms": [
+      22.03,
+      27.28,
+      36.15
+    ],
+    "deadline_delta_ms": [
+      -6.84,
+      -2.46,
+      17.93
+    ],
+    "miss_fraction": 0.05,
+    "pss_kb": 151339,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 3404,
+    "cpuMs": 4926,
+    "allocatedBytes": 4292576,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 3,
+    "scenario": "player_open",
+    "frames": 46,
+    "elapsed_ms": 1343,
+    "draw_to_swap_ms": [
+      26.96,
+      66.03,
+      97.65
+    ],
+    "deadline_delta_ms": [
+      -5.69,
+      32.31,
+      84.25
+    ],
+    "miss_fraction": 0.283,
+    "pss_kb": 196728,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1346,
+    "cpuMs": 1154,
+    "allocatedBytes": 868352,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 3,
+    "scenario": "player_close",
+    "frames": 85,
+    "elapsed_ms": 1344,
+    "draw_to_swap_ms": [
+      10.4,
+      21.73,
+      30.68
+    ],
+    "deadline_delta_ms": [
+      -10.38,
+      -4.02,
+      8.04
+    ],
+    "miss_fraction": 0.024,
+    "pss_kb": 203493,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1343,
+    "cpuMs": 1597,
+    "allocatedBytes": 638976,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 4,
+    "scenario": "home_idle",
+    "frames": 119,
+    "elapsed_ms": 3078,
+    "draw_to_swap_ms": [
+      24.78,
+      25.74,
+      26.68
+    ],
+    "deadline_delta_ms": [
+      -7.74,
+      -7.02,
+      -6.65
+    ],
+    "miss_fraction": 0.008,
+    "pss_kb": 139174,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 3075,
+    "cpuMs": 3404,
+    "allocatedBytes": 4243744,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 4,
+    "scenario": "tabs",
+    "frames": 119,
+    "elapsed_ms": 2234,
+    "draw_to_swap_ms": [
+      22.85,
+      26.84,
+      81.99
+    ],
+    "deadline_delta_ms": [
+      -6.98,
+      -1.77,
+      65.56
+    ],
+    "miss_fraction": 0.05,
+    "pss_kb": 142809,
+    "gl_mtrack_kb": 8934,
+    "wallMs": 2230,
+    "cpuMs": 2935,
+    "allocatedBytes": 7087312,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 4,
+    "scenario": "library_scroll",
+    "frames": 119,
+    "elapsed_ms": 3406,
+    "draw_to_swap_ms": [
+      21.49,
+      28.36,
+      33.61
+    ],
+    "deadline_delta_ms": [
+      -6.87,
+      -3.9,
+      20.09
+    ],
+    "miss_fraction": 0.025,
+    "pss_kb": 156236,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 3417,
+    "cpuMs": 4929,
+    "allocatedBytes": 4145168,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 4,
+    "scenario": "player_open",
+    "frames": 64,
+    "elapsed_ms": 1344,
+    "draw_to_swap_ms": [
+      26.82,
+      44.96,
+      76.67
+    ],
+    "deadline_delta_ms": [
+      -20.34,
+      15.62,
+      25.63
+    ],
+    "miss_fraction": 0.156,
+    "pss_kb": 203621,
+    "gl_mtrack_kb": 11027,
+    "wallMs": 1340,
+    "cpuMs": 1370,
+    "allocatedBytes": 884736,
+    "gcCount": 0
+  },
+  {
+    "phase": "baseline",
+    "iteration": 4,
+    "scenario": "player_close",
+    "frames": 72,
+    "elapsed_ms": 1359,
+    "draw_to_swap_ms": [
+      11.4,
+      27.5,
+      31.7
+    ],
+    "deadline_delta_ms": [
+      -9.43,
+      -1.86,
+      -0.44
+    ],
+    "miss_fraction": 0.014,
+    "pss_kb": 223197,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1367,
+    "cpuMs": 1678,
+    "allocatedBytes": 622592,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 4,
+    "scenario": "home_idle",
+    "frames": 119,
+    "elapsed_ms": 3063,
+    "draw_to_swap_ms": [
+      11.05,
+      12.09,
+      12.61
+    ],
+    "deadline_delta_ms": [
+      -7.52,
+      -6.3,
+      -1.27
+    ],
+    "miss_fraction": 0.008,
+    "pss_kb": 141163,
+    "gl_mtrack_kb": 8550,
+    "wallMs": 3067,
+    "cpuMs": 3560,
+    "allocatedBytes": 4215952,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 4,
+    "scenario": "tabs",
+    "frames": 118,
+    "elapsed_ms": 2218,
+    "draw_to_swap_ms": [
+      23.07,
+      37.56,
+      80.12
+    ],
+    "deadline_delta_ms": [
+      -6.99,
+      1.33,
+      61.88
+    ],
+    "miss_fraction": 0.059,
+    "pss_kb": 143928,
+    "gl_mtrack_kb": 8934,
+    "wallMs": 2213,
+    "cpuMs": 2978,
+    "allocatedBytes": 7017696,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 4,
+    "scenario": "library_scroll",
+    "frames": 118,
+    "elapsed_ms": 3406,
+    "draw_to_swap_ms": [
+      21.36,
+      26.89,
+      31.85
+    ],
+    "deadline_delta_ms": [
+      -6.88,
+      -5.87,
+      10.8
+    ],
+    "miss_fraction": 0.017,
+    "pss_kb": 157154,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 3409,
+    "cpuMs": 4787,
+    "allocatedBytes": 4325344,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 4,
+    "scenario": "player_open",
+    "frames": 72,
+    "elapsed_ms": 1344,
+    "draw_to_swap_ms": [
+      11.36,
+      42.93,
+      60.83
+    ],
+    "deadline_delta_ms": [
+      -6.03,
+      1.96,
+      29.11
+    ],
+    "miss_fraction": 0.097,
+    "pss_kb": 211914,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1338,
+    "cpuMs": 1538,
+    "allocatedBytes": 950272,
+    "gcCount": 0
+  },
+  {
+    "phase": "candidate",
+    "iteration": 4,
+    "scenario": "player_close",
+    "frames": 87,
+    "elapsed_ms": 1359,
+    "draw_to_swap_ms": [
+      10.34,
+      29.86,
+      36.28
+    ],
+    "deadline_delta_ms": [
+      -8.61,
+      -0.21,
+      6.4
+    ],
+    "miss_fraction": 0.046,
+    "pss_kb": 220230,
+    "gl_mtrack_kb": 9318,
+    "wallMs": 1367,
+    "cpuMs": 1580,
+    "allocatedBytes": 720896,
+    "gcCount": 0
+  }
+]

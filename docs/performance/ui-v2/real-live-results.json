@@ -1,0 +1,112 @@
+[
+  {
+    "iteration": 0,
+    "frames": 119,
+    "elapsed_ms": 3422,
+    "draw_ms": [
+      22.28,
+      30.75,
+      47.09
+    ],
+    "deadline_delta_ms": [
+      -6.82,
+      20.94,
+      32.96
+    ],
+    "miss_fraction": 0.101,
+    "pss_kib": 232652,
+    "gl_kib": 10365,
+    "wallMs": 3408,
+    "cpuMs": 5085,
+    "allocatedBytes": 6815744,
+    "gcCount": 1
+  },
+  {
+    "iteration": 1,
+    "frames": 119,
+    "elapsed_ms": 3438,
+    "draw_ms": [
+      21.87,
+      27.58,
+      32.35
+    ],
+    "deadline_delta_ms": [
+      -7.15,
+      -4.4,
+      2.84
+    ],
+    "miss_fraction": 0.025,
+    "pss_kib": 231036,
+    "gl_kib": 9510,
+    "wallMs": 3433,
+    "cpuMs": 4788,
+    "allocatedBytes": 3899712,
+    "gcCount": 0
+  },
+  {
+    "iteration": 2,
+    "frames": 119,
+    "elapsed_ms": 3437,
+    "draw_ms": [
+      22.8,
+      27.32,
+      28.18
+    ],
+    "deadline_delta_ms": [
+      -22.21,
+      -5.57,
+      -1.26
+    ],
+    "miss_fraction": 0.008,
+    "pss_kib": 230241,
+    "gl_kib": 9510,
+    "wallMs": 3438,
+    "cpuMs": 4583,
+    "allocatedBytes": 3817520,
+    "gcCount": 0
+  },
+  {
+    "iteration": 3,
+    "frames": 119,
+    "elapsed_ms": 3453,
+    "draw_ms": [
+      23.12,
+      26.91,
+      28.03
+    ],
+    "deadline_delta_ms": [
+      -7.02,
+      -4.46,
+      -0.83
+    ],
+    "miss_fraction": 0.008,
+    "pss_kib": 232614,
+    "gl_kib": 9510,
+    "wallMs": 3455,
+    "cpuMs": 4617,
+    "allocatedBytes": 3899440,
+    "gcCount": 0
+  },
+  {
+    "iteration": 4,
+    "frames": 119,
+    "elapsed_ms": 3453,
+    "draw_ms": [
+      21.87,
+      26.16,
+      27.28
+    ],
+    "deadline_delta_ms": [
+      -6.88,
+      -3.93,
+      -0.57
+    ],
+    "miss_fraction": 0.008,
+    "pss_kib": 231153,
+    "gl_kib": 10365,
+    "wallMs": 3462,
+    "cpuMs": 4661,
+    "allocatedBytes": 3768368,
+    "gcCount": 0
+  }
+]
