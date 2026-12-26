@@ -1621,7 +1621,7 @@ fun soundoArtworkRequest(
         .data(url)
         .crossfade(false)
         .memoryCacheKey("artwork_$url")
-        .diskCacheKey("artwork_$url")
+        .diskCacheKey(ArtworkCacheKeys.disk(url))
         .build()
 }
 
@@ -1639,8 +1639,8 @@ fun stableSoundoArtworkRequest(
     val builder = ImageRequest.Builder(context)
         .data(url)
         .size(targetSizePx, targetSizePx)
-        .memoryCacheKey("artwork_${targetSizePx}_$url")
-        .diskCacheKey("artwork_$url")
+        .memoryCacheKey(ArtworkCacheKeys.sized(url, targetSizePx))
+        .diskCacheKey(ArtworkCacheKeys.disk(url))
     if (crossfadeDurationMs > 0) {
         builder.crossfade(crossfadeDurationMs)
     } else {
@@ -1822,6 +1822,22 @@ fun SoundoTrackRow(
 }
 
 object LibraryJankCounters {
+    // Release builds never allocate diagnostic counters or retain row/image identifiers.
+    private val store = if (BuildConfig.LIBRARY_DIAGNOSTICS_ALLOWED) LibraryJankCounterStore() else null
+
+    fun setEnabled(value: Boolean) { store?.setEnabled(value) }
+    fun reset(reason: String) { store?.reset(reason) }
+    fun onSoundoAppComposed() { store?.onSoundoAppComposed() }
+    fun onLibraryComposed() { store?.onLibraryComposed() }
+    fun onTrackRowComposed(rowKey: String) { store?.onTrackRowComposed(rowKey) }
+    fun onArtworkRequestCreated(url: String?) { store?.onArtworkRequestCreated(url) }
+    fun onAsyncImageLoading(url: String?) { store?.onAsyncImageLoading(url) }
+    fun onAsyncImageSuccess(url: String?) { store?.onAsyncImageSuccess(url) }
+    fun onAsyncImageError(url: String?) { store?.onAsyncImageError(url) }
+    fun snapshot(label: String) { store?.snapshot(label) }
+}
+
+private class LibraryJankCounterStore {
     @Volatile private var enabled = false
 
     fun setEnabled(value: Boolean) {
