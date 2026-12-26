@@ -1081,10 +1081,8 @@ object LibraryRepository {
                         var localUri = track.localArtworkUri
                         val embedded = extractEmbeddedArtwork(context, track.fileUri)
                         localUri = bestLocalArtwork(context, localUri, embedded)
-                        if (localUri.isNullOrBlank() || !trackLocalArtworkExists(localUri)) {
-                            if (localUri.isNullOrBlank() && !track.artworkUrl.isNullOrBlank()) {
-                                localUri = cacheArtworkSingleFlight(context, track.artworkUrl)
-                            }
+                        if ((localUri.isNullOrBlank() || !trackLocalArtworkExists(localUri)) && !track.artworkUrl.isNullOrBlank()) {
+                            localUri = cacheArtworkSingleFlight(context, track.artworkUrl)
                         }
                         if (!localUri.isNullOrBlank() && localUri != track.localArtworkUri) {
                             if (dao(context).updateSyncedTrackArtwork(
@@ -1106,7 +1104,9 @@ object LibraryRepository {
         }
 
         playlists.forEach { playlist ->
-            if (playlist.localCoverUri.isNullOrBlank() && !playlist.coverUrl.isNullOrBlank()) {
+            if ((playlist.localCoverUri.isNullOrBlank() || !trackLocalArtworkExists(playlist.localCoverUri)) &&
+                !playlist.coverUrl.isNullOrBlank()
+            ) {
                 val local = cacheArtworkSingleFlight(context, playlist.coverUrl) ?: return@forEach
                 dao(context).updateSyncedPlaylistArtwork(
                     playlist.id, playlist.coverUrl, playlist.localCoverUri, playlist.updatedAtMs, local,
