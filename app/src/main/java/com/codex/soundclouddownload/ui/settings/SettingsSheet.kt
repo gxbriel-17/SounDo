@@ -297,7 +297,7 @@ internal fun SettingsSheet(
                                 return@launch
                             }
                             val result = LibraryRepository.deleteAllDownloadedAudio(context)
-                            DownloadScreenState.clearCompletedSingleDownloads()
+                            SingleDownloadState.clearCompletedSingleDownloads()
                             deleteResultText = context.getString(R.string.settings_storage_result, result.deletedFiles, result.foundFiles)
                             deleteInProgress = false
                         }
