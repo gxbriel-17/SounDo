@@ -58,6 +58,7 @@ class PlayerMorphOffsetTest {
                 assertEquals(true, offset.isRunning)
                 offset.drag(-20f, 0f, 500f)
                 oldSettle.join()
+                assertTrue(oldSettle.isCancelled)
                 assertEquals(false, offset.isRunning)
                 assertEquals(480f, offset.value, 0f)
 
