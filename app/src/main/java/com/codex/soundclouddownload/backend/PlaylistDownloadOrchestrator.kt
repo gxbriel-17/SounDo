@@ -354,6 +354,7 @@ object PlaylistDownloadOrchestrator {
                 dao.updatePlaylistTaskState(sessionId, item.position, "QUEUED", null, null, null, System.currentTimeMillis())
             }
         }
+        val counters = QueueProgressCounters(mutableItems)
         val saved = mutableListOf<DownloadResult>()
         var sessionRoute: ActiveRoute? = queue.route
         val stateLock = Mutex()
@@ -368,7 +369,7 @@ object PlaylistDownloadOrchestrator {
                         while (true) {
                             if (isPaused && !isCancelled) {
                                 stateLock.withLock {
-                                    persistProgress(dao, sessionId, mutableItems, "PAUSED")
+                                    persistProgress(dao, sessionId, counters, "PAUSED")
                                 }
                                 awaitUnpausedOrCancelled()
                             }
@@ -417,9 +418,9 @@ object PlaylistDownloadOrchestrator {
                                 val err = "Недостаточно свободного места на устройстве"
                                 stateLock.withLock {
                                     val failedItem = mutableItems[index].copy(downloadState = TrackQueueState.FAILED, error = err)
-                                    updateItem(mutableItems, index, failedItem, onQueueUpdate)
+                                    updateItem(mutableItems, index, failedItem, onQueueUpdate, counters)
                                     dao.updatePlaylistTaskState(sessionId, position, "FAILED", err, null, null, System.currentTimeMillis())
-                                    persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                    persistProgress(dao, sessionId, counters, "DOWNLOADING")
                                 }
                                 skipController.finish(position)
                                 continue
@@ -443,9 +444,9 @@ object PlaylistDownloadOrchestrator {
                                             metadataState = TrackQueueState.READY_METADATA,
                                             error = "Already exists"
                                         )
-                                        updateItem(mutableItems, index, skippedItem, onQueueUpdate)
+                                        updateItem(mutableItems, index, skippedItem, onQueueUpdate, counters)
                                         dao.updatePlaylistTaskState(sessionId, position, "SKIPPED_EXISTS", "Already exists", existing.uri.toString(), existing.bytes, System.currentTimeMillis())
-                                        persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                        persistProgress(dao, sessionId, counters, "DOWNLOADING")
                                     }
                                     AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
                                     AppLogger.i(TAG, "SC_DUPLICATE_SKIPPED position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
@@ -454,7 +455,7 @@ object PlaylistDownloadOrchestrator {
                                 AppLogger.i(TAG, "SC_DUPLICATE_MISS position=$position host=${DownloadDiagnostics.safeHost(item.url)}")
 
                                 stateLock.withLock {
-                                    updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.DOWNLOADING), onQueueUpdate)
+                                    updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.DOWNLOADING), onQueueUpdate, counters)
                                     dao.updatePlaylistTaskState(sessionId, position, "DOWNLOADING", null, null, null, System.currentTimeMillis())
                                 }
                                 primaryActivePosition.compareAndSet(-1, position)
@@ -505,9 +506,9 @@ object PlaylistDownloadOrchestrator {
                                             metadata = metadata,
                                             error = "Already exists"
                                         )
-                                        updateItem(mutableItems, index, skippedItem, onQueueUpdate)
+                                        updateItem(mutableItems, index, skippedItem, onQueueUpdate, counters)
                                         dao.updatePlaylistTaskState(sessionId, position, "SKIPPED_EXISTS", "Already exists", duplicate.uri.toString(), duplicate.bytes, System.currentTimeMillis())
-                                        persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                        persistProgress(dao, sessionId, counters, "DOWNLOADING")
                                     }
                                     AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED_EXISTS position=$position")
                                     continue
@@ -565,10 +566,10 @@ object PlaylistDownloadOrchestrator {
                                     saved += result
                                     sessionRoute = downloadRoute
                                     updatePrefetchSessionRoute(generation, downloadRoute)
-                                    updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.COMPLETED, metadata = metadata), onQueueUpdate)
+                                    updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.COMPLETED, metadata = metadata), onQueueUpdate, counters)
                                     LibraryRepository.rememberSavedAudioAsync(context, result, metadata.thumbnailUrl, metadata.webpageUrl ?: metadata.originalUrl)
                                     dao.updatePlaylistTaskState(sessionId, position, "COMPLETED", null, result.uri.toString(), result.bytes, System.currentTimeMillis())
-                                    persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                    persistProgress(dao, sessionId, counters, "DOWNLOADING")
                                 }
 
                                 AppLogger.i(TAG, "SC_DOWNLOAD_SUCCESS position=$position")
@@ -577,16 +578,18 @@ object PlaylistDownloadOrchestrator {
                             } catch (t: Throwable) {
                                 if (skipController.isRequested(position)) {
                                     stateLock.withLock {
-                                        markTrackSkipped(dao, sessionId, mutableItems, index, onQueueUpdate)
+                                        markTrackSkipped(dao, sessionId, mutableItems, index, onQueueUpdate, counters)
                                     }
                                     continue
                                 }
                                 if (t is CancellationException) {
                                     stateLock.withLock {
+                                        val previousState = mutableItems[index].downloadState
                                         mutableItems[index] = mutableItems[index].copy(
                                             downloadState = TrackQueueState.WAITING,
                                             error = null,
                                         )
+                                        counters.onStateChanged(previousState, TrackQueueState.WAITING)
                                         runCatching { onQueueUpdate(mutableItems.toList()) }
                                             .onFailure { callbackError ->
                                                 if (callbackError !== t) t.addSuppressed(callbackError)
@@ -607,7 +610,7 @@ object PlaylistDownloadOrchestrator {
                                             },
                                             persistSession = {
                                                 stateLock.withLock {
-                                                    persistProgress(dao, sessionId, mutableItems, "PAUSED")
+                                                    persistProgress(dao, sessionId, counters, "PAUSED")
                                                 }
                                             },
                                         )
@@ -620,7 +623,7 @@ object PlaylistDownloadOrchestrator {
                                 if (isCancelled) {
                                     stateLock.withLock {
                                         val queuedItem = mutableItems[index].copy(downloadState = TrackQueueState.WAITING)
-                                        updateItem(mutableItems, index, queuedItem, onQueueUpdate)
+                                        updateItem(mutableItems, index, queuedItem, onQueueUpdate, counters)
                                         dao.updatePlaylistTaskState(sessionId, position, "QUEUED", null, null, null, System.currentTimeMillis())
                                     }
                                     AppLogger.i(TAG, "SC_DOWNLOAD_CANCELLED position=$position")
@@ -629,17 +632,17 @@ object PlaylistDownloadOrchestrator {
                                 if (isPaused && t !is CancellationException) {
                                     stateLock.withLock {
                                         val pausedItem = mutableItems[index].copy(downloadState = TrackQueueState.WAITING, error = null)
-                                        updateItem(mutableItems, index, pausedItem, onQueueUpdate)
+                                        updateItem(mutableItems, index, pausedItem, onQueueUpdate, counters)
                                         dao.updatePlaylistTaskState(sessionId, position, "QUEUED", null, null, null, System.currentTimeMillis())
-                                        persistProgress(dao, sessionId, mutableItems, "PAUSED")
+                                        persistProgress(dao, sessionId, counters, "PAUSED")
                                     }
                                     continue
                                 }
                                 val downloadError = mapDownloadError(t)
                                 stateLock.withLock {
-                                    updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.FAILED, error = downloadError.message), onQueueUpdate)
+                                    updateItem(mutableItems, index, mutableItems[index].copy(downloadState = TrackQueueState.FAILED, error = downloadError.message), onQueueUpdate, counters)
                                     dao.updatePlaylistTaskState(sessionId, position, "FAILED", downloadError.message, null, null, System.currentTimeMillis())
-                                    persistProgress(dao, sessionId, mutableItems, "DOWNLOADING")
+                                    persistProgress(dao, sessionId, counters, "DOWNLOADING")
                                 }
                                 AppLogger.w(TAG, "SC_DOWNLOAD_FAILED position=$position reason=${downloadError.code} failure=${DownloadDiagnostics.failureSummary(t)}")
                                 AppLogger.w(TAG, "SC_PIPELINE_DOWNLOAD_RESULT FAILED reason=${downloadError.code}")
@@ -658,17 +661,15 @@ object PlaylistDownloadOrchestrator {
         val finalStatus = PlaylistSessionRecovery.statusAfterRun(mutableItems, cancelled = isCancelled)
         if (isCancelled) {
             withContext(NonCancellable) {
-                persistProgress(dao, sessionId, mutableItems, finalStatus)
+                persistProgress(dao, sessionId, counters, finalStatus)
             }
         }
 
-        val skippedCount = mutableItems.count {
-            it.downloadState == TrackQueueState.SKIPPED || it.downloadState == TrackQueueState.SKIPPED_EXISTS
-        }
-        val alreadyExistingCount = mutableItems.count { it.downloadState == TrackQueueState.SKIPPED_EXISTS }
+        val skippedCount = counters.skipped
+        val alreadyExistingCount = counters.skippedExists
         AppLogger.i(TAG, "SC_DOWNLOAD_QUEUE_CREATED total=${mutableItems.size} skipped=$skippedCount existing=$alreadyExistingCount")
-        val completedCount = mutableItems.count { it.downloadState == TrackQueueState.COMPLETED }
-        val failedCount = mutableItems.count { it.downloadState == TrackQueueState.FAILED }
+        val completedCount = counters.completed
+        val failedCount = counters.failed
         val playlistResult = PlaylistDownloadResult(queue.title, mutableItems.size, completedCount, failedCount, saved)
         
         // Save to Room Library playlist
@@ -828,23 +829,51 @@ object PlaylistDownloadOrchestrator {
         }
     }
 
-    private suspend fun persistProgress(
-        dao: com.gxbriel.soundo.library.LibraryDao,
-        sessionId: String,
-        items: List<TrackQueueItem>,
-        status: String,
-    ) {
-        var completed = 0
-        var failed = 0
-        var skipped = 0
-        for (item in items) {
-            when (item.downloadState) {
-                TrackQueueState.COMPLETED -> completed++
-                TrackQueueState.FAILED -> failed++
-                TrackQueueState.SKIPPED, TrackQueueState.SKIPPED_EXISTS -> skipped++
+    internal class QueueProgressCounters(items: List<TrackQueueItem>) {
+        var completed: Int = 0
+            private set
+        var failed: Int = 0
+            private set
+        var skipped: Int = 0
+            private set
+        var skippedExists: Int = 0
+            private set
+
+        init {
+            for (item in items) {
+                adjust(item.downloadState, delta = 1)
+            }
+        }
+
+        fun onStateChanged(oldState: TrackQueueState, newState: TrackQueueState) {
+            if (oldState == newState) return
+            adjust(oldState, delta = -1)
+            adjust(newState, delta = 1)
+        }
+
+        private fun adjust(state: TrackQueueState, delta: Int) {
+            when (state) {
+                TrackQueueState.COMPLETED -> completed += delta
+                TrackQueueState.FAILED -> failed += delta
+                TrackQueueState.SKIPPED -> skipped += delta
+                TrackQueueState.SKIPPED_EXISTS -> {
+                    skipped += delta
+                    skippedExists += delta
+                }
                 else -> Unit
             }
         }
+    }
+
+    private suspend fun persistProgress(
+        dao: com.gxbriel.soundo.library.LibraryDao,
+        sessionId: String,
+        counters: QueueProgressCounters,
+        status: String,
+    ) {
+        val completed = counters.completed
+        val failed = counters.failed
+        val skipped = counters.skipped
         val effectiveStatus = when {
             isCancelled -> "CANCELLED"
             isPaused && status == "DOWNLOADING" -> "PAUSED"
@@ -862,11 +891,14 @@ object PlaylistDownloadOrchestrator {
         items: MutableList<TrackQueueItem>,
         index: Int,
         onQueueUpdate: (List<TrackQueueItem>) -> Unit,
+        counters: QueueProgressCounters? = null,
     ) {
         val item = items[index].copy(downloadState = TrackQueueState.SKIPPED, error = null)
-        updateItem(items, index, item, onQueueUpdate)
+        updateItem(items, index, item, onQueueUpdate, counters)
         dao.updatePlaylistTaskState(sessionId, item.position, "SKIPPED", null, null, null, System.currentTimeMillis())
-        persistProgress(dao, sessionId, items, "DOWNLOADING")
+        if (counters != null) {
+            persistProgress(dao, sessionId, counters, "DOWNLOADING")
+        }
         AppLogger.i(TAG, "SC_DOWNLOAD_SKIPPED position=${item.position}")
     }
 
@@ -1118,18 +1150,27 @@ object PlaylistDownloadOrchestrator {
         )
     }
 
-    private suspend fun updateItem(
+    internal suspend fun updateItem(
         items: MutableList<TrackQueueItem>,
         index: Int,
         item: TrackQueueItem,
         onQueueUpdate: (List<TrackQueueItem>) -> Unit,
+        counters: QueueProgressCounters? = null,
+        emitDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Main,
     ) {
+        val previous = items[index]
+        if (previous == item) return
         items[index] = item
-        emitQueue(onQueueUpdate, items.toList())
+        counters?.onStateChanged(previous.downloadState, item.downloadState)
+        emitQueue(onQueueUpdate, items.toList(), emitDispatcher)
     }
 
-    private suspend fun emitQueue(onQueueUpdate: (List<TrackQueueItem>) -> Unit, items: List<TrackQueueItem>) {
-        withContext(Dispatchers.Main) { onQueueUpdate(items) }
+    private suspend fun emitQueue(
+        onQueueUpdate: (List<TrackQueueItem>) -> Unit,
+        items: List<TrackQueueItem>,
+        emitDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Main,
+    ) {
+        withContext(emitDispatcher) { onQueueUpdate(items) }
     }
 
     private fun String?.isPlaceholderTitle(position: Int): Boolean {
