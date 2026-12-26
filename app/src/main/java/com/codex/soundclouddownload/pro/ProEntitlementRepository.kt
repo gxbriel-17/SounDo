@@ -395,9 +395,12 @@ object ProEntitlementRepository {
             _status.value = ProLicenseStatus.Error(notice)
             return@withLock null
         }
-        store(context).put(KEY_RECOVERY_CODE, normalizedCode)
         when {
-            result.status == "succeeded" && result.license != null -> activate(context, result.license)
+            result.status == "succeeded" && result.license != null -> {
+                if (activate(context, result.license)) {
+                    store(context).put(KEY_RECOVERY_CODE, normalizedCode)
+                }
+            }
             result.status == "refunded" -> {
                 store(context).removeSignedLicense(KEY_LICENSE)
                 _status.value = ProLicenseStatus.Free
@@ -481,7 +484,7 @@ object ProEntitlementRepository {
         }
         when (result.status) {
             "refunded" -> {
-                store(context).remove(KEY_LICENSE)
+                store(context).removeSignedLicense(KEY_LICENSE)
                 _status.value = ProLicenseStatus.Free
                 applyAds(context)
             }

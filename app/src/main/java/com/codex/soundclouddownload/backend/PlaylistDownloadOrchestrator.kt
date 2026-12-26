@@ -77,7 +77,7 @@ object PlaylistDownloadOrchestrator {
     @Volatile private var sessionRoutesExhausted: Boolean = false
     private val isCancelled: Boolean get() = controlStateFlow.value.cancelled
     private val isPaused: Boolean get() = controlStateFlow.value.paused
-    @Volatile private var activeSessionId: String? = null
+    @Volatile internal var activeSessionId: String? = null
 
     private fun activatePrefetchGeneration(requestedGeneration: Long): Long = synchronized(prefetchGenerationLock) {
         if (requestedGeneration > 0L && requestedGeneration < currentPrefetchGeneration) {
@@ -126,11 +126,20 @@ object PlaylistDownloadOrchestrator {
 
     suspend fun persistPauseState(context: Context, sessionId: String, paused: Boolean) {
         withContext(Dispatchers.IO) {
-            if (activeSessionId == sessionId && isPaused == paused && !isCancelled) {
-                SoundoDatabase.get(context).libraryDao().updatePlaylistSessionStatus(
-                    sessionId, if (paused) "PAUSED" else "DOWNLOADING", System.currentTimeMillis(),
-                )
-            }
+            persistPauseState(SoundoDatabase.get(context).libraryDao(), sessionId, paused)
+        }
+    }
+
+    internal suspend fun persistPauseState(
+        dao: com.gxbriel.soundo.library.LibraryDao,
+        sessionId: String,
+        paused: Boolean,
+    ) {
+        if (activeSessionId == sessionId && isPaused == paused && !isCancelled) {
+            lastPersistedProgress = null
+            dao.updatePlaylistSessionStatus(
+                sessionId, if (paused) "PAUSED" else "DOWNLOADING", System.currentTimeMillis(),
+            )
         }
     }
 

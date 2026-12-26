@@ -2033,7 +2033,26 @@ internal fun PlaylistDetailScreen(
                     if (playlist.id == FAVORITES_PLAYLIST_ID) {
                         Icon(Icons.Rounded.Favorite, null, tint = SoundoColors.primary, modifier = Modifier.size(64.dp))
                     } else if (!cover.isNullOrBlank()) {
-                        AsyncImage(model = cover, contentDescription = stringResource(R.string.cover), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        val context = LocalContext.current
+                        val density = LocalDensity.current
+                        val coverSizeDp = ((LocalConfiguration.current.screenWidthDp.dp - SoundoSpacing.outerHorizontal * 2).coerceAtLeast(120.dp) * 0.62f)
+                        val coverSizePx = remember(density, coverSizeDp) { with(density) { coverSizeDp.roundToPx() } }
+                        val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+                        val coverRequest = remember(cover, coverSizePx, context) {
+                            stableSoundoArtworkRequest(
+                                context = context,
+                                url = cover,
+                                contextName = "playlist_detail_header",
+                                targetSizePx = coverSizePx,
+                            )
+                        }
+                        AsyncImage(
+                            model = coverRequest,
+                            imageLoader = imageLoader,
+                            contentDescription = stringResource(R.string.cover),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
                     } else {
                         Icon(Icons.Rounded.LibraryMusic, null, tint = SoundoColors.primary, modifier = Modifier.size(64.dp))
                     }
