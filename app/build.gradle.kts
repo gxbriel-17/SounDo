@@ -140,6 +140,7 @@ android {
             // An isolated package for device QA when the user's production app is installed.
             if (providers.gradleProperty("isolatedSearchQa").isPresent) {
                 applicationIdSuffix = ".searchqa"
+                signingConfig = signingConfigs.getByName("debug")
             }
             buildConfigField("boolean", "LIBRARY_DIAGNOSTICS_ALLOWED", "true")
             // No ads in SoundCloud project
