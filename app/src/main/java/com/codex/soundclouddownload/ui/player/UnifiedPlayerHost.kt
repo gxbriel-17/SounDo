@@ -117,9 +117,8 @@ import com.gxbriel.soundo.ui.theme.SoundoSpacing
 import com.gxbriel.soundo.ui.theme.SoundoTypography
 import com.gxbriel.soundo.ui.theme.SoundoHaptics
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.cancelAndJoin
-import com.gxbriel.soundo.ui.components.PlayerDragEvent
-import com.gxbriel.soundo.ui.components.PlayerDragEvents
+import com.gxbriel.soundo.ui.components.PlayerMorphMotion
+import com.gxbriel.soundo.ui.components.playerDragExpands
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -232,78 +231,35 @@ internal fun UnifiedPlayerHost(
         val collapsedTopPx = (fullHeightPx - bottomChromeHeightPx - collapsedHeightPx)
             .coerceAtLeast(0f)
         val expandedTopPx = 0f
-        val offsetY = remember { Animatable(collapsedTopPx) }
+        val offsetY = remember { PlayerMorphMotion(collapsedTopPx) }
         val horizontalPaddingMaxPx = with(density) { SoundoSpacing.l.toPx() }
-        val dragEvents = remember { PlayerDragEvents() }
         val latestPresentation by rememberUpdatedState(presentationState)
         val changePresentation by rememberUpdatedState(onPresentationChange)
-
+        val motionScope = rememberCoroutineScope()
         var isDragging by remember { mutableStateOf(false) }
 
-        LaunchedEffect(expandedTopPx, collapsedTopPx) {
-            var settle: kotlinx.coroutines.Job? = null
-            try {
-                while (true) {
-                    for (event in dragEvents.receive()) {
-                        settle?.cancelAndJoin()
-                        when (event) {
-                            is PlayerDragEvent.Delta -> {
-                                isDragging = true
-                                val next = offsetY.value + event.pixels
-                                offsetY.snapTo(if (next < expandedTopPx) {
-                                    expandedTopPx + (next - expandedTopPx) * 0.25f
-                                } else next.coerceAtMost(collapsedTopPx))
-                            }
-                            is PlayerDragEvent.Stop -> {
-                                val fraction = if (collapsedTopPx <= expandedTopPx) 1f else
-                                    ((offsetY.value - expandedTopPx) / (collapsedTopPx - expandedTopPx)).coerceIn(0f, 1f)
-                                val expand = when {
-                                    event.velocity < -500f -> true
-                                    event.velocity > 500f -> false
-                                    else -> fraction < 0.65f
-                                }
-                                val targetState = if (expand) PlayerPresentationState.EXPANDED else PlayerPresentationState.COLLAPSED
-                                if (targetState != latestPresentation) SoundoHaptics.gestureEnd(view)
-                                isDragging = true
-                                changePresentation(targetState)
-                                settle = launch {
-                                    try {
-                                        offsetY.animateTo(
-                                            targetValue = if (expand) expandedTopPx else collapsedTopPx,
-                                            initialVelocity = event.velocity,
-                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                                        )
-                                    } finally {
-                                        isDragging = false
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } finally {
-                isDragging = false
-            }
-        }
-
+        // Apply each recognised pointer delta in the same callback. No channel,
+        // coroutine dispatch or suspending snapTo sits between input and offset.
         val draggableState = rememberDraggableState { delta ->
-            dragEvents.delta(delta)
-        }
-
-        LaunchedEffect(presentationState) {
-            if (isDragging) return@LaunchedEffect
-            val target = if (presentationState == PlayerPresentationState.EXPANDED) expandedTopPx else collapsedTopPx
-            if (offsetY.targetValue != target) {
-                offsetY.animateTo(
-                    targetValue = target,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
-                )
+            if (delta.isFinite() && delta != 0f) {
+                isDragging = true
+                offsetY.drag(delta, expandedTopPx, collapsedTopPx)
             }
         }
 
-        LaunchedEffect(collapsedTopPx) {
-            if (presentationState == PlayerPresentationState.COLLAPSED && !isDragging && !offsetY.isRunning) {
-                offsetY.snapTo(collapsedTopPx)
+        fun settleAfterDrag(velocity: Float) {
+            val expand = playerDragExpands(offsetY.value, velocity, expandedTopPx, collapsedTopPx)
+            val targetState = if (expand) PlayerPresentationState.EXPANDED else PlayerPresentationState.COLLAPSED
+            if (targetState != latestPresentation) SoundoHaptics.gestureEnd(view)
+            isDragging = false
+            offsetY.settle(motionScope, if (expand) expandedTopPx else collapsedTopPx, velocity)
+            changePresentation(targetState)
+        }
+
+        LaunchedEffect(presentationState, expandedTopPx, collapsedTopPx) {
+            if (!isDragging) {
+                val target = if (presentationState == PlayerPresentationState.EXPANDED) expandedTopPx else collapsedTopPx
+                if (offsetY.targetValue != target) offsetY.settle(motionScope, target)
             }
         }
 
@@ -382,7 +338,7 @@ internal fun UnifiedPlayerHost(
                 .draggable(
                     state = draggableState,
                     orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
-                    onDragStopped = { velocity -> dragEvents.stop(velocity) },
+                    onDragStopped = { velocity -> settleAfterDrag(velocity) },
                 ),
             color = SoundoColors.appBackground,
         ) {
