@@ -71,14 +71,18 @@ internal object LocalWaveformGenerator {
             val durationUs = maxOf(formatDurationUs, fallbackDurationMs.coerceAtLeast(0L) * 1_000L)
             if (durationUs <= 0L || durationUs > MAX_DURATION_US) return@withContext null
 
+            val deadlineMs = SystemClock.elapsedRealtime() + MAX_DECODE_TIME_MS
+
             if (mime.equals("audio/mpeg", ignoreCase = true)) {
                 NativeWaveformDecoder.tryDecodeMp3(context, audioUri, durationUs / 1_000L)?.let {
                     return@withContext it
                 }
             }
+            if (SystemClock.elapsedRealtime() >= deadlineMs) return@withContext null
             FfmpegWaveformDecoder.tryDecode(context, audioUri, durationUs)?.let {
                 return@withContext it
             }
+            if (SystemClock.elapsedRealtime() >= deadlineMs) return@withContext null
 
             extractor.selectTrack(audioTrackIndex)
             decoder = MediaCodec.createDecoderByType(mime)
@@ -103,7 +107,7 @@ internal object LocalWaveformGenerator {
 
             while (!outputEnded) {
                 currentCoroutineContext().ensureActive()
-                if (SystemClock.elapsedRealtime() - decodeStartedAtMs > MAX_DECODE_TIME_MS) return@withContext null
+                if (SystemClock.elapsedRealtime() >= deadlineMs) return@withContext null
 
                 var fedInput = false
                 while (!inputEnded) {

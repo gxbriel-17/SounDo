@@ -13,6 +13,7 @@ import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.TimeUnit
 
 /**
  * Fast local waveform decoder leveraging the already-bundled yt-dlp FFmpeg binary
@@ -68,6 +69,7 @@ internal object FfmpegWaveformDecoder {
         val directFile = resolveReadableFile(context, audioUri)
         val inputArg = directFile?.absolutePath ?: "pipe:0"
         val startMs = SystemClock.elapsedRealtime()
+        val deadlineMs = startMs + DECODE_TIMEOUT_MS
 
         val pb = ProcessBuilder(
             ffmpegBin.absolutePath,
@@ -92,11 +94,12 @@ internal object FfmpegWaveformDecoder {
 
         var process: Process? = null
         var feederThread: Thread? = null
+        var stderrThread: Thread? = null
         try {
             process = pb.start()
             running.set(process)
-            if (cancelled.get()) return null
-            drainErrorStream(process)
+            if (cancelled.get() || SystemClock.elapsedRealtime() >= deadlineMs) return null
+            stderrThread = drainErrorStream(process)
             if (directFile == null) {
                 val inputStream = context.contentResolver.openInputStream(audioUri)
                 if (inputStream == null) {
@@ -139,7 +142,7 @@ internal object FfmpegWaveformDecoder {
             var carryBytes = 0
 
             while (true) {
-                if (cancelled.get()) return null
+                if (cancelled.get() || SystemClock.elapsedRealtime() >= deadlineMs) return null
                 val read = stdout.read(byteBuf, carryBytes, byteBuf.size - carryBytes)
                 if (read <= 0) break
                 val available = carryBytes + read
@@ -164,7 +167,16 @@ internal object FfmpegWaveformDecoder {
                 }
             }
 
-            val exitCode = process.waitFor()
+            val exitCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val remainingMs = (deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+                if (!process.waitFor(remainingMs, TimeUnit.MILLISECONDS)) {
+                    Log.w(TAG, "FFmpeg waitFor timed out")
+                    return null
+                }
+                process.exitValue()
+            } else {
+                process.waitFor()
+            }
             if (exitCode != 0 || !WaveformDecodeCoverage.isComplete(durationUs, totalFrames, SAMPLE_RATE)) {
                 Log.w(TAG, "FFmpeg incomplete: exit=$exitCode, frames=$totalFrames")
                 return null
@@ -181,6 +193,7 @@ internal object FfmpegWaveformDecoder {
             process?.let(::stopProcess)
             runCatching { input.getAndSet(null)?.close() }
             runCatching { feederThread?.interrupt() }
+            runCatching { stderrThread?.interrupt() }
             running.compareAndSet(process, null)
         }
     }
