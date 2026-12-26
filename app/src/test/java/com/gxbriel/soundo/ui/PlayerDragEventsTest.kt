@@ -34,4 +34,15 @@ class PlayerDragEventsTest {
             events.receive(),
         )
     }
+
+    @Test fun coalescesMixedSignDeltasWithoutDroppingDisplacement() = runBlocking {
+        val events = PlayerDragEvents()
+        events.delta(-15f)
+        events.delta(5f)
+        events.delta(-2.5f)
+        assertEquals(
+            listOf(PlayerDragEvent.Delta(-12.5f)),
+            events.receive(),
+        )
+    }
 }
