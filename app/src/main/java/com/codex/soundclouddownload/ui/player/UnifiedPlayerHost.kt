@@ -122,7 +122,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelAndJoin
 import com.gxbriel.soundo.ui.components.PlayerDragEvent
-import com.gxbriel.soundo.ui.components.PlayerDragEvents
+import com.gxbriel.soundo.ui.components.PlayerSettleGeneration
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -243,6 +243,7 @@ internal fun UnifiedPlayerHost(
 
         var isDragging by remember { mutableStateOf(false) }
         var settleJob by remember { mutableStateOf<Job?>(null) }
+        val settleGeneration = remember { PlayerSettleGeneration() }
 
         val draggableState = rememberDraggableState { delta ->
             if (!delta.isFinite() || delta == 0f) return@rememberDraggableState
@@ -353,6 +354,7 @@ internal fun UnifiedPlayerHost(
                     state = draggableState,
                     orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
                     onDragStarted = {
+                        settleGeneration.next()
                         settleJob?.cancel()
                         settleJob = null
                         isDragging = true
@@ -370,6 +372,7 @@ internal fun UnifiedPlayerHost(
                         if (targetState != latestPresentation) SoundoHaptics.gestureEnd(view)
                         isDragging = true
                         changePresentation(targetState)
+                        val generation = settleGeneration.next()
                         settleJob?.cancel()
                         settleJob = scope.launch {
                             try {
@@ -379,7 +382,7 @@ internal fun UnifiedPlayerHost(
                                     animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                 )
                             } finally {
-                                isDragging = false
+                                if (settleGeneration.isCurrent(generation)) isDragging = false
                             }
                         }
                     },

@@ -38,3 +38,10 @@ internal class PlayerDragEvents {
         }
     }
 }
+
+/** Invalidates completion callbacks belonging to an interrupted settle animation. */
+internal class PlayerSettleGeneration {
+    private var generation = 0L
+    fun next(): Long = ++generation
+    fun isCurrent(token: Long): Boolean = token == generation
+}

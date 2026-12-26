@@ -2,11 +2,33 @@ package com.gxbriel.soundo.ui
 
 import com.gxbriel.soundo.ui.components.PlayerDragEvent
 import com.gxbriel.soundo.ui.components.PlayerDragEvents
+import com.gxbriel.soundo.ui.components.PlayerSettleGeneration
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PlayerDragEventsTest {
+    @Test fun interruptedSettleCannotClearNewDrag() = runBlocking {
+        val generations = PlayerSettleGeneration()
+        val old = generations.next()
+        var dragging = true
+        val settle = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally {
+                if (generations.isCurrent(old)) dragging = false
+            }
+        }
+        generations.next()
+        settle.cancel()
+        settle.join()
+        assertTrue(dragging)
+        assertFalse(generations.isCurrent(old))
+    }
+
     @Test fun preservesStopBetweenCoalescedDeltas() = runBlocking {
         val events = PlayerDragEvents()
         events.delta(-10f)
