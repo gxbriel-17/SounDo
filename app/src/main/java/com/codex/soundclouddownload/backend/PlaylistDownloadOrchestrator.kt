@@ -151,6 +151,7 @@ object PlaylistDownloadOrchestrator {
             metadataPrefetch.cancelAllAndClear()
         }
         skipController.reset()
+        metadataPrefetch.cancelAllAndClear()
         SoundCloudDownloadEngine.cancelDownload()
         AppLogger.i(TAG, "SC_PLAYLIST_DOWNLOAD_CANCELLED")
     }
@@ -887,7 +888,7 @@ object PlaylistDownloadOrchestrator {
         }
     }
 
-    private suspend fun persistProgress(
+    internal suspend fun persistProgress(
         dao: com.gxbriel.soundo.library.LibraryDao,
         sessionId: String,
         counters: QueueProgressCounters,
