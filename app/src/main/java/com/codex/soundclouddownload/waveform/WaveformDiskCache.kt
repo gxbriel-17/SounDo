@@ -31,6 +31,7 @@ internal object WaveformDiskCache {
     // A fixed stripe set bounds lock memory for long-lived sessions that profile many files.
     private val keyMutexes = Array(32) { Mutex() }
     private val trimLock = Any()
+    private val trimBudget = WaveformCacheTrimBudget(1024L * 1024L)
 
     private fun mutexFor(key: String): Mutex = keyMutexes[(key.hashCode() and Int.MAX_VALUE) % keyMutexes.size]
 
@@ -108,21 +109,23 @@ internal object WaveformDiskCache {
     suspend fun write(cacheDir: File, digest: ByteArray, profile: WaveformRawProfile) = withContext(Dispatchers.IO) {
         if (profile.count != WaveformPcmAccumulator.CANONICAL_BUCKETS) return@withContext
         val key = cacheKeyHex(digest)
-        mutexFor(key).withLock {
+        val writtenBytes = mutexFor(key).withLock {
             val dir = File(cacheDir, DIR_NAME)
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, "$key.swf2")
             val encoded = encode(digest, profile)
             val atomic = AtomicFile(file)
-            val stream = runCatching { atomic.startWrite() }.getOrNull() ?: return@withLock
+            val stream = runCatching { atomic.startWrite() }.getOrNull() ?: return@withLock 0L
             try {
                 stream.write(encoded)
                 atomic.finishWrite(stream)
+                encoded.size.toLong()
             } catch (_: Throwable) {
                 atomic.failWrite(stream)
+                0L
             }
         }
-        trimIfNeeded(File(cacheDir, DIR_NAME))
+        if (writtenBytes > 0L) trimIfNeeded(File(cacheDir, DIR_NAME), writtenBytes)
     }
 
     internal fun encode(digest: ByteArray, profile: WaveformRawProfile): ByteArray {
@@ -188,7 +191,8 @@ internal object WaveformDiskCache {
         return WaveformRawProfile(durationMs, peaks, sumSq, sampleCounts)
     }
 
-    private fun trimIfNeeded(dir: File) = synchronized(trimLock) {
+    private fun trimIfNeeded(dir: File, writtenBytes: Long) = synchronized(trimLock) {
+        if (!trimBudget.shouldScan(dir, writtenBytes)) return@synchronized
         // AtomicFile may have .new or .bak files while another key is being written.
         val files = dir.listFiles { file ->
             file.name.length == 69 && file.name.endsWith(".swf2")
@@ -208,5 +212,24 @@ internal object WaveformDiskCache {
                 lock.unlock()
             }
         }
+    }
+}
+
+/** Scan on first write and after each MiB of writes, bounding cache overshoot. */
+internal class WaveformCacheTrimBudget(private val intervalBytes: Long) {
+    private var directory: File? = null
+    private var pendingBytes = 0L
+
+    /** Caller serializes access with the cache trim lock. */
+    fun shouldScan(dir: File, writtenBytes: Long): Boolean {
+        if (directory != dir) {
+            directory = dir
+            pendingBytes = 0L
+            return true
+        }
+        pendingBytes += writtenBytes.coerceAtLeast(0L)
+        if (pendingBytes < intervalBytes) return false
+        pendingBytes = 0L
+        return true
     }
 }
