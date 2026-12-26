@@ -21,6 +21,9 @@ import java.nio.ByteOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import com.gxbriel.soundo.waveform.LocalWaveformGenerator
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -43,6 +46,28 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
                     ACTION_CLEAR_LIBRARY_FIXTURE -> withContext(Dispatchers.IO) { clearLibrary(appContext) }
                     ACTION_BEGIN_PLAYER_WINDOW -> beginPlayerWindow()
                     ACTION_END_PLAYER_WINDOW -> endPlayerWindow()
+                    ACTION_START_WAVEFORM_AUDIT -> {
+                        check(appContext.packageName == BENCHMARK_PACKAGE)
+                        synchronized(waveformLock) {
+                            check(waveformResult == null) { "Audit already running or unread" }
+                            waveformResult = "running"
+                        }
+                        auditScope.launch {
+                            waveformResult = try {
+                                withContext(Dispatchers.IO) { auditWaveform(appContext) }
+                            } catch (error: Throwable) {
+                                "error=${error.javaClass.simpleName}"
+                            }
+                        }
+                    }
+                    ACTION_READ_WAVEFORM_AUDIT -> {
+                        val result = synchronized(waveformLock) {
+                            checkNotNull(waveformResult).also {
+                                if (it != "running") waveformResult = null
+                            }
+                        }
+                        pending.setResultData(result)
+                    }
                     ACTION_BEGIN_LIBRARY_DIAGNOSTICS -> {
                         check(appContext.packageName == BENCHMARK_PACKAGE)
                         LibraryJankCounters.setEnabled(false)
@@ -81,6 +106,33 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
                 scope.cancel()
             }
         }
+    }
+
+    private suspend fun auditWaveform(context: Context): String {
+        val tracks = SoundoDatabase.get(context).libraryDao().getTracks()
+            .filter { it.fileUri.startsWith("content://") && it.durationMs > 100_000L }
+            .take(3)
+        fun fdCount(): Int = File("/proc/self/fd").list()?.size ?: -1
+        val samples = mutableListOf<String>()
+        for (track in tracks) {
+            val uri = Uri.parse(track.fileUri)
+            repeat(2) {
+                val before = fdCount()
+                val start = SystemClock.elapsedRealtime()
+                val profile = LocalWaveformGenerator.generateProfile(context, uri, track.durationMs)
+                val elapsed = SystemClock.elapsedRealtime() - start
+                delay(500)
+                samples += "ms=$elapsed,complete=${profile != null},fd=${before}/${fdCount()}"
+            }
+            val before = fdCount()
+            val start = SystemClock.elapsedRealtime()
+            val cancelled = withTimeoutOrNull(25) {
+                LocalWaveformGenerator.generateProfile(context, uri, track.durationMs)
+            } == null
+            delay(1000)
+            samples += "cancelMs=${SystemClock.elapsedRealtime() - start - 1000},cancelled=$cancelled,fd=$before/${fdCount()}"
+        }
+        return "tracks=${tracks.size};" + samples.joinToString(";")
     }
 
     private fun prepareBenchmark(context: Context) {
@@ -229,6 +281,12 @@ class BenchmarkPlayerReceiver : BroadcastReceiver() {
                 )
             }
         }
+
+        private val auditScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val waveformLock = Any()
+        @Volatile private var waveformResult: String? = null
+        const val ACTION_START_WAVEFORM_AUDIT = "com.gxbriel.soundo.benchmark.action.START_WAVEFORM_AUDIT"
+        const val ACTION_READ_WAVEFORM_AUDIT = "com.gxbriel.soundo.benchmark.action.READ_WAVEFORM_AUDIT"
 
         @Volatile private var allocationWindow: AllocationSnapshot? = null
         const val ACTION_BEGIN_LIBRARY_ALLOCATION_WINDOW = "com.gxbriel.soundo.benchmark.action.BEGIN_LIBRARY_ALLOCATION_WINDOW"
