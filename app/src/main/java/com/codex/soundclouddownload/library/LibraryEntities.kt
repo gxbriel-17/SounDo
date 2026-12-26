@@ -43,6 +43,15 @@ object TrackOrigin {
     fun canDeleteFile(origin: String): Boolean = origin == SOUNDO_DOWNLOAD
 }
 
+/** Columns needed for storage reconciliation and artwork recovery. */
+data class StorageTrackSnapshot(
+    val id: String, val soundcloudId: String?, val title: String, val artist: String,
+    val artworkUrl: String?, val localArtworkUri: String?, val fileUri: String,
+    val displayName: String, val relativePath: String?, val bytes: Long, val durationMs: Long,
+    val sourceUrl: String?, val downloadState: String, val origin: String,
+    val updatedAt: Long, val metadataOverridden: Boolean,
+)
+
 data class TrackUpdateStamp(val id: String, val updatedAt: Long, val origin: String)
 
 @Immutable

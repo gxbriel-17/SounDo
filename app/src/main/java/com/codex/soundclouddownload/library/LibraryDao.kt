@@ -95,6 +95,11 @@ interface LibraryDao {
         return matches.sortedByDescending { it.createdAt }
     }
 
+    @Query("""SELECT id, soundcloudId, title, artist, artworkUrl, localArtworkUri, fileUri,
+        displayName, relativePath, bytes, durationMs, sourceUrl, downloadState, origin,
+        updatedAt, metadataOverridden FROM tracks""")
+    suspend fun getStorageTrackSnapshots(): List<StorageTrackSnapshot>
+
     @Query("SELECT id, updatedAt, origin FROM tracks")
     suspend fun getTrackUpdateStamps(): List<TrackUpdateStamp>
 

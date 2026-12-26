@@ -56,6 +56,27 @@ class LibraryDaoOriginSafetyTest {
         assertEquals("My artist", stored.artist)
         assertTrue(stored.metadataOverridden)
     }
+    @Test fun storageSnapshotPreservesReconciliationAndArtworkFields() = runBlocking {
+        val original = track("managed", TrackOrigin.SOUNDO_DOWNLOAD).copy(
+            sourceUrl = "https://example.org/source", soundcloudId = "sc-id",
+            artworkUrl = "https://example.org/cover", localArtworkUri = "file:///cover",
+            metadataOverridden = true,
+        )
+        dao.upsertTrack(original)
+        val snapshot = dao.getStorageTrackSnapshots().single()
+        assertEquals(original.id, snapshot.id)
+        assertEquals(original.fileUri, snapshot.fileUri)
+        assertEquals(original.title, snapshot.title)
+        assertEquals(original.artist, snapshot.artist)
+        assertEquals(original.sourceUrl, snapshot.sourceUrl)
+        assertEquals(original.soundcloudId, snapshot.soundcloudId)
+        assertEquals(original.artworkUrl, snapshot.artworkUrl)
+        assertEquals(original.localArtworkUri, snapshot.localArtworkUri)
+        assertEquals(original.updatedAt, snapshot.updatedAt)
+        assertEquals(original.origin, snapshot.origin)
+        assertTrue(snapshot.metadataOverridden)
+    }
+
     @Test fun incompleteScanDoesNotUpsertPartialRowsOrDeleteExistingRows() = runBlocking {
         dao.upsertTracks(
             listOf(
