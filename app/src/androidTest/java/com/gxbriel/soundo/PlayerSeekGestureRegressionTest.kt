@@ -1,6 +1,8 @@
 package com.gxbriel.soundo
 
+import android.content.ContentUris
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,6 +34,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.math.PI
 import kotlin.math.sin
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -246,6 +249,85 @@ class PlayerSeekGestureRegressionTest {
         } finally {
             compose.runOnIdle { PlayerRepository.clearQueue(context) }
             audio.delete()
+        }
+    }
+
+    @Test
+    fun sliderAndWaveformSeekOnDownloadedLibraryTracks() = runBlocking {
+        compose.mainClock.autoAdvance = false
+        advanceAnimations()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.MediaColumns.VOLUME_NAME,
+        )
+        val track = context.contentResolver.query(
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+            projection,
+            "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.Audio.Media.DURATION} > ? AND ${MediaStore.Audio.Media.SIZE} > 0",
+            arrayOf("Music/SaunDo/", "Music/SounDo-Release-QA/", "110000"),
+            "${MediaStore.Audio.Media._ID} ASC",
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) null else {
+                val id = cursor.getLong(0)
+                val volume = cursor.getString(3)
+                PlayableTrack(
+                    id = "seek-ui-$volume-$id",
+                    title = "Downloaded seek QA track",
+                    artist = "SounDo test",
+                    uri = ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume), id),
+                    durationMs = cursor.getLong(1),
+                    bytes = cursor.getLong(2),
+                )
+            }
+        }
+        assumeTrue("A downloaded seekable track longer than 110 seconds is required", track != null)
+        val fixture = checkNotNull(track)
+        try {
+            compose.runOnIdle { PlayerRepository.playQueue(context, listOf(fixture)) }
+            compose.waitUntil(15_000L) {
+                val progress = PlayerRepository.playerProgressState.value
+                PlayerRepository.state.value.currentTrack?.id == fixture.id &&
+                    PlayerRepository.state.value.isPlaying && progress.isSeekable &&
+                    progress.mediaId == fixture.id && progress.durationMs > 110_000L
+            }
+            val durationMs = PlayerRepository.playerProgressState.value.durationMs
+            advanceAnimations()
+            compose.onNodeWithTag("mini_player").assertIsDisplayed().performClick()
+            advanceAnimations()
+            compose.waitUntil(15_000L) {
+                compose.mainClock.advanceTimeBy(100L)
+                compose.onAllNodesWithTag("player_waveform", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            val waveform = compose.onNodeWithTag("player_waveform", useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed()
+            val slider = compose.onNodeWithTag("player_seek", useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed()
+            val targets = listOf(10_000L, 30_000L, 40_000L, 60_000L, 100_000L, durationMs - 10_000L)
+            targets.forEachIndexed { index, targetMs ->
+                val node = if (index % 2 == 0) slider else waveform
+                val width = node.fetchSemanticsNode().size.width.toFloat()
+                val ratio = (targetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                node.performTouchInput { click(Offset(width * ratio, centerY)) }
+                compose.waitUntil(5_000L) {
+                    val progress = PlayerRepository.playerProgressState.value
+                    progress.mediaId == fixture.id && progress.durationMs > 110_000L && kotlin.math.abs(progress.positionMs - targetMs) <= 1_500L
+                }
+                val actualMs = PlayerRepository.playerProgressState.value.positionMs
+                Log.i(
+                    "PlayerSeekLibraryUi",
+                    "input=${if (index % 2 == 0) "slider" else "waveform"} targetMs=$targetMs actualMs=$actualMs durationMs=$durationMs",
+                )
+                assertTrue(
+                    "${if (index % 2 == 0) "Slider" else "Waveform"} selected $targetMs ms but Media3 reported $actualMs ms",
+                    kotlin.math.abs(actualMs - targetMs) <= 1_500L,
+                )
+            }
+        } finally {
+            compose.runOnIdle { PlayerRepository.clearQueue(context) }
         }
     }
 

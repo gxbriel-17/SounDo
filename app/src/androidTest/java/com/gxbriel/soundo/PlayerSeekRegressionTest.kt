@@ -110,7 +110,7 @@ class PlayerSeekRegressionTest {
         val tracks = context.contentResolver.query(
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), projection,
             "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.Audio.Media.DURATION} > ? AND ${MediaStore.Audio.Media.SIZE} > 0",
-            arrayOf("Music/SaunDo/", "Music/SounDo/", "115000"), "${MediaStore.Audio.Media._ID} ASC",
+            arrayOf("Music/SaunDo/", "Music/SounDo-Release-QA/", "115000"), "${MediaStore.Audio.Media._ID} ASC",
         )?.use { cursor ->
             buildList {
                 while (size < 3 && cursor.moveToNext()) {
@@ -125,9 +125,10 @@ class PlayerSeekRegressionTest {
                 }
             }
         }.orEmpty()
-        assumeTrue("Three accessible downloaded tracks longer than 115 seconds are required", tracks.size == 3)
+        assumeTrue("At least one accessible downloaded track longer than 115 seconds is required", tracks.isNotEmpty())
         try {
-            tracks.forEach { track ->
+            tracks.forEachIndexed { trackIndex, track ->
+                Log.i("PlayerSeekLibrary", "trackIndex=$trackIndex durationMs=${track.durationMs}")
                 instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(track)) }
                 await("downloaded track becomes seekable") {
                     val progress = PlayerRepository.playerProgressState.value
@@ -138,6 +139,8 @@ class PlayerSeekRegressionTest {
                         assertTrue(PlayerRepository.seekTo(target, track.id, track.uri.toString(), 0))
                     }
                     awaitPosition(track.id, target, mediaItemIndex = 0)
+                    val actualMs = PlayerRepository.playerProgressState.value.positionMs
+                    Log.i("PlayerSeekLibrary", "trackIndex=$trackIndex targetMs=$target actualMs=$actualMs")
                 }
             }
         } finally {
