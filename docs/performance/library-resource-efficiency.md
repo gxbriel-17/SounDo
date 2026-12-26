@@ -1,14 +1,38 @@
 # Library resource efficiency
 
-The favorites StateFlow previously started eagerly on first access and retained its Room observer for the process lifetime. It now stops five seconds after the last UI subscriber and expires the replayed set. Existing player, download and library consumers remain supported.
+## Room schema 16 query plans
 
-## Query plan audit
+The earlier schema 9 audit was outdated. These plans use the checked-in
+Room schema 16, including its actual indexes, in an empty host SQLite
+database. They describe query access paths, not Android timings or row counts.
+SQLite versions and data distribution may change the planner's choices.
 
-SQLite EXPLAIN QUERY PLAN against the checked-in Room schema v9 in an in-memory database:
+| Query | Observed plan |
+| --- | --- |
+| downloadedBySource | SEARCH using index_tracks_sourceUrl |
+| downloadedByIdentity | indexed sourceUrl and soundcloudId searches, temporary B-trees for ordering |
+| downloadedByMetadataIdentity candidate page | SEARCH using tracks primary-key index for the id range; text predicates still filter candidates |
+| delete by id | SEARCH using tracks primary-key index |
+| delete by origin and updatedAt | SCAN tracks |
+| isArtworkReferenced | covering searches on tracks.localArtworkUri, tracks.fileUri and playlists.localCoverUri |
+| full tracks ordered by createdAt | SCAN tracks and temporary B-tree |
+| getTrackUpdateStamps | SCAN tracks |
 
-- tracks by id: SEARCH using the primary-key index.
-- tracks by fileUri: SEARCH using index_tracks_fileUri.
-- playlist membership: SEARCH using the covering composite primary-key index.
-- all tracks ordered by createdAt: SCAN and temporary B-tree. This query intentionally returns the complete library. No migration was added without a measured benefit on the device.
+No index was added. Metadata matching must preserve the Kotlin normalization
+fallback for non-ASCII and delimiter-containing values. The scan delete is
+used for an authoritative empty scan; normal reconciliation deletes by ID.
 
-Debug compilation and unit tests passed. Real-device before/after CPU, wakeups and Room query counts for the favorites subscription remain unmeasured. MediaStore generation already skips unchanged scans. Incremental changed-file processing remains a separate task.
+## Storage synchronization
+
+The saved-download scan checks MediaStore version/generation before a scan.
+When generation changes, it currently loads all tracks, scans saved files,
+projects all rows, and reads all update stamps in the reconciliation
+transaction. Only changed rows are upserted. Artwork processing can still
+visit every track. Device audio indexing is a separate staged full snapshot.
+An incomplete scan must not delete rows. Incremental processing requires
+per-volume generation and deletion reconciliation, permission and version
+changes, and protection for concurrent downloads.
+
+The favorites observer stops after its last UI subscriber and expires its
+replay. Real-device SQL, retriever and materialization counts for a single
+added track remain unmeasured. No speedup is claimed.
