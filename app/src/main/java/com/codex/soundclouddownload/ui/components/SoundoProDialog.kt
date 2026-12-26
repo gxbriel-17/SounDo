@@ -1,5 +1,8 @@
 package com.gxbriel.soundo.ui.components
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,8 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalClipboardManager
+import com.gxbriel.soundo.pro.ProRecoveryTxtFormatter
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -100,6 +105,32 @@ fun SoundoProDialog(
     var appeared by remember { mutableStateOf(false) }
     var showRestoreDialog by rememberSaveable { mutableStateOf(false) }
     var restoreCode by rememberSaveable { mutableStateOf("") }
+    var recoveryFeedback by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val createTxtLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val code = recoveryCode ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        val txt = ProRecoveryTxtFormatter.formatRecoveryTxt(
+            recoveryCode = code,
+            activatedAtMs = (status as? ProLicenseStatus.Pro)?.activatedAtMs,
+        )
+        val saved = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(txt.toByteArray(Charsets.UTF_8))
+            } != null
+        }.getOrDefault(false)
+        recoveryFeedback = if (saved) "Ключ сохранён в TXT" else "Не удалось сохранить файл"
+    }
+    val openTxtLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val content = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.getOrNull().orEmpty()
+        val extracted = ProRecoveryTxtFormatter.extractRecoveryCode(content)
+        if (extracted.length >= 32) {
+            restoreCode = extracted
+        }
+    }
     val clipboard = LocalClipboardManager.current
     LaunchedEffect(Unit) { appeared = true }
     val alpha by animateFloatAsState(if (appeared) 1f else 0f, animationSpec = SoundoMotion.NormalFloatSpec, label = "proSheetAlpha")
@@ -221,8 +252,35 @@ fun SoundoProDialog(
                             Text(recoveryCode, style = SoundoTypography.meta, color = SoundoColors.textSecondary)
                             Text(stringResource(R.string.pro_recovery_code_warning),
                                 style = SoundoTypography.meta, color = SoundoColors.textMuted)
-                            TextButton(onClick = { clipboard.setText(AnnotatedString(recoveryCode)) }) {
-                                Text(stringResource(R.string.pro_recovery_code_copy), color = SoundoColors.primary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    clipboard.setText(AnnotatedString(recoveryCode))
+                                    recoveryFeedback = "Ключ скопирован"
+                                }) {
+                                    Text(stringResource(R.string.pro_recovery_code_copy), color = SoundoColors.primary)
+                                }
+                                TextButton(onClick = {
+                                    createTxtLauncher.launch("soundo-pro-recovery.txt")
+                                }) {
+                                    Text("Сохранить в TXT", color = SoundoColors.primary)
+                                }
+                                TextButton(onClick = {
+                                    val txt = ProRecoveryTxtFormatter.formatRecoveryTxt(
+                                        recoveryCode = recoveryCode,
+                                        activatedAtMs = (status as? ProLicenseStatus.Pro)?.activatedAtMs,
+                                    )
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "СаунДо PRO — Ключ восстановления")
+                                        putExtra(Intent.EXTRA_TEXT, txt)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Поделиться ключом восстановления"))
+                                }) {
+                                    Text("Поделиться", color = SoundoColors.textSecondary)
+                                }
+                            }
+                            recoveryFeedback?.let { feedback ->
+                                Text(feedback, style = SoundoTypography.meta, color = SoundoColors.primary)
                             }
                         }
                     }
@@ -240,14 +298,19 @@ fun SoundoProDialog(
             onDismissRequest = { showRestoreDialog = false },
             title = { Text(stringResource(R.string.pro_restore_dialog_title)) },
             text = {
-                OutlinedTextField(
-                    value = restoreCode,
-                    onValueChange = { value ->
-                        restoreCode = value.uppercase().filter { char -> char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" }.take(64)
-                    },
-                    label = { Text(stringResource(R.string.pro_recovery_code_label)) },
-                    singleLine = true,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = restoreCode,
+                        onValueChange = { value ->
+                            restoreCode = ProRecoveryTxtFormatter.extractRecoveryCode(value)
+                        },
+                        label = { Text(stringResource(R.string.pro_recovery_code_label)) },
+                        singleLine = true,
+                    )
+                    TextButton(onClick = { openTxtLauncher.launch(arrayOf("text/plain", "*/*")) }) {
+                        Text("Загрузить из TXT-файла", color = SoundoColors.primary)
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
