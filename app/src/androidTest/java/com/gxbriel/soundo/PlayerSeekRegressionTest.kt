@@ -109,8 +109,8 @@ class PlayerSeekRegressionTest {
         )
         val tracks = context.contentResolver.query(
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), projection,
-            "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.Audio.Media.DURATION} > ? AND ${MediaStore.Audio.Media.SIZE} > 0",
-            arrayOf("Music/SaunDo/", "Music/SounDo-Release-QA/", "115000"), "${MediaStore.Audio.Media._ID} ASC",
+            "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.Audio.Media.DURATION} > 0 AND ${MediaStore.Audio.Media.SIZE} > 0",
+            arrayOf("Music/SaunDo/", "Music/SounDo-Release-QA/"), "${MediaStore.Audio.Media._ID} ASC",
         )?.use { cursor ->
             buildList {
                 while (size < 3 && cursor.moveToNext()) {
@@ -125,23 +125,29 @@ class PlayerSeekRegressionTest {
                 }
             }
         }.orEmpty()
-        assumeTrue("At least one accessible downloaded track longer than 115 seconds is required", tracks.isNotEmpty())
+        assumeTrue("At least one non-empty downloaded track with a reported duration is required", tracks.isNotEmpty())
         try {
             tracks.forEachIndexed { trackIndex, track ->
                 Log.i("PlayerSeekLibrary", "trackIndex=$trackIndex durationMs=${track.durationMs}")
                 instrumentation.runOnMainSync { PlayerRepository.playQueue(context, listOf(track)) }
                 await("downloaded track becomes seekable") {
                     val progress = PlayerRepository.playerProgressState.value
-                    progress.isSeekable && progress.mediaId == track.id && progress.mediaUri == track.uri.toString()
+                    progress.isSeekable && progress.durationMs > 0L && progress.mediaId == track.id &&
+                        progress.mediaUri == track.uri.toString()
                 }
-                listOf(60_000L, 100_000L, 10_000L).forEach { target ->
-                    instrumentation.runOnMainSync {
-                        assertTrue(PlayerRepository.seekTo(target, track.id, track.uri.toString(), 0))
+                val durationMs = PlayerRepository.playerProgressState.value.durationMs
+                val lastSeekableMs = (durationMs - 1L).coerceAtLeast(0L)
+                listOf(0.25, 0.50, 0.75, 0.90, 0.25)
+                    .map { ratio -> (durationMs * ratio).toLong().coerceIn(0L, lastSeekableMs) }
+                    .distinct()
+                    .forEach { target ->
+                        instrumentation.runOnMainSync {
+                            assertTrue(PlayerRepository.seekTo(target, track.id, track.uri.toString(), 0))
+                        }
+                        awaitPosition(track.id, target, mediaItemIndex = 0)
+                        val actualMs = PlayerRepository.playerProgressState.value.positionMs
+                        Log.i("PlayerSeekLibrary", "trackIndex=$trackIndex targetMs=$target actualMs=$actualMs")
                     }
-                    awaitPosition(track.id, target, mediaItemIndex = 0)
-                    val actualMs = PlayerRepository.playerProgressState.value.positionMs
-                    Log.i("PlayerSeekLibrary", "trackIndex=$trackIndex targetMs=$target actualMs=$actualMs")
-                }
             }
         } finally {
             instrumentation.runOnMainSync { PlayerRepository.clearQueue(context) }

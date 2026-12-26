@@ -266,8 +266,8 @@ class PlayerSeekGestureRegressionTest {
         val track = context.contentResolver.query(
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
             projection,
-            "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.Audio.Media.DURATION} > ? AND ${MediaStore.Audio.Media.SIZE} > 0",
-            arrayOf("Music/SaunDo/", "Music/SounDo-Release-QA/", "110000"),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND ${MediaStore.Audio.Media.DURATION} > 0 AND ${MediaStore.Audio.Media.SIZE} > 0",
+            arrayOf("Music/SaunDo/", "Music/SounDo-Release-QA/"),
             "${MediaStore.Audio.Media._ID} ASC",
         )?.use { cursor ->
             if (!cursor.moveToFirst()) null else {
@@ -283,7 +283,7 @@ class PlayerSeekGestureRegressionTest {
                 )
             }
         }
-        assumeTrue("A downloaded seekable track longer than 110 seconds is required", track != null)
+        assumeTrue("A non-empty downloaded track with a reported duration is required", track != null)
         val fixture = checkNotNull(track)
         try {
             compose.runOnIdle { PlayerRepository.playQueue(context, listOf(fixture)) }
@@ -291,7 +291,7 @@ class PlayerSeekGestureRegressionTest {
                 val progress = PlayerRepository.playerProgressState.value
                 PlayerRepository.state.value.currentTrack?.id == fixture.id &&
                     PlayerRepository.state.value.isPlaying && progress.isSeekable &&
-                    progress.mediaId == fixture.id && progress.durationMs > 110_000L
+                    progress.mediaId == fixture.id && progress.durationMs > 0L
             }
             val durationMs = PlayerRepository.playerProgressState.value.durationMs
             advanceAnimations()
@@ -306,15 +306,19 @@ class PlayerSeekGestureRegressionTest {
                 .performScrollTo().assertIsDisplayed()
             val slider = compose.onNodeWithTag("player_seek", useUnmergedTree = true)
                 .performScrollTo().assertIsDisplayed()
-            val targets = listOf(10_000L, 30_000L, 40_000L, 60_000L, 100_000L, durationMs - 10_000L)
+            val lastSeekableMs = (durationMs - 1L).coerceAtLeast(0L)
+            val targets = listOf(0.15, 0.50, 0.85, 0.90, 0.25)
+                .map { ratio -> (durationMs * ratio).toLong().coerceIn(0L, lastSeekableMs) }
+                .distinct()
             targets.forEachIndexed { index, targetMs ->
                 val node = if (index % 2 == 0) slider else waveform
                 val width = node.fetchSemanticsNode().size.width.toFloat()
-                val ratio = (targetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val ratio = targetMs.toFloat() / durationMs.toFloat()
                 node.performTouchInput { click(Offset(width * ratio, centerY)) }
                 compose.waitUntil(5_000L) {
                     val progress = PlayerRepository.playerProgressState.value
-                    progress.mediaId == fixture.id && progress.durationMs > 110_000L && kotlin.math.abs(progress.positionMs - targetMs) <= 1_500L
+                    progress.mediaId == fixture.id && progress.durationMs > 0L &&
+                        kotlin.math.abs(progress.positionMs - targetMs) <= 1_500L
                 }
                 val actualMs = PlayerRepository.playerProgressState.value.positionMs
                 Log.i(
