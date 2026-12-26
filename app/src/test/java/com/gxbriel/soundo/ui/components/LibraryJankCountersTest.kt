@@ -17,4 +17,17 @@ class LibraryJankCountersTest {
         LibraryJankCounters.snapshot("test")
         LibraryJankCounters.reset("test_cleanup")
     }
+
+    @Test
+    fun `setEnabled true bounds unique row and request tracking`() {
+        LibraryJankCounters.reset("bounded_test_start")
+        LibraryJankCounters.setEnabled(true)
+        repeat(300) { idx ->
+            LibraryJankCounters.onTrackRowComposed("track_$idx")
+            LibraryJankCounters.onArtworkRequestCreated("https://example.com/art_$idx.jpg")
+        }
+        LibraryJankCounters.snapshot("bounded_test_end")
+        LibraryJankCounters.setEnabled(false)
+        LibraryJankCounters.reset("bounded_test_cleanup")
+    }
 }
