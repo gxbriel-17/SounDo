@@ -728,9 +728,9 @@ object LibraryRepository {
         try {
             val libraryDao = dao(context)
             val existingTracks = StartupTrace.traceSuspend("SounDo:Library.RoomFirstQuery") {
-                libraryDao.getTracks()
+                libraryDao.getStorageTrackSnapshots()
             }
-            LibraryResourceAudit.tracks(existingTracks.size)
+            LibraryResourceAudit.stamps(existingTracks.size)
             val existingById = existingTracks.associateBy { it.id }
             val playlistsAtScanStart = libraryDao.getPlaylists().associateBy { it.id }
             val scanSnapshot = captureMediaStoreSnapshot(context)
@@ -753,43 +753,41 @@ object LibraryRepository {
                 return@withContext result
             }
             val files = scan.files
-            val tracks: List<TrackEntity> = files.map { saved: SavedAudioFile ->
-                val base = saved.toTrackEntity(localArtworkUri = null)
-                val existing = existingById[base.id]
-                val effectiveDuration = if (base.durationMs > 0L) {
-                    base.durationMs
-                } else {
-                    existing?.durationMs?.takeIf { it > 0L } ?: extractDurationMs(context, saved.uri)
-                }
-                base.copy(
-                    title = existing?.takeIf { it.metadataOverridden }?.title ?: base.title,
-                    artist = existing?.takeIf { it.metadataOverridden }?.artist ?: base.artist,
-                    metadataOverridden = existing?.metadataOverridden ?: false,
-                    durationMs = effectiveDuration,
-                    artworkUrl = base.artworkUrl ?: existing?.artworkUrl,
-                    localArtworkUri = existing?.localArtworkUri,
-                    sourceUrl = existing?.sourceUrl,
-                    soundcloudId = existing?.soundcloudId,
-                    origin = existing?.origin ?: TrackOrigin.UNKNOWN,
-                )
+            val tracksToUpsert = mutableListOf<TrackEntity>()
+            val artworkTracks = mutableListOf<StorageTrackSnapshot>()
+            val currentIds = HashSet<String>(files.size)
+            var durationCount = 0
+            var artworkCount = 0
+            for (saved in files) {
+                val id = saved.uri.toString()
+                currentIds.add(id)
+                val existing = existingById[id]
+                val (artist, title) = splitDisplayName(saved.displayName)
+                val effectiveDuration = saved.durationMs.takeIf { it > 0L }
+                    ?: existing?.durationMs?.takeIf { it > 0L } ?: extractDurationMs(context, saved.uri)
+                val effectiveTitle = existing?.takeIf { it.metadataOverridden }?.title ?: title
+                val effectiveArtist = existing?.takeIf { it.metadataOverridden }?.artist ?: artist
+                val artworkUrl = saved.thumbnailUrl ?: existing?.artworkUrl
+                val changed = existing == null || existing.title != effectiveTitle ||
+                    existing.artist != effectiveArtist || existing.displayName != saved.displayName ||
+                    existing.relativePath != saved.relativePath || existing.bytes != saved.bytes ||
+                    existing.durationMs != effectiveDuration || existing.artworkUrl != artworkUrl ||
+                    existing.downloadState != "DOWNLOADED"
+                val snapshot = if (changed) {
+                    val track = saved.toTrackEntity(localArtworkUri = existing?.localArtworkUri).copy(
+                        title = effectiveTitle, artist = effectiveArtist,
+                        metadataOverridden = existing?.metadataOverridden ?: false,
+                        durationMs = effectiveDuration, artworkUrl = artworkUrl,
+                        sourceUrl = existing?.sourceUrl, soundcloudId = existing?.soundcloudId,
+                        origin = existing?.origin ?: TrackOrigin.UNKNOWN,
+                    )
+                    tracksToUpsert.add(track)
+                    track.toStorageSnapshot()
+                } else checkNotNull(existing)
+                artworkTracks.add(snapshot)
+                if (effectiveDuration > 0) durationCount++
+                if (!artworkUrl.isNullOrBlank()) artworkCount++
             }
-            val tracksToUpsert = tracks.filter { track ->
-                val existing = existingById[track.id]
-                existing == null ||
-                    existing.title != track.title ||
-                    existing.artist != track.artist ||
-                    existing.displayName != track.displayName ||
-                    existing.relativePath != track.relativePath ||
-                    existing.bytes != track.bytes ||
-                    existing.durationMs != track.durationMs ||
-                    existing.artworkUrl != track.artworkUrl ||
-                    existing.localArtworkUri != track.localArtworkUri ||
-                    existing.soundcloudId != track.soundcloudId ||
-                    existing.sourceUrl != track.sourceUrl ||
-                    existing.downloadState != track.downloadState
-                    || existing.origin != track.origin
-            }
-            val currentIds = tracks.map { it.id }.toSet()
             val idsToDelete = tracksMissingFromStorageScan(
                 existingTrackUpdatedAt = existingTracks
                     .filter { TrackOrigin.canDeleteFile(it.origin) }
@@ -838,14 +836,12 @@ object LibraryRepository {
                 }
                 playlists
             }
-            val durationCount = tracks.count { t: TrackEntity -> t.durationMs > 0L }
-            val artworkCount = tracks.count { t: TrackEntity -> !t.artworkUrl.isNullOrBlank() }
             AppLogger.i(
                 TAG,
-                "MEDIASTORE_SYNC_END totalMs=${SystemClock.elapsedRealtime() - startMs} files=${files.size} tracks=${tracks.size} upserted=${tracksToUpsert.size} deleted=$deletedTrackCount candidates=${idsToDelete.size} durations=$durationCount artworkUrls=$artworkCount",
+                "MEDIASTORE_SYNC_END totalMs=${SystemClock.elapsedRealtime() - startMs} files=${files.size} tracks=${artworkTracks.size} upserted=${tracksToUpsert.size} deleted=$deletedTrackCount candidates=${idsToDelete.size} durations=$durationCount artworkUrls=$artworkCount",
             )
             cacheArtworkForSyncedItems(
-                context, tracks,
+                context, artworkTracks,
                 playlists.map { it.toEntity(playlistsAtScanStart[it.id]?.localCoverUri) },
             )
             if (!isScanSnapshotCurrent(context, scanSnapshot)) {
@@ -1147,10 +1143,10 @@ object LibraryRepository {
 
     private suspend fun cacheArtworkForSyncedItems(
         context: Context,
-        tracks: List<TrackEntity>,
+        tracks: List<StorageTrackSnapshot>,
         playlists: List<PlaylistEntity>,
     ) = withContext(Dispatchers.IO) {
-        val updatedTracks = mutableListOf<TrackEntity>()
+        val updatedTracks = mutableListOf<StorageTrackSnapshot>()
         // Limit outstanding work as well as network requests on large libraries.
         tracks.chunked(3).forEach { batch ->
             val updates = coroutineScope { batch.map { track -> async {
@@ -1176,7 +1172,7 @@ object LibraryRepository {
             updatedTracks.addAll(updates.filterNotNull())
         }
         if (updatedTracks.isNotEmpty()) {
-            publishArtwork(context, updatedTracks)
+            publishArtworkUris(context, updatedTracks.associate { it.id to Uri.parse(checkNotNull(it.localArtworkUri)) })
         }
 
         playlists.forEach { playlist ->
@@ -1189,6 +1185,17 @@ object LibraryRepository {
             }
         }
     }
+
+    private suspend fun publishArtworkUris(context: Context, artworks: Map<String, Uri>) =
+        withContext(Dispatchers.Main.immediate) {
+            PlayerRepository.updateTrackArtworks(context, artworks)
+        }
+
+    private fun TrackEntity.toStorageSnapshot() = StorageTrackSnapshot(
+        id, soundcloudId, title, artist, artworkUrl, localArtworkUri, fileUri,
+        displayName, relativePath, bytes, durationMs, sourceUrl, downloadState, origin,
+        updatedAt, metadataOverridden,
+    )
 
     private suspend fun publishArtwork(context: Context, tracks: List<TrackEntity>) = withContext(Dispatchers.Main.immediate) {
         val artworks = tracks.mapNotNull { track ->

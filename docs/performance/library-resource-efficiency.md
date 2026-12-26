@@ -25,14 +25,17 @@ used for an authoritative empty scan; normal reconciliation deletes by ID.
 ## Storage synchronization
 
 The saved-download scan checks MediaStore version/generation before a scan.
-When generation changes, it currently loads all tracks, scans saved files,
-projects all rows, and reads all update stamps in the reconciliation
-transaction. Only changed rows are upserted. Artwork processing can still
-visit every track. Device audio indexing is a separate staged full snapshot.
-An incomplete scan must not delete rows. Incremental processing requires
-per-volume generation and deletion reconciliation, permission and version
-changes, and protection for concurrent downloads.
+Unchanged generations are skipped. When generation changes (or force is used),
+MediaStore is still scanned in full to establish authoritative deletions. Room
+now reads a reconciliation projection without createdAt and constructs full
+TrackEntity values only for changed or new files. Artwork recovery still visits
+all scanned entries and uses the existing conditional update. Incomplete scans
+never delete rows, and concurrent writes remain protected by timestamps.
 
-The favorites observer stops after its last UI subscriber and expires its
-replay. Real-device SQL, retriever and materialization counts for a single
-added track remain unmeasured. No speedup is claimed.
+Host SQLite EXPLAIN on schema 16 confirms source/identity index searches,
+primary-key deletion, and a SCAN for the new storage projection. No index or
+schema migration was added. The projection still visits every track. Device
+SQL counts, MediaMetadataRetriever calls, CPU, allocations and elapsed time
+for a one-file addition are NOT MEASURED. The existing benchmark audit counts
+projection rows as stampRows. Device audio indexing remains a separate staged
+full snapshot.
