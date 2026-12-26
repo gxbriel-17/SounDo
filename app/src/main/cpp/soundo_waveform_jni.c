@@ -32,8 +32,13 @@ static int64_t monotonic_ms(void) {
 }
 
 static int decode_stopped(FdReader* reader) {
-    return monotonic_ms() >= reader->deadlineMs ||
-        (*reader->env)->CallBooleanMethod(reader->env, reader->cancelled, reader->isCancelled);
+    if (monotonic_ms() >= reader->deadlineMs) return 1;
+    jboolean cancelled = (*reader->env)->CallBooleanMethod(reader->env, reader->cancelled, reader->isCancelled);
+    if ((*reader->env)->ExceptionCheck(reader->env)) {
+        (*reader->env)->ExceptionClear(reader->env);
+        return 1;
+    }
+    return cancelled ? 1 : 0;
 }
 
 static size_t fd_read_cb(void* pUserData, void* pBufferOut, size_t bytesToRead) {
