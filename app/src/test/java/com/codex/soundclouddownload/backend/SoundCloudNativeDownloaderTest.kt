@@ -382,6 +382,42 @@ class SoundCloudNativeDownloaderTest {
     }
 
     @Test
+    fun `transient segment http 503 retries through proxy`() = runBlocking {
+        SoundCloudNativeDownloader.clearDirectRouteCooldowns()
+        val manifest = buildManifest(1, withInit = false)
+        val directSegmentCalls = AtomicInteger(0)
+        val proxySegmentCalls = AtomicInteger(0)
+        val directClient = clientWithHandler { url ->
+            if (url.endsWith("playlist.m3u8")) textResponse(url, 200, manifest)
+            else {
+                directSegmentCalls.incrementAndGet()
+                textResponse(url, 503, "temporary upstream failure")
+            }
+        }
+        val proxyClient = clientWithHandler { url ->
+            if (url.contains("seg-")) {
+                proxySegmentCalls.incrementAndGet()
+                bytesResponse(url, 200, "RECOVERED".toByteArray())
+            } else textResponse(url, 404, "not found")
+        }
+        val outFile = File(tempDir, "retry_503.m4a")
+
+        SoundCloudNativeDownloader.downloadHlsStream(
+            proxyUrl = "socks5h://127.0.0.1:10800",
+            playlistUrl = "https://cdn-retry-503.sndcdn.com/playlist.m3u8",
+            outputFile = outFile,
+            trackId = "track_retry_503",
+            onProgress = {},
+            directClientOverride = directClient,
+            proxyClientOverride = proxyClient,
+        )
+
+        assertEquals(1, directSegmentCalls.get())
+        assertEquals(1, proxySegmentCalls.get())
+        assertEquals("RECOVERED", outFile.readText())
+    }
+
+    @Test
     fun `cancellation aborts hls download cleanly`() = runBlocking {
         val manifest = buildManifest(8, withInit = false)
         val directClient = clientWithHandler { url ->

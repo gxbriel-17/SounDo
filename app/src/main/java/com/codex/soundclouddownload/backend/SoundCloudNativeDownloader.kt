@@ -607,7 +607,7 @@ object SoundCloudNativeDownloader {
                 ) { cause -> if (cause != null) call.cancel() }
                 try {
                     call.execute().use { segResp ->
-                        if (segResp.code != 200) throw HttpStatusIOException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
+                        if (segResp.code != 200) throw HlsHttpException(segResp.code)
                         val segBody = segResp.body ?: throw IOException("Empty segment body")
                         val expectedBytes = segBody.contentLength()
                         val segStream = segBody.byteStream()
@@ -656,16 +656,15 @@ object SoundCloudNativeDownloader {
                 return if (!useProxy && proxyClient != null) {
                     directCdnRoutes.directAttempt(segUrl, networkFailure = {
                         segmentContext[kotlinx.coroutines.Job]?.isActive != false &&
-                            it !is HttpStatusIOException && it !is javax.net.ssl.SSLPeerUnverifiedException &&
+                            it !is HlsHttpException && it !is javax.net.ssl.SSLPeerUnverifiedException &&
                             it !is javax.net.ssl.SSLHandshakeException
                     }) { readSegment() }
                 } else readSegment()
-            } catch (e: HttpStatusIOException) {
-                throw e
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
                 lastError = e
                 if (e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException) throw e
+                if (e is HlsHttpException && !HlsSegmentRetry.isTransient(e)) throw e
                 if ((useProxy || proxyClient == null) && !HlsSegmentRetry.isTransient(e)) throw e
                 if (choice?.useProxy == true && segmentContext[kotlinx.coroutines.Job]?.isActive != false) {
                     mediaRouteSpeed.proxyTransportFailed(choice)
