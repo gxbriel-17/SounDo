@@ -1712,7 +1712,7 @@ fun SoundoTrackRow(
     trailingContent: @Composable (() -> Unit)? = null,
 ) {
     val view = LocalView.current
-    val clickModifier = remember(onClick, onLongClick, isSelectionMode) {
+    val clickModifier = remember(onClick, onLongClick) {
         if (onLongClick != null) {
             Modifier.combinedClickable(
                 onClick = {
@@ -1756,7 +1756,7 @@ fun SoundoTrackRow(
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(SoundoRadius.small))
+                .clip(shape)
                 .background(SoundoColors.surfaceElevated),
             contentAlignment = Alignment.Center,
         ) {
@@ -1807,8 +1807,15 @@ fun SoundoTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val subtitleText = remember(artist, metaLine) {
+                when {
+                    artist.isNotBlank() && metaLine.isNotBlank() -> "$artist \u2022 $metaLine"
+                    artist.isNotBlank() -> artist
+                    else -> metaLine
+                }
+            }
             Text(
-                text = listOf(artist, metaLine).filter { it.isNotBlank() }.joinToString(" \u2022 "),
+                text = subtitleText,
                 style = SoundoTypography.bodySmall,
                 color = SoundoColors.textSecondary,
                 maxLines = 1,
@@ -1873,7 +1880,9 @@ private class LibraryJankCounterStore {
         asyncImageErrors.set(0)
         rowCounts.clear()
         requestCounts.clear()
-        AppLogger.i("UI", "LIBRARY_JANK_COUNTERS_RESET reason=$reason")
+        if (BuildConfig.LIBRARY_DIAGNOSTICS_ALLOWED) {
+            AppLogger.i("UI", "LIBRARY_JANK_COUNTERS_RESET reason=$reason")
+        }
     }
 
     fun onSoundoAppComposed() {
