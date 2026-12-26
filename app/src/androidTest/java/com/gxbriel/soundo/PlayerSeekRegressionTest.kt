@@ -113,7 +113,7 @@ class PlayerSeekRegressionTest {
             arrayOf("Music/SaunDo/", "Music/SounDo-Release-QA/"), "${MediaStore.Audio.Media._ID} ASC",
         )?.use { cursor ->
             buildList {
-                while (size < 3 && cursor.moveToNext()) {
+                while (size < 4 && cursor.moveToNext()) {
                     val id = cursor.getLong(0)
                     val volume = cursor.getString(5)
                     add(PlayableTrack(
@@ -125,7 +125,7 @@ class PlayerSeekRegressionTest {
                 }
             }
         }.orEmpty()
-        assumeTrue("At least one non-empty downloaded track with a reported duration is required", tracks.isNotEmpty())
+        assumeTrue("Four non-empty downloaded tracks with reported durations are required", tracks.size == 4)
         try {
             tracks.forEachIndexed { trackIndex, track ->
                 Log.i("PlayerSeekLibrary", "trackIndex=$trackIndex durationMs=${track.durationMs}")
