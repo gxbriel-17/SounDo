@@ -36,6 +36,23 @@ class ReviewPromptPolicyTest {
     }
 
     @Test
+    fun `one attempt persists into one slot and allows another after a day`() {
+        val attempt = ReviewPromptPolicy.recordAttempt(nowMs, emptyList())
+        val (previousAttempt, lastAttempt) = ReviewPromptPolicy.toStoredAttemptPair(attempt)
+
+        assertEquals(0L, previousAttempt)
+        assertEquals(nowMs, lastAttempt)
+        assertTrue(
+            ReviewPromptPolicy.isEligible(
+                nowMs + dayMs,
+                successfulDownloads = 4,
+                attemptTimestampsMs = listOf(previousAttempt, lastAttempt),
+                lastCompletedFlowMs = 0L,
+            ),
+        )
+    }
+
+    @Test
     fun `completed flow has unknown outcome and applies fourteen day cooldown`() {
         assertFalse(eligible(flowCompletedAt = nowMs - 14L * dayMs + 1L))
         assertTrue(eligible(flowCompletedAt = nowMs - 14L * dayMs))

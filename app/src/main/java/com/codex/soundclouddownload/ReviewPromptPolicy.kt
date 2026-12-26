@@ -34,4 +34,14 @@ internal object ReviewPromptPolicy {
             .sorted()
         return (recent + nowMs).takeLast(MAX_ATTEMPTS_PER_WINDOW)
     }
+
+    /** Maps real attempts to the two persisted slots without duplicating a single attempt. */
+    fun toStoredAttemptPair(attemptsMs: List<Long>): Pair<Long, Long> {
+        val attempts = attemptsMs.takeLast(MAX_ATTEMPTS_PER_WINDOW)
+        return when (attempts.size) {
+            0 -> 0L to 0L
+            1 -> 0L to attempts.single()
+            else -> attempts[0] to attempts[1]
+        }
+    }
 }

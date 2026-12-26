@@ -40,9 +40,10 @@ object RuStoreReviewHelper {
         if (!requestInFlight.compareAndSet(false, true)) return
 
         val nextAttempts = ReviewPromptPolicy.recordAttempt(now, attempts)
+        val (previousAttempt, lastAttempt) = ReviewPromptPolicy.toStoredAttemptPair(nextAttempts)
         prefs.edit()
-            .putLong(KEY_PREVIOUS_PROMPT_MS, nextAttempts.getOrElse(0) { 0L })
-            .putLong(KEY_LAST_PROMPT_MS, nextAttempts.last())
+            .putLong(KEY_PREVIOUS_PROMPT_MS, previousAttempt)
+            .putLong(KEY_LAST_PROMPT_MS, lastAttempt)
             .apply()
         requestReview(activity, prefs)
     }
@@ -73,7 +74,6 @@ object RuStoreReviewHelper {
                             AnalyticsManager.review("flow_completed_unknown")
                         }
                         .addOnFailureListener {
-                            recordFlowCompleted(prefs)
                             requestInFlight.set(false)
                             AppLogger.w(TAG, "launchReviewFlow failed")
                             AnalyticsManager.review("flow_failed")
