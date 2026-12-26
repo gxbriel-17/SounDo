@@ -25,6 +25,14 @@ import com.gxbriel.soundo.network.SoundoNetworkDispatcher
 import com.gxbriel.soundo.playback.PlayableTrack
 import com.gxbriel.soundo.playback.PlayerRepository
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,7 +40,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -47,7 +54,6 @@ import java.net.URI
 import java.net.Proxy
 import java.security.MessageDigest
 import java.util.LinkedHashMap
-import java.util.concurrent.ConcurrentHashMap
 
 enum class LibrarySyncState {
     NOT_STARTED,
@@ -64,13 +70,16 @@ object LibraryRepository {
     private const val KEY_MEDIASTORE_GENERATION = "media_store_generation"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncRequests = StorageSyncRequestGate()
-    private const val NEGATIVE_ARTWORK_CACHE_MAX_SIZE = 512
-    private const val NEGATIVE_ARTWORK_TTL_MS = 30L * 60_000L
-    private const val ARTWORK_SYNC_CONCURRENCY = 3
-    private val filesWithoutEmbeddedArtwork = android.util.LruCache<String, Long>(NEGATIVE_ARTWORK_CACHE_MAX_SIZE)
-    private val inFlightArtworkFetches = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
+    private val filesWithoutEmbeddedArtwork = ExpiringNegativeCache()
+    private val failedArtworkRequests = ExpiringNegativeCache(capacity = 256, ttlMs = 30_000)
+    private val artworkLocks = Array(32) { kotlinx.coroutines.sync.Mutex() }
+    private val artworkRequests = Semaphore(3)
+    private val artworkRouteLock = kotlinx.coroutines.sync.Mutex()
     private val artworkResolutionCache = object : LinkedHashMap<String, Int>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 256
+    }
+    private val validatedArtwork = object : LinkedHashMap<String, Boolean>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 256
     }
     private val _syncState = MutableStateFlow(LibrarySyncState.NOT_STARTED)
     val syncState: StateFlow<LibrarySyncState> = _syncState.asStateFlow()
@@ -564,6 +573,10 @@ object LibraryRepository {
 
     fun syncFromStorageAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
+        if (force) {
+            filesWithoutEmbeddedArtwork.clear()
+            failedArtworkRequests.clear()
+        }
         val workerToken = syncRequests.request(force) ?: run {
             AppLogger.i(TAG, "MEDIASTORE_SYNC_COALESCED force=$force")
             return
@@ -704,6 +717,9 @@ object LibraryRepository {
     }
 
     private suspend fun performStorageSync(context: Context): StorageSyncPassResult = withContext(Dispatchers.IO) {
+        // A changed MediaStore generation can contain a replaced file at the same URI.
+        filesWithoutEmbeddedArtwork.clear()
+        removeStaleArtworkTemps(context)
         _syncState.value = LibrarySyncState.SYNCING
         val startMs = SystemClock.elapsedRealtime()
         val scanStartedAtMs = System.currentTimeMillis()
@@ -826,7 +842,10 @@ object LibraryRepository {
                 TAG,
                 "MEDIASTORE_SYNC_END totalMs=${SystemClock.elapsedRealtime() - startMs} files=${files.size} tracks=${tracks.size} upserted=${tracksToUpsert.size} deleted=$deletedTrackCount candidates=${idsToDelete.size} durations=$durationCount artworkUrls=$artworkCount",
             )
-            cacheArtworkForSyncedItems(context, tracks, playlists.map { it.toEntity(null) })
+            cacheArtworkForSyncedItems(
+                context, tracks,
+                playlists.map { it.toEntity(playlistsAtScanStart[it.id]?.localCoverUri) },
+            )
             if (!isScanSnapshotCurrent(context, scanSnapshot)) {
                 AppLogger.w(TAG, "MEDIASTORE_SYNC_RETRY reason=mediasource_changed_during_reconcile")
                 result = StorageSyncPassResult.UNSTABLE
@@ -947,17 +966,37 @@ object LibraryRepository {
 
     private suspend fun cacheArtwork(context: Context, url: String?): String? {
         if (url.isNullOrBlank() || !url.startsWith("http")) return url
+        val source = url.trim()
+        val lock = artworkLocks[(source.hashCode() and Int.MAX_VALUE) % artworkLocks.size]
+        return lock.withLock {
+            artworkRequests.withPermit {
+                // Route activation changes shared network state for SoundCloud.
+                withTimeoutOrNull(60_000L) {
+                    if (SoundoNetworkDispatcher.isSoundCloudUrl(source)) {
+                        artworkRouteLock.withLock { cacheArtworkLocked(context, source) }
+                    } else {
+                        cacheArtworkLocked(context, source)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun cacheArtworkLocked(context: Context, url: String): String? {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return url
         val candidateUrls = artworkCandidates(url)
         val dir = File(context.filesDir, "artwork").apply { mkdirs() }
         candidateUrls.forEach { candidate ->
             val cached = File(dir, "${sha256(candidate)}.jpg")
-            if (cached.exists() && cached.length() > 0L) return Uri.fromFile(cached).toString()
+            if (isValidArtworkFile(cached)) return Uri.fromFile(cached).toString()
         }
+        if (failedArtworkRequests.contains(url)) return null
         return withContext(Dispatchers.IO) {
             runCatching {
                 var lastError: Throwable? = null
 
             for (candidate in candidateUrls) {
+                currentCoroutineContext().ensureActive()
                 val routeAttempts = activeArtworkRoutes(context, candidate)
                 val attempts = (routeAttempts + ("DIRECT" to null))
                     .filter { it.second != null || it.first == "DIRECT" }
@@ -971,7 +1010,7 @@ object LibraryRepository {
                         AppLogger.i(TAG, "ARTWORK_CACHE_SUCCESS path=\"${file.absolutePath}\"")
                         return@runCatching Uri.fromFile(file).toString()
                     }.onFailure {
-                        file.delete()
+                        if (it is CancellationException) throw it
                         lastError = it
                         AppLogger.w(TAG, "ARTWORK_DOWNLOAD_FAILED url=\"$candidate\" route=$routeName reason=\"${it.message}\"")
                     }.getOrNull()?.let { return@runCatching it }
@@ -980,6 +1019,8 @@ object LibraryRepository {
             }
             throw lastError ?: IllegalStateException("artwork cache failed")
             }.onFailure {
+                if (it is CancellationException) throw it
+                failedArtworkRequests.put(url)
                 AppLogger.w(TAG, "LIBRARY_ARTWORK_CACHE_FAILED url=\"$url\" error=\"${it.message}\"")
             }.getOrNull()
         }
@@ -1045,7 +1086,24 @@ object LibraryRepository {
             Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port))
         }.getOrNull()
 
-    private fun downloadArtwork(url: String, file: File, proxy: Proxy?) {
+    private const val MAX_ARTWORK_BYTES = 16L * 1024 * 1024
+
+    private fun publishArtworkFile(file: File, write: (java.io.OutputStream) -> Unit) {
+        val temporary = File.createTempFile("artwork-", ".tmp", file.parentFile)
+        try {
+            temporary.outputStream().use(write)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(temporary.absolutePath, bounds)
+            require(bounds.outWidth in 1..16384 && bounds.outHeight in 1..16384 &&
+                bounds.outWidth.toLong() * bounds.outHeight <= 64_000_000L) { "invalid artwork dimensions" }
+            android.system.Os.rename(temporary.absolutePath, file.absolutePath)
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private suspend fun downloadArtwork(url: String, file: File, proxy: Proxy?) {
+        val requestContext = currentCoroutineContext()
         val connection = if (proxy != null) {
             URI(url).toURL().openConnection(proxy)
         } else {
@@ -1060,10 +1118,27 @@ object LibraryRepository {
         } else if (SoundoNetworkDispatcher.isSoundCloudUrl(url)) {
             connection.setRequestProperty("Referer", "https://soundcloud.com/")
         }
-        connection.inputStream.use { input ->
-            file.outputStream().use { output -> input.copyTo(output) }
+        try {
+            require(connection.contentLengthLong <= MAX_ARTWORK_BYTES) { "artwork response too large" }
+            connection.inputStream.use { input ->
+                publishArtworkFile(file) { output ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        requestContext.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= MAX_ARTWORK_BYTES) { "artwork response too large" }
+                        output.write(buffer, 0, count)
+                    }
+                    requestContext.ensureActive()
+                    check(total > 0L) { "empty artwork response" }
+                }
+            }
+        } finally {
+            connection.disconnect()
         }
-        check(file.length() > 0L) { "empty artwork response" }
     }
 
     private suspend fun cacheArtworkForSyncedItems(
@@ -1071,66 +1146,43 @@ object LibraryRepository {
         tracks: List<TrackEntity>,
         playlists: List<PlaylistEntity>,
     ) = withContext(Dispatchers.IO) {
-        val semaphore = kotlinx.coroutines.sync.Semaphore(ARTWORK_SYNC_CONCURRENCY)
-        val updatedTracks = java.util.Collections.synchronizedList(mutableListOf<TrackEntity>())
-        kotlinx.coroutines.coroutineScope {
-            tracks.forEach { track ->
-                launch {
-                    semaphore.acquire()
-                    try {
-                        var localUri = track.localArtworkUri
-                        val embedded = extractEmbeddedArtwork(context, track.fileUri)
-                        localUri = bestLocalArtwork(context, localUri, embedded)
-                        if ((localUri.isNullOrBlank() || !trackLocalArtworkExists(localUri)) && !track.artworkUrl.isNullOrBlank()) {
-                            localUri = cacheArtworkSingleFlight(context, track.artworkUrl)
-                        }
-                        if (!localUri.isNullOrBlank() && localUri != track.localArtworkUri) {
-                            if (dao(context).updateSyncedTrackArtwork(
-                                    track.id, track.fileUri, track.artworkUrl, track.localArtworkUri, track.updatedAt, localUri,
-                                ) == 1
-                            ) {
-                                updatedTracks.add(track.copy(localArtworkUri = localUri))
-                            }
-                            AppLogger.i(TAG, "LIBRARY_ARTWORK_READY track=\"${track.title}\" path=\"$localUri\"")
-                        }
-                    } finally {
-                        semaphore.release()
-                    }
+        val updatedTracks = mutableListOf<TrackEntity>()
+        // Limit outstanding work as well as network requests on large libraries.
+        tracks.chunked(3).forEach { batch ->
+            val updates = coroutineScope { batch.map { track -> async {
+            var localUri = track.localArtworkUri?.takeIf { trackLocalArtworkExists(context, it) }
+            // A search thumbnail can be much smaller than the cover embedded in the MP3.
+            // Check existing downloads too, so upgrading the app repairs their artwork offline.
+            val embedded = extractEmbeddedArtwork(context, track.fileUri)
+            localUri = bestLocalArtwork(context, localUri, embedded)
+            if (localUri.isNullOrBlank()) {
+                if (!track.artworkUrl.isNullOrBlank()) {
+                    localUri = cacheArtwork(context, track.artworkUrl)
                 }
             }
+            if (!localUri.isNullOrBlank() && localUri != track.localArtworkUri) {
+                val updated = dao(context).updateSyncedTrackArtwork(
+                    track.id, track.fileUri, track.artworkUrl, track.localArtworkUri, track.updatedAt, localUri,
+                ) == 1
+                AppLogger.i(TAG, "LIBRARY_ARTWORK_READY track=\"${track.title}\" path=\"$localUri\"")
+                if (updated) return@async track.copy(localArtworkUri = localUri)
+            }
+            null
+            } }.awaitAll() }
+            updatedTracks.addAll(updates.filterNotNull())
         }
         if (updatedTracks.isNotEmpty()) {
             publishArtwork(context, updatedTracks)
         }
 
         playlists.forEach { playlist ->
-            if ((playlist.localCoverUri.isNullOrBlank() || !trackLocalArtworkExists(playlist.localCoverUri)) &&
-                !playlist.coverUrl.isNullOrBlank()
-            ) {
-                val local = cacheArtworkSingleFlight(context, playlist.coverUrl) ?: return@forEach
+            if (!trackLocalArtworkExists(context, playlist.localCoverUri) && !playlist.coverUrl.isNullOrBlank()) {
+                val local = cacheArtwork(context, playlist.coverUrl) ?: return@forEach
                 dao(context).updateSyncedPlaylistArtwork(
                     playlist.id, playlist.coverUrl, playlist.localCoverUri, playlist.updatedAtMs, local,
                 )
                 AppLogger.i(TAG, "LIBRARY_ARTWORK_CACHED type=playlist title=\"${playlist.title}\"")
             }
-        }
-    }
-
-    private suspend fun cacheArtworkSingleFlight(context: Context, url: String?): String? {
-        val normalized = url?.trim()?.takeIf { it.isNotBlank() } ?: return null
-        inFlightArtworkFetches[normalized]?.let { return it.await() }
-        val deferred = kotlinx.coroutines.CompletableDeferred<String?>()
-        val existing = inFlightArtworkFetches.putIfAbsent(normalized, deferred)
-        if (existing != null) return existing.await()
-        return try {
-            val result = cacheArtwork(context, normalized)
-            deferred.complete(result)
-            result
-        } catch (t: Throwable) {
-            deferred.completeExceptionally(t)
-            throw t
-        } finally {
-            inFlightArtworkFetches.remove(normalized, deferred)
         }
     }
 
@@ -1194,13 +1246,10 @@ object LibraryRepository {
         val uri = Uri.parse(fileUri)
         val dir = File(context.filesDir, "artwork").apply { mkdirs() }
         val targetFile = File(dir, "${sha256(fileUri)}.jpg")
-        if (targetFile.exists() && targetFile.length() > 0L) {
+        if (isValidArtworkFile(targetFile)) {
             return Uri.fromFile(targetFile).toString()
         }
-        val negativeCheckedAt = filesWithoutEmbeddedArtwork.get(fileUri)
-        if (negativeCheckedAt != null && System.currentTimeMillis() - negativeCheckedAt < NEGATIVE_ARTWORK_TTL_MS) {
-            return null
-        }
+        if (filesWithoutEmbeddedArtwork.contains(fileUri)) return null
 
         val retriever = android.media.MediaMetadataRetriever()
         return try {
@@ -1212,14 +1261,13 @@ object LibraryRepository {
                 retriever.setDataSource(fileUri.removePrefix("file://"))
             }
             val pictureBytes = retriever.embeddedPicture ?: run {
-                filesWithoutEmbeddedArtwork.put(fileUri, System.currentTimeMillis())
+                filesWithoutEmbeddedArtwork.put(fileUri)
                 return null
             }
             if (pictureBytes.isEmpty()) return null
 
-            targetFile.outputStream().use { out ->
-                out.write(pictureBytes)
-            }
+            require(pictureBytes.size <= MAX_ARTWORK_BYTES) { "embedded artwork too large" }
+            publishArtworkFile(targetFile) { out -> out.write(pictureBytes) }
             AppLogger.i(TAG, "EMBEDDED_ARTWORK_EXTRACTED uri=$fileUri path=\"${targetFile.absolutePath}\" size=${pictureBytes.size}")
             Uri.fromFile(targetFile).toString()
         } catch (e: Exception) {
@@ -1230,15 +1278,49 @@ object LibraryRepository {
         }
     }
 
-    private fun trackLocalArtworkExists(uriStr: String?): Boolean {
+    private fun isValidArtworkFile(file: File): Boolean {
+        if (!file.isFile || file.length() <= 0L) return false
+        val revision = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+        synchronized(validatedArtwork) { if (validatedArtwork.containsKey(revision)) return true }
+        val valid = runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth !in 1..16384 || bounds.outHeight !in 1..16384 ||
+                bounds.outWidth.toLong() * bounds.outHeight > 64_000_000L
+            ) return@runCatching false
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / 128)
+            }
+            BitmapFactory.decodeFile(file.absolutePath, options)?.let { bitmap ->
+                bitmap.recycle()
+                true
+            } ?: false
+        }.getOrDefault(false)
+        if (valid) synchronized(validatedArtwork) { validatedArtwork[revision] = true }
+        return valid
+    }
+
+    private fun removeStaleArtworkTemps(context: Context) {
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        File(context.filesDir, "artwork").listFiles { file ->
+            file.isFile && file.name.startsWith("artwork-") && file.name.endsWith(".tmp") &&
+                file.lastModified() in 1 until cutoff
+        }?.forEach { it.delete() }
+    }
+
+    private fun trackLocalArtworkExists(context: Context, uriStr: String?): Boolean {
         if (uriStr.isNullOrBlank()) return false
-        if (uriStr.startsWith("file://")) {
-            return File(uriStr.removePrefix("file://")).let { it.exists() && it.length() > 0L }
+        val uri = Uri.parse(uriStr)
+        if (uri.scheme == "file" || uri.scheme == null) {
+            return uri.path?.let { isValidArtworkFile(File(it)) } == true
         }
-        if (uriStr.startsWith("/")) {
-            return File(uriStr).let { it.exists() && it.length() > 0L }
-        }
-        return true
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeStream(input, null, options)
+                options.outWidth > 0 && options.outHeight > 0
+            } == true
+        }.getOrDefault(false)
     }
 
     private fun sha256(value: String): String {
