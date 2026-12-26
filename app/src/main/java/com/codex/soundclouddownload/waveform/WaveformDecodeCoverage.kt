@@ -12,3 +12,13 @@ internal object WaveformDecodeCoverage {
         return decodedUs in (durationUs - tolerance)..(durationUs + tolerance)
     }
 }
+
+/** Container metadata can describe only the first fragment of an audio stream. */
+internal fun waveformDecodeDurationUs(reportedUs: Long, lastSampleUs: Long): Long {
+    if (lastSampleUs <= 0 || lastSampleUs <= reportedUs + WaveformDecodeCoverage.toleranceUs(reportedUs)) {
+        return reportedUs
+    }
+    // The final sample timestamp denotes its start. Coverage tolerance accounts
+    // for the final frame's duration.
+    return lastSampleUs
+}
