@@ -32,6 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -63,7 +64,11 @@ object LibraryRepository {
     private const val KEY_MEDIASTORE_GENERATION = "media_store_generation"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncRequests = StorageSyncRequestGate()
-    private val filesWithoutEmbeddedArtwork = ConcurrentHashMap.newKeySet<String>()
+    private const val NEGATIVE_ARTWORK_CACHE_MAX_SIZE = 512
+    private const val NEGATIVE_ARTWORK_TTL_MS = 30L * 60_000L
+    private const val ARTWORK_SYNC_CONCURRENCY = 3
+    private val filesWithoutEmbeddedArtwork = android.util.LruCache<String, Long>(NEGATIVE_ARTWORK_CACHE_MAX_SIZE)
+    private val inFlightArtworkFetches = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
     private val artworkResolutionCache = object : LinkedHashMap<String, Int>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 256
     }
@@ -1061,23 +1066,34 @@ object LibraryRepository {
         tracks: List<TrackEntity>,
         playlists: List<PlaylistEntity>,
     ) = withContext(Dispatchers.IO) {
-        val updatedTracks = mutableListOf<TrackEntity>()
-        tracks.forEach { track ->
-            var localUri = track.localArtworkUri
-            // A search thumbnail can be much smaller than the cover embedded in the MP3.
-            // Check existing downloads too, so upgrading the app repairs their artwork offline.
-            val embedded = extractEmbeddedArtwork(context, track.fileUri)
-            localUri = bestLocalArtwork(context, localUri, embedded)
-            if (localUri.isNullOrBlank() || !trackLocalArtworkExists(localUri)) {
-                if (localUri.isNullOrBlank() && !track.artworkUrl.isNullOrBlank()) {
-                    localUri = cacheArtwork(context, track.artworkUrl)
+        val semaphore = kotlinx.coroutines.sync.Semaphore(ARTWORK_SYNC_CONCURRENCY)
+        val updatedTracks = java.util.Collections.synchronizedList(mutableListOf<TrackEntity>())
+        kotlinx.coroutines.coroutineScope {
+            tracks.forEach { track ->
+                launch {
+                    semaphore.acquire()
+                    try {
+                        var localUri = track.localArtworkUri
+                        val embedded = extractEmbeddedArtwork(context, track.fileUri)
+                        localUri = bestLocalArtwork(context, localUri, embedded)
+                        if (localUri.isNullOrBlank() || !trackLocalArtworkExists(localUri)) {
+                            if (localUri.isNullOrBlank() && !track.artworkUrl.isNullOrBlank()) {
+                                localUri = cacheArtworkSingleFlight(context, track.artworkUrl)
+                            }
+                        }
+                        if (!localUri.isNullOrBlank() && localUri != track.localArtworkUri) {
+                            if (dao(context).updateSyncedTrackArtwork(
+                                    track.id, track.fileUri, track.artworkUrl, track.localArtworkUri, track.updatedAt, localUri,
+                                ) == 1
+                            ) {
+                                updatedTracks.add(track.copy(localArtworkUri = localUri))
+                            }
+                            AppLogger.i(TAG, "LIBRARY_ARTWORK_READY track=\"${track.title}\" path=\"$localUri\"")
+                        }
+                    } finally {
+                        semaphore.release()
+                    }
                 }
-            }
-            if (!localUri.isNullOrBlank() && localUri != track.localArtworkUri) {
-                if (dao(context).updateSyncedTrackArtwork(
-                    track.id, track.fileUri, track.artworkUrl, track.localArtworkUri, track.updatedAt, localUri,
-                ) == 1) updatedTracks.add(track.copy(localArtworkUri = localUri))
-                AppLogger.i(TAG, "LIBRARY_ARTWORK_READY track=\"${track.title}\" path=\"$localUri\"")
             }
         }
         if (updatedTracks.isNotEmpty()) {
@@ -1086,12 +1102,30 @@ object LibraryRepository {
 
         playlists.forEach { playlist ->
             if (playlist.localCoverUri.isNullOrBlank() && !playlist.coverUrl.isNullOrBlank()) {
-                val local = cacheArtwork(context, playlist.coverUrl) ?: return@forEach
+                val local = cacheArtworkSingleFlight(context, playlist.coverUrl) ?: return@forEach
                 dao(context).updateSyncedPlaylistArtwork(
                     playlist.id, playlist.coverUrl, playlist.localCoverUri, playlist.updatedAtMs, local,
                 )
                 AppLogger.i(TAG, "LIBRARY_ARTWORK_CACHED type=playlist title=\"${playlist.title}\"")
             }
+        }
+    }
+
+    private suspend fun cacheArtworkSingleFlight(context: Context, url: String?): String? {
+        val normalized = url?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        inFlightArtworkFetches[normalized]?.let { return it.await() }
+        val deferred = kotlinx.coroutines.CompletableDeferred<String?>()
+        val existing = inFlightArtworkFetches.putIfAbsent(normalized, deferred)
+        if (existing != null) return existing.await()
+        return try {
+            val result = cacheArtwork(context, normalized)
+            deferred.complete(result)
+            result
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightArtworkFetches.remove(normalized, deferred)
         }
     }
 
@@ -1158,7 +1192,10 @@ object LibraryRepository {
         if (targetFile.exists() && targetFile.length() > 0L) {
             return Uri.fromFile(targetFile).toString()
         }
-        if (fileUri in filesWithoutEmbeddedArtwork) return null
+        val negativeCheckedAt = filesWithoutEmbeddedArtwork.get(fileUri)
+        if (negativeCheckedAt != null && System.currentTimeMillis() - negativeCheckedAt < NEGATIVE_ARTWORK_TTL_MS) {
+            return null
+        }
 
         val retriever = android.media.MediaMetadataRetriever()
         return try {
@@ -1170,7 +1207,7 @@ object LibraryRepository {
                 retriever.setDataSource(fileUri.removePrefix("file://"))
             }
             val pictureBytes = retriever.embeddedPicture ?: run {
-                filesWithoutEmbeddedArtwork.add(fileUri)
+                filesWithoutEmbeddedArtwork.put(fileUri, System.currentTimeMillis())
                 return null
             }
             if (pictureBytes.isEmpty()) return null
