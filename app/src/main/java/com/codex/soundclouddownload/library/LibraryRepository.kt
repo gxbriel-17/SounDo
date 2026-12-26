@@ -25,6 +25,14 @@ import com.gxbriel.soundo.network.SoundoNetworkDispatcher
 import com.gxbriel.soundo.playback.PlayableTrack
 import com.gxbriel.soundo.playback.PlayerRepository
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,6 +71,10 @@ object LibraryRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncRequests = StorageSyncRequestGate()
     private val filesWithoutEmbeddedArtwork = ExpiringNegativeCache()
+    private val failedArtworkRequests = ExpiringNegativeCache(capacity = 256, ttlMs = 30_000)
+    private val artworkLocks = Array(32) { kotlinx.coroutines.sync.Mutex() }
+    private val artworkRequests = Semaphore(3)
+    private val artworkRouteLock = kotlinx.coroutines.sync.Mutex()
     private val artworkResolutionCache = object : LinkedHashMap<String, Int>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 256
     }
@@ -553,7 +565,10 @@ object LibraryRepository {
 
     fun syncFromStorageAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
-        if (force) filesWithoutEmbeddedArtwork.clear()
+        if (force) {
+            filesWithoutEmbeddedArtwork.clear()
+            failedArtworkRequests.clear()
+        }
         val workerToken = syncRequests.request(force) ?: run {
             AppLogger.i(TAG, "MEDIASTORE_SYNC_COALESCED force=$force")
             return
@@ -694,6 +709,8 @@ object LibraryRepository {
     }
 
     private suspend fun performStorageSync(context: Context): StorageSyncPassResult = withContext(Dispatchers.IO) {
+        // A changed MediaStore generation can contain a replaced file at the same URI.
+        filesWithoutEmbeddedArtwork.clear()
         _syncState.value = LibrarySyncState.SYNCING
         val startMs = SystemClock.elapsedRealtime()
         val scanStartedAtMs = System.currentTimeMillis()
@@ -937,17 +954,34 @@ object LibraryRepository {
 
     private suspend fun cacheArtwork(context: Context, url: String?): String? {
         if (url.isNullOrBlank() || !url.startsWith("http")) return url
+        val lock = artworkLocks[(url.hashCode() and Int.MAX_VALUE) % artworkLocks.size]
+        return lock.withLock {
+            artworkRequests.withPermit {
+                // Route activation changes shared network state for SoundCloud.
+                if (SoundoNetworkDispatcher.isSoundCloudUrl(url)) {
+                    artworkRouteLock.withLock { cacheArtworkLocked(context, url) }
+                } else {
+                    cacheArtworkLocked(context, url)
+                }
+            }
+        }
+    }
+
+    private suspend fun cacheArtworkLocked(context: Context, url: String): String? {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return url
         val candidateUrls = artworkCandidates(url)
         val dir = File(context.filesDir, "artwork").apply { mkdirs() }
         candidateUrls.forEach { candidate ->
             val cached = File(dir, "${sha256(candidate)}.jpg")
             if (cached.exists() && cached.length() > 0L) return Uri.fromFile(cached).toString()
         }
+        if (failedArtworkRequests.contains(url)) return null
         return withContext(Dispatchers.IO) {
             runCatching {
                 var lastError: Throwable? = null
 
             for (candidate in candidateUrls) {
+                currentCoroutineContext().ensureActive()
                 val routeAttempts = activeArtworkRoutes(context, candidate)
                 val attempts = (routeAttempts + ("DIRECT" to null))
                     .filter { it.second != null || it.first == "DIRECT" }
@@ -961,6 +995,7 @@ object LibraryRepository {
                         AppLogger.i(TAG, "ARTWORK_CACHE_SUCCESS path=\"${file.absolutePath}\"")
                         return@runCatching Uri.fromFile(file).toString()
                     }.onFailure {
+                        if (it is CancellationException) throw it
                         lastError = it
                         AppLogger.w(TAG, "ARTWORK_DOWNLOAD_FAILED url=\"$candidate\" route=$routeName reason=\"${it.message}\"")
                     }.getOrNull()?.let { return@runCatching it }
@@ -969,6 +1004,8 @@ object LibraryRepository {
             }
             throw lastError ?: IllegalStateException("artwork cache failed")
             }.onFailure {
+                if (it is CancellationException) throw it
+                failedArtworkRequests.put(url)
                 AppLogger.w(TAG, "LIBRARY_ARTWORK_CACHE_FAILED url=\"$url\" error=\"${it.message}\"")
             }.getOrNull()
         }
@@ -1092,7 +1129,9 @@ object LibraryRepository {
         playlists: List<PlaylistEntity>,
     ) = withContext(Dispatchers.IO) {
         val updatedTracks = mutableListOf<TrackEntity>()
-        tracks.forEach { track ->
+        // Limit outstanding work as well as network requests on large libraries.
+        tracks.chunked(3).forEach { batch ->
+            val updates = coroutineScope { batch.map { track -> async {
             var localUri = track.localArtworkUri
             // A search thumbnail can be much smaller than the cover embedded in the MP3.
             // Check existing downloads too, so upgrading the app repairs their artwork offline.
@@ -1104,11 +1143,15 @@ object LibraryRepository {
                 }
             }
             if (!localUri.isNullOrBlank() && localUri != track.localArtworkUri) {
-                if (dao(context).updateSyncedTrackArtwork(
+                val updated = dao(context).updateSyncedTrackArtwork(
                     track.id, track.fileUri, track.artworkUrl, track.localArtworkUri, track.updatedAt, localUri,
-                ) == 1) updatedTracks.add(track.copy(localArtworkUri = localUri))
+                ) == 1
                 AppLogger.i(TAG, "LIBRARY_ARTWORK_READY track=\"${track.title}\" path=\"$localUri\"")
+                if (updated) return@async track.copy(localArtworkUri = localUri)
             }
+            null
+            } }.awaitAll() }
+            updatedTracks.addAll(updates.filterNotNull())
         }
         if (updatedTracks.isNotEmpty()) {
             publishArtwork(context, updatedTracks)
