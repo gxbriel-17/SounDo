@@ -71,7 +71,6 @@ data class PlayerUiState(
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val playbackSpeed: Float = 1.0f,
     val sleepTimerMinutes: Int? = null,
-    val sleepTimerRemainingSeconds: Int? = null,
     val sleepTimerEndOfTrack: Boolean = false,
 )
 

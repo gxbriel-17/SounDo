@@ -347,11 +347,7 @@ private fun SleepTimerPlayerTool(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sleepTimerState by remember {
-        PlayerRepository.hostState
-            .map { it.sleepTimerRemainingSeconds to it.sleepTimerEndOfTrack }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = null to false)
+    val sleepTimerState by PlayerRepository.sleepTimerProgress.collectAsStateWithLifecycle()
     val remaining = sleepTimerState.first
     val endOfTrack = sleepTimerState.second
     val timerActive = endOfTrack || (remaining != null && remaining > 0)
