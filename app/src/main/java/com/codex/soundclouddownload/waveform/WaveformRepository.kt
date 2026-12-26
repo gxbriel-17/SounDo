@@ -37,6 +37,8 @@ object WaveformRepository {
     private const val REQUEST_TIMEOUT_SECONDS = 8L
     private const val MAX_REDIRECTS = 3
     private const val TOTAL_FETCH_TIMEOUT_MS = 10_000L
+    // One budget includes queueing and all decoder fallbacks.
+    internal const val LOCAL_GENERATION_TIMEOUT_MS = 120_000L
     private const val STREAM_CHUNK_BYTES = 8_192
 
     private val cache = WaveformSessionCache(
@@ -138,33 +140,31 @@ object WaveformRepository {
             }
         }
 
-        localGenerationSemaphore.acquire()
-        try {
-            key?.let { cacheKey ->
-                localCache.peek(cacheKey)?.let { return@withContext it }
-            }
-            if (digest != null) {
-                WaveformDiskCache.read(appContext.cacheDir, digest)?.let { cachedProfile ->
-                    val peaks = cachedProfile.toDisplayPeaks(peakCount)
-                    key?.let { localCache.put(it, peaks) }
-                    return@withContext peaks
+        withWaveformGenerationPermit(localGenerationSemaphore, LOCAL_GENERATION_TIMEOUT_MS) {
+                key?.let { cacheKey ->
+                    localCache.peek(cacheKey)?.let { return@withWaveformGenerationPermit it }
                 }
-            }
-            val profile = LocalWaveformGenerator.generateProfile(
-                appContext,
-                audioUri,
-                durationMs,
-            ) ?: return@withContext null
-            val peaks = profile.toDisplayPeaks(peakCount)
-            key?.let { localCache.put(it, peaks) }
-            if (digest != null) {
-                persistScope.launch {
-                    WaveformDiskCache.write(appContext.cacheDir, digest, profile)
+                if (digest != null) {
+                    WaveformDiskCache.read(appContext.cacheDir, digest)?.let { cachedProfile ->
+                        val peaks = cachedProfile.toDisplayPeaks(peakCount)
+                        key?.let { localCache.put(it, peaks) }
+                        return@withWaveformGenerationPermit peaks
+                    }
                 }
-            }
-            peaks
-        } finally {
-            localGenerationSemaphore.release()
+                val profile = LocalWaveformGenerator.generateProfile(
+                    appContext,
+                    audioUri,
+                    durationMs,
+                ) ?: return@withWaveformGenerationPermit null
+                currentCoroutineContext().ensureActive()
+                val peaks = profile.toDisplayPeaks(peakCount)
+                key?.let { localCache.put(it, peaks) }
+                if (digest != null) {
+                    persistScope.launch {
+                        WaveformDiskCache.write(appContext.cacheDir, digest, profile)
+                    }
+                }
+                peaks
         }
     }
 
