@@ -51,18 +51,18 @@ object RuStoreReviewHelper {
                                 AnalyticsManager.review("flow_launched")
                             }
                             .addOnFailureListener { e ->
-                                AppLogger.w(TAG, "launchReviewFlow failed: ${e.message}")
-                                AnalyticsManager.review("flow_failed", e.message)
+                                AppLogger.w(TAG, "launchReviewFlow failed")
+                                AnalyticsManager.review("flow_failed")
                             }
                     }
                 }
                 .addOnFailureListener { e ->
-                    AppLogger.w(TAG, "requestReviewFlow failed: ${e.message}")
-                    AnalyticsManager.review("request_failed", e.message)
+                    AppLogger.w(TAG, "requestReviewFlow failed")
+                    AnalyticsManager.review("request_failed")
                 }
         }.onFailure { e ->
-            AppLogger.w(TAG, "RuStore review unavailable: ${e.message}")
-            AnalyticsManager.review("unavailable", e.message)
+            AppLogger.w(TAG, "RuStore review unavailable")
+            AnalyticsManager.review("unavailable")
         }
     }
 }

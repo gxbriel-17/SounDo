@@ -64,8 +64,8 @@ fun AdBannerHost(
 
                         override fun onAdFailedToLoad(error: AdRequestError) {
                             visible = false
-                            AppLogger.w("AdManager", "${placement.failedEvent} reason=${error.description}")
-                            AnalyticsManager.ad(placement.failedEvent, placement = placement.logicalId, reason = error.description)
+                            AppLogger.w("AdManager", "${placement.failedEvent}")
+                            AnalyticsManager.ad(placement.failedEvent, placement = placement.logicalId)
                         }
 
                         override fun onAdClicked() = Unit
