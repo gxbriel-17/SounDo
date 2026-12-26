@@ -24,6 +24,27 @@ internal class ProLicenseStore(context: Context) {
         check(prefs.edit().remove(key).commit()) { "Could not clear encrypted PRO data" }
     }
 
+    // A signed license is verified against the embedded public key on every read.
+    // Keep a private copy so a temporarily unavailable Android Keystore cannot
+    // make a previously verified lifetime license unreadable.
+    fun signedLicenseCandidates(encryptedKey: String): List<String> = listOfNotNull(
+        prefs.getString(KEY_SIGNED_LICENSE_COPY, null),
+        get(encryptedKey),
+    ).distinct()
+
+    fun saveSignedLicense(encryptedKey: String, license: String) {
+        check(prefs.edit().putString(KEY_SIGNED_LICENSE_COPY, license).commit()) {
+            "Could not persist signed PRO license"
+        }
+        runCatching { put(encryptedKey, license) }
+    }
+
+    fun removeSignedLicense(encryptedKey: String) {
+        check(prefs.edit().remove(KEY_SIGNED_LICENSE_COPY).remove(encryptedKey).commit()) {
+            "Could not remove signed PRO license"
+        }
+    }
+
     private fun encrypt(value: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
@@ -39,7 +60,7 @@ internal class ProLicenseStore(context: Context) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
-            secretKey(),
+            existingSecretKey(),
             GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)),
         )
         cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)).toString(Charsets.UTF_8)
@@ -59,9 +80,17 @@ internal class ProLicenseStore(context: Context) {
         return generator.generateKey()
     }
 
+    private fun existingSecretKey(): SecretKey {
+        val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+        return requireNotNull(store.getKey(KEY_ALIAS, null) as? SecretKey) {
+            "PRO encryption key unavailable"
+        }
+    }
+
     private companion object {
         const val PREFS = "soundo_pro_secure"
         const val KEY_ALIAS = "soundo_pro_secure_v1"
+        const val KEY_SIGNED_LICENSE_COPY = "verified_signed_license_v1"
         const val ANDROID_KEY_STORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
     }

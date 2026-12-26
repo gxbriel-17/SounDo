@@ -15,6 +15,24 @@ import java.util.Currency
 
 class ProEntitlementRepositoryTest {
 
+    @Test
+    fun `invalid license copy does not hide a valid legacy license`() {
+        val pro = ProLicenseStatus.Pro(123L)
+        assertEquals("legacy" to pro, selectVerifiedLicense(listOf("invalid", "legacy")) {
+            if (it == "legacy") pro else null
+        })
+        assertNull(selectVerifiedLicense(listOf("invalid")) { null })
+    }
+
+    @Test
+    fun `reconciliation can recover a missing license without a complete local order`() {
+        assertTrue(shouldReconcileLicense(false, "recovery", null, null))
+        assertTrue(shouldReconcileLicense(false, null, "order", "access"))
+        assertTrue(shouldReconcileLicense(true, null, null, null))
+        assertFalse(shouldReconcileLicense(false, null, "order", null))
+        assertFalse(shouldReconcileLicense(false, null, null, null))
+    }
+
     @After
     fun tearDown() {
         ProEntitlementRepository.setStatusForTest(ProLicenseStatus.Free)
