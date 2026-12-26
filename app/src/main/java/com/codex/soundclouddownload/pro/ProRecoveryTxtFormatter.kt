@@ -18,7 +18,8 @@ object ProRecoveryTxtFormatter {
     const val MAX_IMPORT_BYTES = 16 * 1024
     private val BASE32_TOKEN_REGEX = Regex("""\b[A-Z2-7]{32,64}\b""")
     private val RECOVERY_KEY_REGEX = Regex("""[A-Z2-7]{32}""")
-    private val METADATA_LINE_REGEX = Regex("""[A-Z_]+=.*""")
+    private val METADATA_LINE_REGEX = Regex("""[A-Za-z_][A-Za-z0-9_]*=.*""")
+    private val ACTIVATED_AT_REGEX = Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC""")
 
     fun formatRecoveryTxt(recoveryCode: String, activatedAtMs: Long? = null): String {
         val normalized = extractRecoveryCode(recoveryCode)
@@ -89,7 +90,9 @@ object ProRecoveryTxtFormatter {
         val keyValues = valuesFor(KEY_PREFIX)
         val versions = valuesFor(FORMAT_VERSION_PREFIX)
         val licenseTypes = valuesFor(LICENSE_TYPE_PREFIX)
-        if (keyValues.size != 1 || versions.size > 1 || licenseTypes.size > 1) return null
+        val activationTimes = valuesFor("ACTIVATED_AT=")
+        if (keyValues.size != 1 || versions.size > 1 || licenseTypes.size > 1 || activationTimes.size > 1) return null
+        if (activationTimes.any { !ACTIVATED_AT_REGEX.matches(it) }) return null
         if (versions.isEmpty() != licenseTypes.isEmpty()) return null
         if (versions.isNotEmpty() && (versions.single() != "1" || licenseTypes.single() != "PERPETUAL_PRO")) {
             return null

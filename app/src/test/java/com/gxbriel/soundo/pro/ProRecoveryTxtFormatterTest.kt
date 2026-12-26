@@ -46,6 +46,8 @@ class ProRecoveryTxtFormatterTest {
         assertNull(ProRecoveryTxtFormatter.parseRecoveryTxt("FORMAT_VERSION=1\nLICENSE_TYPE=PERPETUAL_PRO\nRECOVERY_KEY=$sampleKey\nRECOVERY_KEY=$sampleKey"))
         assertNull(ProRecoveryTxtFormatter.parseRecoveryTxt("FORMAT_VERSION=1\nLICENSE_TYPE=PERPETUAL_PRO\nRECOVERY_KEY=$sampleKey trailing"))
         assertNull(ProRecoveryTxtFormatter.parseRecoveryTxt("FORMAT_VERSION=1\nLICENSE_TYPE=PERPETUAL_PRO\nUNEXPECTED_FIELD=active\nRECOVERY_KEY=$sampleKey"))
+        assertNull(ProRecoveryTxtFormatter.parseRecoveryTxt("FORMAT_VERSION=1\nLICENSE_TYPE=PERPETUAL_PRO\nunknown=active\nRECOVERY_KEY=$sampleKey"))
+        assertNull(ProRecoveryTxtFormatter.parseRecoveryTxt("RECOVERY_KEY=$sampleKey\nACTIVATED_AT=invalid"))
     }
 
     @Test
