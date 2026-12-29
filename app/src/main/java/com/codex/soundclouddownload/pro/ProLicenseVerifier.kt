@@ -43,7 +43,7 @@ object ProLicenseVerifier {
         require(payload.getString("amount") == "99.00")
         require(payload.getString("currency") == "RUB")
         val issuedAt = payload.getLong("issuedAt")
-        require(issuedAt > 0L && issuedAt <= System.currentTimeMillis() / 1000L + 300L)
+        require(isValidLicenseIssueTime(issuedAt))
         require(allowTestPayments || !payload.optBoolean("test", false))
 
         val keyBytes = publicKeyPem
@@ -66,6 +66,9 @@ object ProLicenseVerifier {
         val orderId: String,
         val status: ProLicenseStatus.Pro,
     )
+
+    // Lifetime entitlements must remain valid when the device clock is incorrect.
+    internal fun isValidLicenseIssueTime(seconds: Long): Boolean = seconds in 1L..(Long.MAX_VALUE / 1000L)
 
     private fun decode(value: String): ByteArray = Base64.decode(value, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 }
