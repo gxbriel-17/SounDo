@@ -727,6 +727,7 @@ object SoundCloudNativeDownloader {
                 if (e is HlsHttpException && !HlsSegmentRetry.isTransient(e)) throw e
                 lastError = e
                 if (e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException) throw e
+                if (e is HlsHttpException && !HlsSegmentRetry.isTransient(e)) throw e
                 if ((useProxy || proxyClient == null) && !HlsSegmentRetry.isTransient(e)) throw e
                 if (choice?.useProxy == true && e !is HlsHttpException && segmentContext[kotlinx.coroutines.Job]?.isActive != false) {
                     mediaRouteSpeed.proxyTransportFailed(choice)
