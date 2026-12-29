@@ -13,7 +13,20 @@ object ProLicenseVerifier {
     const val LEGACY_KEY_ID = "soundo-pro-2026-12"
     const val YANDEX_KEY_ID = "soundo-pro-yc-2026-12"
 
-    fun verify(token: String, publicKeys: Map<String, String>, allowTestPayments: Boolean): ProLicenseStatus.Pro? = runCatching {
+    fun verify(token: String, publicKeys: Map<String, String>, allowTestPayments: Boolean): ProLicenseStatus.Pro? =
+        verifiedClaims(token, publicKeys, allowTestPayments)?.status
+
+    internal fun verifiedOrderId(
+        token: String,
+        publicKeys: Map<String, String>,
+        allowTestPayments: Boolean,
+    ): String? = verifiedClaims(token, publicKeys, allowTestPayments)?.orderId
+
+    private fun verifiedClaims(
+        token: String,
+        publicKeys: Map<String, String>,
+        allowTestPayments: Boolean,
+    ): VerifiedClaims? = runCatching {
         val parts = token.split('.')
         require(parts.size == 3)
         val header = JSONObject(decode(parts[0]).toString(Charsets.UTF_8))
@@ -43,8 +56,16 @@ object ProLicenseVerifier {
         verifier.initVerify(publicKey)
         verifier.update("${parts[0]}.${parts[1]}".toByteArray(Charsets.UTF_8))
         require(verifier.verify(decode(parts[2])))
-        ProLicenseStatus.Pro(activatedAtMs = issuedAt * 1000L)
+        VerifiedClaims(
+            orderId = payload.getString("orderId"),
+            status = ProLicenseStatus.Pro(activatedAtMs = issuedAt * 1000L),
+        )
     }.getOrNull()
+
+    private data class VerifiedClaims(
+        val orderId: String,
+        val status: ProLicenseStatus.Pro,
+    )
 
     private fun decode(value: String): ByteArray = Base64.decode(value, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 }

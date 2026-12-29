@@ -18,6 +18,7 @@ internal data class YooKassaOrder(
 
 internal data class YooKassaResult(
     val status: String,
+    val orderId: String? = null,
     val license: String? = null,
     val confirmationUrl: String? = null,
     val paymentMethodType: String? = null,
@@ -41,6 +42,7 @@ internal class YooKassaBackendClient {
             } else null
             order to YooKassaResult(
                 status = status,
+                orderId = body.nullableString("orderId"),
                 license = body.nullableString("license"),
                 confirmationUrl = body.confirmationUrl(),
                 paymentMethodType = body.nullableString("paymentMethodType"),
@@ -94,8 +96,9 @@ internal class YooKassaBackendClient {
         return transform(response)
     }
 
-    private fun parseResult(body: JSONObject) = YooKassaResult(
+    internal fun parseResult(body: JSONObject) = YooKassaResult(
         status = body.optString("status", "unknown"),
+        orderId = body.nullableString("orderId"),
         license = body.nullableString("license"),
         confirmationUrl = body.confirmationUrl(),
         paymentMethodType = body.nullableString("paymentMethodType"),

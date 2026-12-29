@@ -14,6 +14,14 @@ class YooKassaBackendClientTest {
     }
 
     @Test
+    fun restoreResponseCarriesOrderIdentityForSafeRefundMatching() {
+        val body = org.json.JSONObject("""{"orderId":"order-a","status":"refunded"}""")
+        val result = YooKassaBackendClient().parseResult(body)
+        assertEquals("order-a", result.orderId)
+        assertEquals("refunded", result.status)
+    }
+
+    @Test
     fun confirmationUrlRequiresAnHttpsAddress() {
         for (value in listOf("null", "", "http://example.test", "https://user@example.test", "not a url")) {
             assertEquals(null, org.json.JSONObject().put("confirmationUrl", value).confirmationUrl())
