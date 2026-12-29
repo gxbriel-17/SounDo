@@ -524,7 +524,7 @@ object ProEntitlementRepository {
         }
         when (result.status) {
             "refunded" -> {
-                store(context).remove(KEY_LICENSE)
+                store(context).removeSignedLicense(KEY_LICENSE)
                 _status.value = ProLicenseStatus.Free
                 applyAds(context)
             }

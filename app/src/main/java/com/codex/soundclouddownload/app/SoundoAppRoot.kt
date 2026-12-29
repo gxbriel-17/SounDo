@@ -779,7 +779,9 @@ internal fun SoundoAppRoot(
                         val result = withContext(Dispatchers.IO) {
                             com.gxbriel.soundo.pro.ProEntitlementRepository.requestRestore(context, code)
                         }
-                        recoveryCode = code.trim().uppercase()
+                        if (result?.status == "succeeded" && com.gxbriel.soundo.pro.ProEntitlementRepository.isProActive) {
+                            recoveryCode = code.trim().uppercase()
+                        }
                         if (result?.confirmationUrl != null && result.confirmationUrl != lastConfirmationUrl) {
                             confirmationRequest = result
                         }

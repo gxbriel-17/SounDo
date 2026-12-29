@@ -97,10 +97,16 @@ class PlaylistOrchestratorPersistenceTest {
             LibraryDao::class.java.classLoader,
             arrayOf(LibraryDao::class.java),
         ) { _, method, args ->
-            if (method.name == "updatePlaylistSessionProgress" && args != null && args.size >= 5) {
-                val completed = args[1] as Int
-                val status = args[4] as String
-                calls.add(status to completed)
+            when (method.name) {
+                "updatePlaylistSessionProgress" -> if (args != null && args.size >= 5) {
+                    val completed = args[1] as Int
+                    val status = args[4] as String
+                    calls.add(status to completed)
+                }
+                "updatePlaylistSessionStatus" -> if (args != null && args.size >= 2) {
+                    val status = args[1] as String
+                    calls.add("STATUS:$status" to -1)
+                }
             }
             Unit
         } as LibraryDao
@@ -123,6 +129,36 @@ class PlaylistOrchestratorPersistenceTest {
 
         assertEquals(listOf("PAUSED" to 1), calls)
         PlaylistDownloadOrchestrator.beginControlSession()
+    }
+
+    @Test
+    fun pauseResumePausePersistsSecondPauseWithoutSkippingDbWrite() = runBlocking {
+        PlaylistDownloadOrchestrator.beginControlSession()
+        val calls = mutableListOf<Pair<String, Int>>()
+        val dao = recordingDao(calls)
+        val counters = PlaylistDownloadOrchestrator.QueueProgressCounters(
+            listOf(item(1, TrackQueueState.COMPLETED), item(2, TrackQueueState.WAITING)),
+        )
+        val sessionId = "https://soundcloud.com/artist/sets/pause-resume-pause-${System.nanoTime()}"
+        PlaylistDownloadOrchestrator.activeSessionId = sessionId
+        try {
+            PlaylistDownloadOrchestrator.pauseDownload()
+            PlaylistDownloadOrchestrator.persistProgress(dao, sessionId, counters, "PAUSED")
+
+            PlaylistDownloadOrchestrator.resumeDownload()
+            PlaylistDownloadOrchestrator.persistPauseState(dao, sessionId, paused = false)
+
+            PlaylistDownloadOrchestrator.pauseDownload()
+            PlaylistDownloadOrchestrator.persistProgress(dao, sessionId, counters, "PAUSED")
+
+            assertEquals(
+                listOf("PAUSED" to 1, "STATUS:DOWNLOADING" to -1, "PAUSED" to 1),
+                calls,
+            )
+        } finally {
+            PlaylistDownloadOrchestrator.activeSessionId = null
+            PlaylistDownloadOrchestrator.beginControlSession()
+        }
     }
 
     @Test

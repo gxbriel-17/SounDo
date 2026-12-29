@@ -453,6 +453,173 @@ class SoundCloudNativeDownloaderTest {
         assertTrue("Job should be cancelled", cancelled || job.isCancelled)
     }
 
+    @Test
+    fun `http 503 segment failure retries via HlsSegmentRetry and recovers`() = runBlocking {
+        val segmentCalls = AtomicInteger(0)
+        val manifest = buildManifest(1, withInit = false)
+        val client = clientWithHandler { url ->
+            when {
+                url.endsWith("playlist.m3u8") -> textResponse(url, 200, manifest)
+                else -> {
+                    if (segmentCalls.incrementAndGet() < 3) {
+                        textResponse(url, 503, "upstream busy")
+                    } else {
+                        bytesResponse(url, 200, "RECOVERED".toByteArray())
+                    }
+                }
+            }
+        }
+        val outFile = File(tempDir, "retry_503.m4a")
+        SoundCloudNativeDownloader.downloadHlsStream(
+            proxyUrl = null,
+            playlistUrl = "https://cdn-503.sndcdn.com/playlist.m3u8",
+            outputFile = outFile,
+            trackId = "track_503",
+            onProgress = {},
+            directClientOverride = client,
+        )
+        assertEquals(3, segmentCalls.get())
+        assertEquals("RECOVERED", outFile.readText())
+    }
+
+    @Test
+    fun `http 401 403 404 throw HlsHttpException without retries or proxy fallback`() = runBlocking {
+        for (statusCode in listOf(401, 403, 404)) {
+            SoundCloudNativeDownloader.clearDirectRouteCooldowns()
+            val directCalls = AtomicInteger(0)
+            val proxyCalls = AtomicInteger(0)
+            val host = "cdn-fastfail-$statusCode.sndcdn.com"
+            val manifest = buildManifest(1, withInit = false)
+
+            val directClient = clientWithHandler { url ->
+                if (url.endsWith("playlist.m3u8")) {
+                    textResponse(url, 200, manifest)
+                } else {
+                    directCalls.incrementAndGet()
+                    textResponse(url, statusCode, "denied")
+                }
+            }
+            val proxyClient = clientWithHandler { url ->
+                proxyCalls.incrementAndGet()
+                bytesResponse(url, 200, "PROXY".toByteArray())
+            }
+
+            val thrown = runCatching {
+                SoundCloudNativeDownloader.downloadHlsStream(
+                    proxyUrl = "socks5h://127.0.0.1:10800",
+                    playlistUrl = "https://$host/playlist.m3u8",
+                    outputFile = File(tempDir, "fastfail_$statusCode.m4a"),
+                    trackId = "track_ff_$statusCode",
+                    onProgress = {},
+                    directClientOverride = directClient,
+                    proxyClientOverride = proxyClient,
+                )
+            }.exceptionOrNull()
+
+            assertTrue("Expected HlsHttpException for $statusCode, got $thrown", thrown is HlsHttpException)
+            assertEquals(statusCode, (thrown as HlsHttpException).status)
+            assertEquals(1, directCalls.get())
+            assertEquals(0, proxyCalls.get())
+        }
+    }
+
+    @Test
+    fun `cancelling stalled manifest fetch closes socket promptly`() = runBlocking {
+        assertCancelsStalledSocket { server, client ->
+            val redirectedClient = client.newBuilder().addInterceptor { chain ->
+                chain.proceed(chain.request().newBuilder().url("http://127.0.0.1:${server.localPort}/playlist.m3u8").build())
+            }.build()
+            SoundCloudNativeDownloader.downloadHlsStream(
+                proxyUrl = null,
+                playlistUrl = "https://test.sndcdn.com/playlist.m3u8",
+                outputFile = File(tempDir, "cancel_manifest.m4a"),
+                trackId = "cancel_manifest",
+                onProgress = {},
+                directClientOverride = redirectedClient,
+            )
+        }
+    }
+
+    @Test
+    fun `cancelling stalled key fetch closes socket promptly`() = runBlocking {
+        assertCancelsStalledSocket { server, client ->
+            val redirectedClient = client.newBuilder().addInterceptor { chain ->
+                val request = chain.request()
+                if (request.url.encodedPath.endsWith(".m3u8")) {
+                    textResponse(
+                        request.url.toString(),
+                        200,
+                        "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://test.sndcdn.com/key\"\n#EXTINF:1,\na.m4s\n#EXT-X-ENDLIST",
+                    )
+                } else {
+                    chain.proceed(request.newBuilder().url("http://127.0.0.1:${server.localPort}/key").build())
+                }
+            }.build()
+            SoundCloudNativeDownloader.downloadHlsStream(
+                proxyUrl = null,
+                playlistUrl = "https://test.sndcdn.com/playlist.m3u8",
+                outputFile = File(tempDir, "cancel_key.m4a"),
+                trackId = "cancel_key",
+                onProgress = {},
+                directClientOverride = redirectedClient,
+            )
+        }
+    }
+
+    @Test
+    fun `cancelling stalled progressive download closes socket promptly`() = runBlocking {
+        assertCancelsStalledSocket { server, client ->
+            val redirectedClient = client.newBuilder().addInterceptor { chain ->
+                chain.proceed(chain.request().newBuilder().url("http://127.0.0.1:${server.localPort}/stream.mp3").build())
+            }.build()
+            SoundCloudNativeDownloader.downloadProgressiveStream(
+                proxyUrl = null,
+                mediaUrl = "https://test.sndcdn.com/stream.mp3",
+                outputFile = File(tempDir, "cancel_prog.mp3"),
+                trackId = "cancel_prog",
+                onProgress = {},
+                directClientOverride = redirectedClient,
+            )
+        }
+    }
+
+    private suspend fun assertCancelsStalledSocket(
+        block: suspend (server: java.net.ServerSocket, baseClient: OkHttpClient) -> Unit,
+    ) = kotlinx.coroutines.coroutineScope {
+        val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val headersSent = java.util.concurrent.CountDownLatch(1)
+        val serverJob = launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n".toByteArray())
+                        flush()
+                    }
+                    headersSent.countDown()
+                    while (socket.getInputStream().read() != -1) Unit
+                }
+            }
+        }
+        val baseClient = OkHttpClient.Builder().build()
+        val download = launch(kotlinx.coroutines.Dispatchers.IO) {
+            block(server, baseClient)
+        }
+        try {
+            assertTrue(headersSent.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            download.cancel()
+            kotlinx.coroutines.withTimeout(3000) { download.join() }
+        } finally {
+            server.close()
+            download.cancel()
+            serverJob.cancel()
+        }
+    }
+
     private fun buildManifest(segmentCount: Int, withInit: Boolean): String = buildString {
         appendLine("#EXTM3U")
         appendLine("#EXT-X-VERSION:7")

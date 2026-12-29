@@ -6,7 +6,10 @@ import java.io.InterruptedIOException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 
-internal class HlsHttpException(val status: Int) : IOException("HLS segment HTTP $status")
+internal class HlsHttpException(
+    val status: Int,
+    message: String = "HLS segment HTTP $status",
+) : IOException(message)
 internal class HlsUnsupportedManifestException(val reason: String) :
     IOException("Unsupported or incomplete HLS media playlist: $reason")
 

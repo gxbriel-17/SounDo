@@ -245,7 +245,7 @@ fun SoundoProDialog(
                                 Text(stringResource(R.string.pro_retry_payment_request), color = SoundoColors.primary)
                             }
                         }
-                        TextButton(onClick = { SoundoHaptics.tap(view); showRestoreDialog = true },
+                        TextButton(onClick = { SoundoHaptics.tap(view); recoveryFeedback = null; showRestoreDialog = true },
                             modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).testTag("pro_restore_button")) {
                             Text(stringResource(R.string.pro_restore_purchase),
                                 style = SoundoTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
@@ -306,7 +306,10 @@ fun SoundoProDialog(
 
     if (showRestoreDialog) {
         AlertDialog(
-            onDismissRequest = { showRestoreDialog = false },
+            onDismissRequest = {
+                recoveryFeedback = null
+                showRestoreDialog = false
+            },
             title = { Text(stringResource(R.string.pro_restore_dialog_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -314,12 +317,16 @@ fun SoundoProDialog(
                         value = restoreCode,
                         onValueChange = { value ->
                             restoreCode = ProRecoveryTxtFormatter.extractRecoveryCode(value)
+                            recoveryFeedback = null
                         },
                         label = { Text(stringResource(R.string.pro_recovery_code_label)) },
                         singleLine = true,
                     )
                     TextButton(onClick = { openTxtLauncher.launch(arrayOf("text/plain", "*/*")) }) {
                         Text("Загрузить из TXT-файла", color = SoundoColors.primary)
+                    }
+                    recoveryFeedback?.takeIf { it.isNotBlank() }?.let { feedback ->
+                        Text(feedback, style = SoundoTypography.meta, color = SoundoColors.error)
                     }
                 }
             },
@@ -328,12 +335,16 @@ fun SoundoProDialog(
                     enabled = restoreCode.length >= 32,
                     onClick = {
                         onRestoreClick(restoreCode)
+                        recoveryFeedback = null
                         showRestoreDialog = false
                     },
                 ) { Text(stringResource(R.string.pro_restore_purchase)) }
             },
             dismissButton = {
-                TextButton(onClick = { showRestoreDialog = false }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = {
+                    recoveryFeedback = null
+                    showRestoreDialog = false
+                }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }

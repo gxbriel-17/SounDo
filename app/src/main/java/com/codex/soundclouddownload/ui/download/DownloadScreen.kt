@@ -1617,6 +1617,18 @@ private fun PlaylistPreviewCard(
                 horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
             ) {
                 val coverUrl = queue.artworkUrl ?: items.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+                val context = LocalContext.current
+                val density = LocalDensity.current
+                val coverSizePx = remember(density) { with(density) { 64.dp.roundToPx() } }
+                val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+                val coverRequest = remember(coverUrl, coverSizePx, context) {
+                    stableSoundoArtworkRequest(
+                        context = context,
+                        url = coverUrl,
+                        contextName = "playlist_preview_header",
+                        targetSizePx = coverSizePx,
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(64.dp)
@@ -1624,9 +1636,10 @@ private fun PlaylistPreviewCard(
                         .background(SoundoColors.surfaceElevated),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (!coverUrl.isNullOrBlank()) {
+                    if (coverRequest != null) {
                         AsyncImage(
-                            model = coverUrl,
+                            model = coverRequest,
+                            imageLoader = imageLoader,
                             contentDescription = stringResource(R.string.cover),
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
@@ -1982,7 +1995,17 @@ private fun PlaylistTrackRow(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val targetSizePx = remember(density) { with(density) { 34.dp.roundToPx() } }
     val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+    val thumbnailRequest = remember(item.thumbnailUrl, targetSizePx, context) {
+        stableSoundoArtworkRequest(
+            context = context,
+            url = item.thumbnailUrl,
+            contextName = "playlist_track_row",
+            targetSizePx = targetSizePx,
+        )
+    }
     val rowBorder = if (isActive) BorderStroke(1.dp, SoundoColors.primary.copy(alpha = 0.5f)) else null
     val rowBg = if (isActive) SoundoColors.primary.copy(alpha = 0.08f) else SoundoColors.surfaceElevated
 
@@ -2072,9 +2095,9 @@ private fun PlaylistTrackRow(
                     .background(SoundoColors.surface),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!item.thumbnailUrl.isNullOrBlank()) {
+                if (thumbnailRequest != null) {
                     AsyncImage(
-                        model = item.thumbnailUrl,
+                        model = thumbnailRequest,
                         imageLoader = imageLoader,
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),

@@ -113,6 +113,7 @@ object SoundCloudNativeDownloader {
         val transferStartMs = System.currentTimeMillis()
         var hlsDurationMs = 0L
         for ((index, candidate) in candidates.withIndex()) {
+            currentCoroutineContext().ensureActive()
             try {
                 val resolveStart = System.currentTimeMillis()
                 val finalStreamUrl = SoundCloudNativeResolver.resolveStreamUrl(context, candidate, track.trackAuth, proxyUrl, priority)
@@ -150,6 +151,7 @@ object SoundCloudNativeDownloader {
                 transcoding = candidate
                 break
             } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
                 if (index == candidates.lastIndex || !HlsSegmentRetry.canUseAlternate(e)) throw e
                 AppLogger.w(TAG, "SC_NATIVE_ALTERNATE_STREAM failure=${e.javaClass.simpleName}")
             }
@@ -218,78 +220,112 @@ object SoundCloudNativeDownloader {
         }
     }
 
-    private suspend fun downloadProgressiveStream(
+    internal suspend fun downloadProgressiveStream(
         proxyUrl: String?,
         mediaUrl: String,
         outputFile: File,
         trackId: String,
-        onProgress: (DownloadProgress) -> Unit
+        onProgress: (DownloadProgress) -> Unit,
+        directClientOverride: OkHttpClient? = null,
+        proxyClientOverride: OkHttpClient? = null,
     ) {
+        val directClient = directClientOverride ?: if (proxyUrl.isNullOrBlank()) buildMediaHttpClient(null) else directFastClient
+        val proxyClient = proxyClientOverride ?: if (!proxyUrl.isNullOrBlank()) buildMediaHttpClient(proxyUrl) else null
         val request = Request.Builder()
             .url(mediaUrl)
             .header("User-Agent", USER_AGENT)
             .header("Referer", "https://soundcloud.com/")
             .build()
 
+        val downloadContext = currentCoroutineContext()
         val connectStart = System.currentTimeMillis()
-        val (response, isDirect) = executeWithDirectFastPath(mediaUrl, proxyUrl) { client, direct ->
-            val resp = client.newCall(request).execute()
-            if (!resp.isSuccessful) {
-                val code = resp.code
-                resp.close()
-                throw HttpStatusIOException(code, "Media download failed: HTTP $code")
-            }
-            resp to direct
-        }
-        AppLogger.i(TAG, "SC_MEDIA_ROUTE host=${DownloadDiagnostics.safeHost(mediaUrl)} route=${if (isDirect) "DIRECT" else "PROXY"} isHls=false")
-
-        response.use {
-        if (response.code != 200) throw IOException("Incomplete media response: HTTP ${response.code}")
-        val body = response.body ?: throw IOException("Empty media response body")
-        val totalBytes = body.contentLength().takeIf { it > 0L }
-
-        body.byteStream().use { inputStream ->
-            FileOutputStream(outputFile).use { outputStream ->
-                val buffer = ByteArray(32 * 1024)
-                var bytesRead: Int
-                var totalRead = 0L
-                var firstByteLogged = false
-                var lastProgressUpdate = 0L
-
-                while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                    if (!firstByteLogged) {
-                        firstByteLogged = true
-                        val firstByteLatency = System.currentTimeMillis() - connectStart
-                        AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstByteLatency totalBytes=${totalBytes ?: -1}")
+        var activeCancellation: kotlinx.coroutines.DisposableHandle? = null
+        try {
+            val (response, isDirect) = executeWithDirectFastPath(
+                url = mediaUrl,
+                directClient = directClient,
+                proxyClient = proxyClient,
+            ) { client, direct ->
+                downloadContext.ensureActive()
+                val call = client.newCall(request)
+                val cancellation = registerCallCancellation(call, downloadContext)
+                var handedOff = false
+                try {
+                    val resp = call.execute()
+                    downloadContext.ensureActive()
+                    if (!resp.isSuccessful) {
+                        val code = resp.code
+                        resp.close()
+                        throw HlsHttpException(code, "Media download failed: HTTP $code")
                     }
-
-                    outputStream.write(buffer, 0, bytesRead)
-                    totalRead += bytesRead
-
-                    val now = System.currentTimeMillis()
-                    if (now - lastProgressUpdate > 250L || totalRead == totalBytes) {
-                        lastProgressUpdate = now
-                        val percent = if (totalBytes != null && totalBytes > 0L) {
-                            ((totalRead * 100L) / totalBytes).toInt().coerceIn(0, 99)
-                        } else null
-
-                        onProgress(
-                            DownloadProgress(
-                                trackId = trackId,
-                                phase = DownloadPhase.DOWNLOADING,
-                                percent = percent,
-                                downloadedBytes = totalRead,
-                                totalBytes = totalBytes,
-                                statusText = percent?.let { "Загрузка: $it%" } ?: "Загрузка аудио..."
-                            )
-                        )
-                    }
-                }
-                if (totalRead <= 0L || (totalBytes != null && totalRead != totalBytes)) {
-                    throw IOException("Incomplete progressive audio response")
+                    activeCancellation = cancellation
+                    handedOff = true
+                    resp to direct
+                } catch (e: IOException) {
+                    downloadContext.ensureActive()
+                    throw e
+                } finally {
+                    if (!handedOff) cancellation?.dispose()
                 }
             }
-        }
+            AppLogger.i(TAG, "SC_MEDIA_ROUTE host=${DownloadDiagnostics.safeHost(mediaUrl)} route=${if (isDirect) "DIRECT" else "PROXY"} isHls=false")
+
+            response.use {
+                try {
+                    if (response.code != 200) throw IOException("Incomplete media response: HTTP ${response.code}")
+                    val body = response.body ?: throw IOException("Empty media response body")
+                    val totalBytes = body.contentLength().takeIf { it > 0L }
+
+                    body.byteStream().use { inputStream ->
+                        FileOutputStream(outputFile).use { outputStream ->
+                            val buffer = ByteArray(32 * 1024)
+                            var bytesRead: Int
+                            var totalRead = 0L
+                            var firstByteLogged = false
+                            var lastProgressUpdate = 0L
+
+                            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                                downloadContext.ensureActive()
+                                if (!firstByteLogged) {
+                                    firstByteLogged = true
+                                    val firstByteLatency = System.currentTimeMillis() - connectStart
+                                    AppLogger.i(TAG, "SC_MEDIA_FIRST_BYTES latencyMs=$firstByteLatency totalBytes=${totalBytes ?: -1}")
+                                }
+
+                                outputStream.write(buffer, 0, bytesRead)
+                                totalRead += bytesRead
+
+                                val now = System.currentTimeMillis()
+                                if (now - lastProgressUpdate > 250L || totalRead == totalBytes) {
+                                    lastProgressUpdate = now
+                                    val percent = if (totalBytes != null && totalBytes > 0L) {
+                                        ((totalRead * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                                    } else null
+
+                                    onProgress(
+                                        DownloadProgress(
+                                            trackId = trackId,
+                                            phase = DownloadPhase.DOWNLOADING,
+                                            percent = percent,
+                                            downloadedBytes = totalRead,
+                                            totalBytes = totalBytes,
+                                            statusText = percent?.let { "Загрузка: $it%" } ?: "Загрузка аудио..."
+                                        )
+                                    )
+                                }
+                            }
+                            if (totalRead <= 0L || (totalBytes != null && totalRead != totalBytes)) {
+                                throw IOException("Incomplete progressive audio response")
+                            }
+                        }
+                    }
+                } catch (e: IOException) {
+                    downloadContext.ensureActive()
+                    throw e
+                }
+            }
+        } finally {
+            activeCancellation?.dispose()
         }
     }
 
@@ -317,6 +353,7 @@ object SoundCloudNativeDownloader {
             .header("Referer", "https://soundcloud.com/")
             .build()
 
+        val manifestContext = currentCoroutineContext()
         val manifestStartMs = System.currentTimeMillis()
         val (manifest, manifestTtfbMs, isDirectManifest) = executeWithDirectFastPath(
             url = playlistUrl,
@@ -325,10 +362,12 @@ object SoundCloudNativeDownloader {
             forceProxy = preferConfigured,
         ) { client, direct ->
             val ttfbStart = System.currentTimeMillis()
-            client.newCall(playlistRequest).execute().use { response ->
+            executeCancellableCall(client, playlistRequest, manifestContext) { response ->
                 val ttfb = System.currentTimeMillis() - ttfbStart
-                if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS playlist fetch failed: HTTP ${response.code}")
-                Triple(response.body?.string().orEmpty() to response.request.url, ttfb, direct)
+                if (!response.isSuccessful) throw HlsHttpException(response.code, "HLS playlist fetch failed: HTTP ${response.code}")
+                val bodyText = response.body?.string().orEmpty()
+                manifestContext.ensureActive()
+                Triple(bodyText to response.request.url, ttfb, direct)
             }
         }
         val (playlistContent, manifestUrl) = manifest
@@ -379,7 +418,9 @@ object SoundCloudNativeDownloader {
         val encryption = HlsIdentityEncryption.parse(playlistContent)
         if (encryption.media.size != segmentUrls.size) throw IOException("Invalid HLS key alignment")
         val keyBytes = mutableMapOf<String, ByteArray>()
+        val keyContext = currentCoroutineContext()
         for (spec in listOfNotNull(encryption.init) + encryption.media.filterNotNull()) {
+            keyContext.ensureActive()
             if (keyBytes.containsKey(spec.uri)) continue
             val keyUrl = try {
                 resolveReference(spec.uri)
@@ -394,15 +435,17 @@ object SoundCloudNativeDownloader {
             keyBytes[spec.uri] = executeWithDirectFastPath(
                 url = keyUrl.toString(), directClient = directClient, proxyClient = proxyClient, forceProxy = preferConfigured
             ) { client, _ ->
-                client.newBuilder().followRedirects(false).followSslRedirects(false).build()
-                    .newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw HttpStatusIOException(response.code, "HLS key fetch failed")
+                val noRedirectClient = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+                executeCancellableCall(noRedirectClient, request, keyContext) { response ->
+                    if (!response.isSuccessful) throw HlsHttpException(response.code, "HLS key fetch failed: HTTP ${response.code}")
                     val source = response.body?.source() ?: throw HlsUnsupportedManifestException("KEY_BODY")
                     val key = try {
                         source.readByteArray(16)
                     } catch (_: java.io.EOFException) {
+                        keyContext.ensureActive()
                         throw HlsUnsupportedManifestException("KEY_LENGTH")
                     }
+                    keyContext.ensureActive()
                     if (!source.exhausted()) throw HlsUnsupportedManifestException("KEY_LENGTH")
                     key
                 }
@@ -518,41 +561,63 @@ object SoundCloudNativeDownloader {
         return parsedDurationMs
     }
 
-    private class HttpStatusIOException(val code: Int, message: String) : IOException(message)
+    @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+    private fun registerCallCancellation(
+        call: okhttp3.Call,
+        context: kotlin.coroutines.CoroutineContext,
+    ): kotlinx.coroutines.DisposableHandle? =
+        context[kotlinx.coroutines.Job]?.invokeOnCompletion(
+            onCancelling = true,
+            invokeImmediately = true,
+        ) { cause ->
+            if (cause != null) call.cancel()
+        }
 
-    private inline fun <T> executeWithDirectFastPath(
-        url: String,
-        proxyUrl: String?,
-        block: (client: OkHttpClient, isDirect: Boolean) -> T,
+    private suspend inline fun <T> executeCancellableCall(
+        client: OkHttpClient,
+        request: Request,
+        context: kotlin.coroutines.CoroutineContext,
+        onResponse: (okhttp3.Response) -> T,
     ): T {
-        return executeWithDirectFastPath(
-            url = url,
-            directClient = if (proxyUrl.isNullOrBlank()) buildMediaHttpClient(null) else directFastClient,
-            proxyClient = if (!proxyUrl.isNullOrBlank()) buildMediaHttpClient(proxyUrl) else null,
-            block = block,
-        )
+        context.ensureActive()
+        val call = client.newCall(request)
+        val cancellation = registerCallCancellation(call, context)
+        try {
+            return call.execute().use { response ->
+                context.ensureActive()
+                onResponse(response)
+            }
+        } catch (e: IOException) {
+            context.ensureActive()
+            throw e
+        } finally {
+            cancellation?.dispose()
+        }
     }
 
-    private inline fun <T> executeWithDirectFastPath(
+    private suspend inline fun <T> executeWithDirectFastPath(
         url: String,
         directClient: OkHttpClient,
         proxyClient: OkHttpClient?,
         forceProxy: Boolean = false,
         block: (client: OkHttpClient, isDirect: Boolean) -> T,
     ): T {
+        currentCoroutineContext().ensureActive()
         val host = DownloadDiagnostics.safeHost(url)
         if (!forceProxy && directCdnRoutes.shouldTryDirect(url, proxyClient != null)) {
             val attemptStart = System.currentTimeMillis()
             try {
                 return block(directClient, true)
-            } catch (e: HttpStatusIOException) {
+            } catch (e: HlsHttpException) {
                 throw e
             } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
                 if (e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException) throw e
                 directCdnRoutes.recordFailure(url)
                 AppLogger.w(TAG, "SC_MEDIA_DIRECT_FALLBACK host=$host reason=${e.javaClass.simpleName} latencyMs=${System.currentTimeMillis() - attemptStart}")
             }
         }
+        currentCoroutineContext().ensureActive()
         return block(proxyClient ?: directClient, proxyClient == null)
     }
 
@@ -601,13 +666,10 @@ object SoundCloudNativeDownloader {
             suspend fun readSegment(): ByteArray {
                 val sampleStart = if (choice != null) sampleNanoTime() else 0L
                 val call = targetClient.newCall(segRequest)
-                @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
-                val cancellation = segmentContext[kotlinx.coroutines.Job]?.invokeOnCompletion(
-                    onCancelling = true, invokeImmediately = true,
-                ) { cause -> if (cause != null) call.cancel() }
+                val cancellation = registerCallCancellation(call, segmentContext)
                 try {
                     call.execute().use { segResp ->
-                        if (segResp.code != 200) throw HlsHttpException(segResp.code)
+                        if (segResp.code != 200) throw HlsHttpException(segResp.code, "Segment $index download failed: HTTP ${segResp.code}")
                         val segBody = segResp.body ?: throw IOException("Empty segment body")
                         val expectedBytes = segBody.contentLength()
                         val segStream = segBody.byteStream()
@@ -662,11 +724,12 @@ object SoundCloudNativeDownloader {
                 } else readSegment()
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
+                if (e is HlsHttpException && !HlsSegmentRetry.isTransient(e)) throw e
                 lastError = e
                 if (e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException) throw e
                 if (e is HlsHttpException && !HlsSegmentRetry.isTransient(e)) throw e
                 if ((useProxy || proxyClient == null) && !HlsSegmentRetry.isTransient(e)) throw e
-                if (choice?.useProxy == true && segmentContext[kotlinx.coroutines.Job]?.isActive != false) {
+                if (choice?.useProxy == true && e !is HlsHttpException && segmentContext[kotlinx.coroutines.Job]?.isActive != false) {
                     mediaRouteSpeed.proxyTransportFailed(choice)
                     retryDirect = directCdnRoutes.shouldTryDirect(segUrl, true)
                 }
@@ -678,7 +741,7 @@ object SoundCloudNativeDownloader {
                 if (attempt < 2) {
                     retryCount.incrementAndGet()
                     AppLogger.w(TAG, "Retrying HLS segment $index after ${e.javaClass.simpleName}")
-                    if (useProxy || proxyClient == null) delay(250)
+                    if (useProxy || proxyClient == null || e is HlsHttpException) delay(250)
                 }
             } finally {
                 if (choice != null) mediaRouteSpeed.release(choice)
