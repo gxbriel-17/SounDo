@@ -4,6 +4,7 @@
 build/
 **/build/
 **/.cxx/
+build/reports/
 
 # Local IDE / machine state
 .idea/
