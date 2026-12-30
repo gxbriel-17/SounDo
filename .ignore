@@ -1,0 +1,5 @@
+# Keep reference snapshots and release evidence out of routine ripgrep walks.
+/_research/
+/GXBRIEL-Android-Quality-Kit-v5.0/
+/GXBRIEL-Android-Quality-Kit-v5.0.zip
+/release-artifacts/
