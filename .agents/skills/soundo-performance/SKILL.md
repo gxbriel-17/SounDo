@@ -35,3 +35,7 @@ Follow docs/performance/README.md and the single Quality Kit config. Routine non
 - PR/issue report must name skills actually read (path/version and relevant references), causal hypothesis, exact files/symbols, baseline and after SHAs, tests/metrics and limitations, visual sign-off if needed. If missing tool/device/reference, say so; never mark unrun tests as passed. Link existing issue; no auto-close of parent gates.
 
 Direct execution: benchmark isolation is for measurements, not routine implementation or functional UI tests. Reuse current checkout and normal debug/QA build. No extra worktrees, test projects or stress suites unless a concrete problem needs them. Root §0 supersedes older isolation and scope requirements.
+
+## Android Performance Analyzer
+
+For trace recording and analysis, follow [APA and Perfetto](../../../docs/performance/android-performance-analyzer.md). Use the installed profiling skills on demand and retain raw traces locally.
