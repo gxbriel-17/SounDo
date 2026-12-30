@@ -454,4 +454,12 @@
     <string name="search_source_timeout">timeout</string>
     <string name="search_source_rate_limited">rate limit 429</string>
     <string name="search_source_error">error</string>
+    <string name="settings_permissions_title">Permissions</string>
+    <string name="settings_permission_not_required">Not required on this Android version</string>
+    <string name="settings_permission_granted">Allowed</string>
+    <string name="settings_permission_denied">Not allowed — tap to configure</string>
+    <string name="settings_permission_open">Open</string>
+    <string name="settings_permission_audio">Music and audio on device</string>
+    <string name="settings_permission_storage">File storage</string>
+    <string name="settings_permission_notifications">Download notifications</string>
 </resources>

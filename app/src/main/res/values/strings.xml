@@ -456,4 +456,12 @@
     <string name="search_source_timeout">таймаут</string>
     <string name="search_source_rate_limited">лимит 429</string>
     <string name="search_source_error">ошибка</string>
+    <string name="settings_permissions_title">Разрешения</string>
+    <string name="settings_permission_not_required">Не требуется на этой версии Android</string>
+    <string name="settings_permission_granted">Разрешено</string>
+    <string name="settings_permission_denied">Не разрешено — нажмите для настройки</string>
+    <string name="settings_permission_open">Открыть</string>
+    <string name="settings_permission_audio">Музыка и аудио на устройстве</string>
+    <string name="settings_permission_storage">Сохранение файлов</string>
+    <string name="settings_permission_notifications">Уведомления о загрузке</string>
 </resources>

@@ -130,7 +130,7 @@ internal fun SettingsSheet(
         ) {
             SoundoSectionHeader(stringResource(R.string.settings), stringResource(R.string.settings_subtitle))
 
-            SettingsGroup(title = "Р Р°Р·СЂРµС€РµРЅРёСЏ") {
+            SettingsGroup(title = stringResource(R.string.settings_permissions_title)) {
                 @Composable
                 fun permissionRow(title: String, capability: PermissionCapability, granted: Boolean, required: Boolean) {
                     Row(
@@ -142,18 +142,22 @@ internal fun SettingsSheet(
                         Column(Modifier.weight(1f)) {
                             Text(title, style = SoundoTypography.body, color = SoundoColors.textPrimary)
                             Text(
-                                when { !required -> "РќРµ С‚СЂРµР±СѓРµС‚СЃСЏ РЅР° СЌС‚РѕР№ РІРµСЂСЃРёРё Android"; granted -> "Р Р°Р·СЂРµС€РµРЅРѕ"; else -> "РќРµ СЂР°Р·СЂРµС€РµРЅРѕ вЂ” РЅР°Р¶РјРёС‚Рµ РґР»СЏ РЅР°СЃС‚СЂРѕР№РєРё" },
+                                stringResource(when {
+                                    !required -> R.string.settings_permission_not_required
+                                    granted -> R.string.settings_permission_granted
+                                    else -> R.string.settings_permission_denied
+                                }),
                                 style = SoundoTypography.bodySmall,
                                 color = SoundoColors.textSecondary,
                             )
                         }
-                        if (required && !granted) TextButton(onClick = { onRequestPermission(capability) }) { Text("РћС‚РєСЂС‹С‚СЊ") }
+                        if (required && !granted) TextButton(onClick = { onRequestPermission(capability) }) { Text(stringResource(R.string.settings_permission_open)) }
                     }
                 }
-                permissionRow("РњСѓР·С‹РєР° Рё Р°СѓРґРёРѕ РЅР° СѓСЃС‚СЂРѕР№СЃС‚РІРµ", PermissionCapability.AUDIO_LIBRARY, audioAccessGranted, true)
-                permissionRow("РЎРѕС…СЂР°РЅРµРЅРёРµ С„Р°Р№Р»РѕРІ", PermissionCapability.DOWNLOAD_STORAGE, downloadStorageGranted,
+                permissionRow(stringResource(R.string.settings_permission_audio), PermissionCapability.AUDIO_LIBRARY, audioAccessGranted, true)
+                permissionRow(stringResource(R.string.settings_permission_storage), PermissionCapability.DOWNLOAD_STORAGE, downloadStorageGranted,
                     PermissionCoordinator.permissionsFor(PermissionCapability.DOWNLOAD_STORAGE, Build.VERSION.SDK_INT).isNotEmpty())
-                permissionRow("РЈРІРµРґРѕРјР»РµРЅРёСЏ Рѕ Р·Р°РіСЂСѓР·РєРµ", PermissionCapability.DOWNLOAD_NOTIFICATIONS, notificationsGranted, true)
+                permissionRow(stringResource(R.string.settings_permission_notifications), PermissionCapability.DOWNLOAD_NOTIFICATIONS, notificationsGranted, true)
             }
 
             // SounDo PRO Entry
