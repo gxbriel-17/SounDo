@@ -178,7 +178,7 @@ object LibraryRepository {
             dao.upsertPlaylist(
                 PlaylistEntity(
                     id = FAVORITES_PLAYLIST_ID,
-                    title = "РР·Р±СЂР°РЅРЅРѕРµ",
+                    title = "Избранное",
                     coverUrl = null,
                     localCoverUri = null,
                     trackCount = 0,
@@ -436,7 +436,7 @@ object LibraryRepository {
         val source = sourceUrl.trim()
         if (source.isBlank()) return@withContext null
         AppLogger.i(TAG, "SC_DUPLICATE_CHECK_START source=provided")
-        // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
+        // NOTE: trackFileExists removed intentionally — it was scanning all 1000+ tracks via
         // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
         // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
         for (match in dao(context).downloadedBySource(source)) {
@@ -484,7 +484,7 @@ object LibraryRepository {
         thumbnailUrl: String? = null,
     ): DownloadResult? {
         val metadataIdentity = trackIdentityKey(title, artist)
-        // NOTE: trackFileExists removed intentionally вЂ” it was scanning all 1000+ tracks via
+        // NOTE: trackFileExists removed intentionally — it was scanning all 1000+ tracks via
         // ContentResolver.openAssetFileDescriptor causing ~14s delay per track in playlist downloads.
         // Room's downloadState == "DOWNLOADED" is the source of truth for dedup.
         val libraryDao = dao(context)
