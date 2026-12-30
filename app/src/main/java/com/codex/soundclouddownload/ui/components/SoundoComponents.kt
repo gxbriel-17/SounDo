@@ -1162,7 +1162,7 @@ private fun formatLabel(fmt: AudioFormatOption): String {
 @Composable
 private fun formatSubLabel(fmt: AudioFormatOption): String {
     return when {
-        fmt.label.contains("best", ignoreCase = true) || fmt.label.contains("Р›СѓС‡С€", ignoreCase = true) -> stringResource(R.string.best_quality_passthrough)
+        fmt.label.contains("best", ignoreCase = true) || fmt.label.contains("Лучш", ignoreCase = true) -> stringResource(R.string.best_quality_passthrough)
         fmt.label.contains("opus", ignoreCase = true) -> stringResource(R.string.efficient_encoding)
         else -> fmt.label.ifBlank { stringResource(R.string.standard_quality) }
     }
