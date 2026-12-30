@@ -2,6 +2,13 @@
 
 Эти инструкции действуют для людей и coding agents (Codex и др.) в этом репозитории на обоих ПК. Читай их перед изменениями. Вложенные инструкции могут уточнять правила для конкретной директории, но не отменяют защиту данных и синхронизацию.
 
+## Project map and routine search scope
+
+- App source and Android resources live in `app/src/main/java` and `app/src/main/res`. Unit and instrumentation tests live in `app/src/test` and `app/src/androidTest`.
+- UI benchmarks and their source live under `benchmark/`. Gradle conventions and dependency setup are in `buildSrc/`, root Gradle files, and `gradle/`.
+- Maintained project docs are in `docs/`. `_research/` and `GXBRIEL-Android-Quality-Kit-v5.0/` are reference/tooling trees, not production source roots.
+- Routine source searches should exclude `.git`, `.gradle`, `.kotlin`, every `build/`, `.cxx`, `node_modules/`, `_research/`, and generated reports. Use explicit `rg --hidden --no-ignore` paths when those trees must be searched. Avoid scanning archives, APK/AAB files, caches, and other binary artifacts as source.
+
 **Обязательный Toolchain Bootstrap (решение владельца 11.12.2026):** каждый локальный агент при первом запуске на ПК/смене клиента обязан проверить и при отсутствии установить применимые официальные Android Skills и Android CLI Plugin, настроить необходимые MCP, затем подтвердить реальными вызовами. [Пошаговая инструкция и список разрешённых инструментов](docs/agents/BOOTSTRAP.md). Владелец разрешил штатную установку указанного бесплатного проверенного набора в среду разработки; сохранять trust/OAuth, sandbox, права и защиту данных. Не требовать повторного согласования обычной установки, но не обходить системные подтверждения, не подключать платные/привилегированные сервисы автоматически. Если среда не поддерживает установку, указать точный blocker и применить эквивалент; не откладывать релиз ради tooling. Не повторять установку в каждой сессии и не тратить время на не относящиеся к задаче инструменты.
 
 ## 0. Работа по прямому ТЗ — DIRECT EXECUTION (решение владельца 12.12.2026)
