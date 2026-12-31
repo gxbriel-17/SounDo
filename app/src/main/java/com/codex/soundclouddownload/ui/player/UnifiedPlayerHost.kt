@@ -1,5 +1,7 @@
 package com.gxbriel.soundo
 
+import com.gxbriel.soundo.ui.renderTrace
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -190,7 +192,7 @@ internal fun UnifiedPlayerHost(
         artworkUrl = track.artworkUrl,
     )
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().renderTrace("SounDo:PlayerDraw")) {
         val fullWidthPx = with(density) { maxWidth.toPx() }
         val fullHeightPx = with(density) { maxHeight.toPx() }
         val statusBarHeightPx = WindowInsets.statusBars.getTop(density)

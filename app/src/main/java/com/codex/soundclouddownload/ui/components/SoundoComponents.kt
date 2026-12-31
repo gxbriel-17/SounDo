@@ -1,5 +1,7 @@
 package com.gxbriel.soundo.ui.components
 
+import androidx.tracing.trace
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -2413,7 +2415,7 @@ private fun SoundoAnimatedAuroraAgsl(
                         invR2_1,
                         invR2_2,
                     )
-                    drawRect(brush = shaderBrush)
+                    trace("SounDo:AuroraRecord") { drawRect(brush = shaderBrush) }
                 }
             },
     )
