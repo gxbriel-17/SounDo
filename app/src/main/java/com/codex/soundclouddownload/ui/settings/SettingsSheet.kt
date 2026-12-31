@@ -193,7 +193,7 @@ internal fun SettingsSheet(
                 }
             }
 
-            // РІвЂќР‚РІвЂќР‚ Language Section РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚
+            // ── Language Section ──
             SettingsGroup(title = stringResource(R.string.language)) {
                 val russianLabel = stringResource(R.string.russian)
                 val englishLabel = stringResource(R.string.english)
@@ -211,7 +211,7 @@ internal fun SettingsSheet(
                 )
             }
 
-            // РІвЂќР‚РІвЂќР‚ Theme Section (Dark, Light, Mint) РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚
+            // ── Theme Section (Dark, Light, Mint) ──
             SettingsGroup(title = stringResource(R.string.theme_section)) {
                 val darkLabel = stringResource(R.string.theme_dark)
                 val lightLabel = stringResource(R.string.theme_light)
@@ -234,7 +234,7 @@ internal fun SettingsSheet(
                 )
             }
 
-            // РІвЂќР‚РІвЂќР‚ Player Section РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚
+            // ── Player Section ──
             SettingsGroup(title = stringResource(R.string.settings_player_section)) {
                 SettingsToggleRow(
                     title = stringResource(R.string.settings_restore_last_track),
@@ -245,7 +245,7 @@ internal fun SettingsSheet(
                 )
             }
 
-            // РІвЂќР‚РІвЂќР‚ Network Lab & Diagnostics РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚
+            // ── Network Lab & Diagnostics ──
             SettingsGroup(title = stringResource(R.string.settings_network_section)) {
                 SettingsOption(
                     icon = Icons.Rounded.NetworkCheck,
@@ -258,7 +258,7 @@ internal fun SettingsSheet(
                 )
             }
 
-            // РІвЂќР‚РІвЂќР‚ Storage Cleanup Section РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚РІвЂќР‚
+            // ── Storage Cleanup Section ──
             SettingsGroup(title = stringResource(R.string.settings_storage_section)) {
                 SettingsOption(
                     modifier = Modifier.testTag("settings_storage_cleanup"),
