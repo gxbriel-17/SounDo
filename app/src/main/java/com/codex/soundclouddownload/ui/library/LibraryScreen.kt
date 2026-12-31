@@ -131,6 +131,7 @@ import com.gxbriel.soundo.playback.PlayerRepository
 import com.gxbriel.soundo.ui.components.SoundoPillChip
 import com.gxbriel.soundo.ui.components.SoundoArtworkImageLoaders
 import com.gxbriel.soundo.ui.components.SoundoHeroHeader
+import com.gxbriel.soundo.ui.measureTrace
 import com.gxbriel.soundo.ui.components.SoundoEmptyRecentHint
 import com.gxbriel.soundo.ui.components.LibraryJankCounters
 import com.gxbriel.soundo.ui.components.SoundoPlaybackActions
@@ -413,17 +414,19 @@ internal fun LibraryScreen(
         deviceTrackModels, audioAccessGranted, deviceAudioEnabled,
     )
     val libraryTrackModels = remember(trackModels, accessibleDeviceTracks, librarySource) {
-        val downloads = trackModels.filter { it.origin != TrackOrigin.DEVICE_AUDIO }
-        when (librarySource) {
-            LibrarySource.All -> {
-                val downloadUris = downloads.asSequence().map { it.fileUri }.toHashSet()
-                val downloadStorageKeys = downloads.asSequence().mapNotNull { it.storageKey }.toHashSet()
-                downloads + accessibleDeviceTracks.filterNot {
-                    it.fileUri in downloadUris || it.storageKey?.let(downloadStorageKeys::contains) == true
+        trace("SounDo:LibraryModelMerge") {
+            val downloads = trackModels.filter { it.origin != TrackOrigin.DEVICE_AUDIO }
+            when (librarySource) {
+                LibrarySource.All -> {
+                    val downloadUris = downloads.asSequence().map { it.fileUri }.toHashSet()
+                    val downloadStorageKeys = downloads.asSequence().mapNotNull { it.storageKey }.toHashSet()
+                    downloads + accessibleDeviceTracks.filterNot {
+                        it.fileUri in downloadUris || it.storageKey?.let(downloadStorageKeys::contains) == true
+                    }
                 }
+                LibrarySource.Downloads -> downloads
+                LibrarySource.Device -> accessibleDeviceTracks
             }
-            LibrarySource.Downloads -> downloads
-            LibrarySource.Device -> accessibleDeviceTracks
         }
     }
 
@@ -437,11 +440,13 @@ internal fun LibraryScreen(
     }
 
     val smallProjection = remember(libraryTrackModels, query, tab, sortOrder) {
-        if (tab == LibraryTab.Tracks && libraryTrackModels.size <= 30) {
-            val tracks = filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
-            projectLibraryTracks(tracks)
-        } else {
-            null
+        trace("SounDo:LibrarySmallProjection") {
+            if (tab == LibraryTab.Tracks && libraryTrackModels.size <= 30) {
+                val tracks = filterAndSortLibraryTracks(libraryTrackModels, query, sortOrder)
+                projectLibraryTracks(tracks)
+            } else {
+                null
+            }
         }
     }
     val projectionRequest = remember(libraryTrackModels, query, tab, sortOrder, librarySource) { Any() }
@@ -484,13 +489,15 @@ internal fun LibraryScreen(
     }
 
     val filteredPlaylists = remember(playlists, favoritesPlaylist, query, tab) {
-        if (tab == LibraryTab.Playlists) {
-            val customAndDl = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID }
-                .filter { query.isBlank() || it.title.contains(query, true) }
-            val showFavorites = query.isBlank() || favoritesPlaylist.title.contains(query.trim(), ignoreCase = true)
-            if (showFavorites) listOf(favoritesPlaylist) + customAndDl else customAndDl
-        } else {
-            emptyList()
+        trace("SounDo:LibraryPlaylistProjection") {
+            if (tab == LibraryTab.Playlists) {
+                val customAndDl = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID }
+                    .filter { query.isBlank() || it.title.contains(query, true) }
+                val showFavorites = query.isBlank() || favoritesPlaylist.title.contains(query.trim(), ignoreCase = true)
+                if (showFavorites) listOf(favoritesPlaylist) + customAndDl else customAndDl
+            } else {
+                emptyList()
+            }
         }
     }
     val playlistGridRows = remember(filteredPlaylists, isPlaylistsGrid) {
@@ -499,10 +506,12 @@ internal fun LibraryScreen(
 
     val unknownArtistLabel = stringResource(R.string.unknown_artist)
     val initiallyGroupedArtists = remember(libraryTrackModels, tab, selectedArtistName, unknownArtistLabel) {
-        if ((tab == LibraryTab.Artists || selectedArtistName != null) && libraryTrackModels.size <= 30) {
-            groupLibraryArtists(libraryTrackModels, unknownArtistLabel)
-        } else {
-            emptyList()
+        trace("SounDo:LibraryArtistProjection") {
+            if ((tab == LibraryTab.Artists || selectedArtistName != null) && libraryTrackModels.size <= 30) {
+                groupLibraryArtists(libraryTrackModels, unknownArtistLabel)
+            } else {
+                emptyList()
+            }
         }
     }
     val allArtists by androidx.compose.runtime.produceState(
@@ -817,13 +826,19 @@ internal fun LibraryScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             SoundoHeroHeader(
                 modifier = Modifier
+                    .measureTrace("SounDo:LibraryHeroMeasure")
                     .padding(top = SoundoSpacing.headerTopGap)
                     .padding(horizontal = SoundoSpacing.outerHorizontal),
                 title = stringResource(R.string.library),
                 horizontalPadding = 0.dp,
             )
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("library_list"),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .measureTrace("SounDo:LibraryListMeasure")
+                    .clipToBounds()
+                    .testTag("library_list"),
                 contentPadding = PaddingValues(
                     start = SoundoSpacing.outerHorizontal,
                     top = SoundoSpacing.l,
@@ -1005,14 +1020,20 @@ internal fun LibraryScreen(
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = if (query.isNotBlank() || librarySource == LibrarySource.Device) {
+                                    Arrangement.SpaceBetween
+                                } else {
+                                    Arrangement.End
+                                },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = stringResource(R.string.library_tracks_count, filteredTracks.size),
-                                    style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
-                                    color = SoundoColors.textSecondary,
-                                )
+                                if (query.isNotBlank() || librarySource == LibrarySource.Device) {
+                                    Text(
+                                        text = stringResource(R.string.library_tracks_count, filteredTracks.size),
+                                        style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
+                                        color = SoundoColors.textSecondary,
+                                    )
+                                }
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
