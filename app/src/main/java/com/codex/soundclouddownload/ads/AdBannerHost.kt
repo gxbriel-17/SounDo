@@ -1,5 +1,6 @@
 package com.gxbriel.soundo.ads
 
+import com.gxbriel.soundo.ui.renderTrace
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.Spacer
@@ -45,6 +46,7 @@ fun AdBannerHost(
     key(placement.logicalId) {
         AndroidView(
             modifier = modifier
+                .renderTrace("SounDo:AdBannerDraw")
                 .fillMaxWidth()
                 .then(if (active) Modifier.heightIn(min = 50.dp) else Modifier.height(0.dp)),
             factory = { context ->

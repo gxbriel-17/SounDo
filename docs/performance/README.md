@@ -11,6 +11,7 @@ Issue: [#48](https://github.com/gxbriel-17/SounDo/issues/48)
 - Macrobenchmark and Baseline Profile infrastructure covers cold startup, Home/Library transitions, and the search-focus position regression.
 - A local exploratory run completed on one TrebleDroid GSI. It is not a representative stock-device baseline; no budgets or release performance claims are set from it.
 - No budgets are enabled yet. Set them only after a stable, repeated baseline on the agreed device classes.
+- The [APA physical-device resume trace report](resume-render-trace.md) records a new Home/Library/Settings capture and app-side draw markers. The trace narrows one long frame to WebViewFunctor drawing but does not establish a safe product-side fix.
 
 ## Latest local run
 
