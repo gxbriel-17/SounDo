@@ -195,6 +195,8 @@
     <string name="theme_light">Светлая</string>
     <string name="theme_dark">Тёмная</string>
     <string name="theme_mint">Мятная</string>
+    <string name="performance_mode_title">Режим производительности</string>
+    <string name="performance_mode_subtitle">Отключает динамический фон и ресурсоёмкие декоративные эффекты, чтобы снизить нагрузку на интерфейс</string>
     <string name="downloads_section">Скачивание</string>
     <string name="default_quality">Качество аудио</string>
     <string name="default_quality_value">Лучшее доступное</string>
