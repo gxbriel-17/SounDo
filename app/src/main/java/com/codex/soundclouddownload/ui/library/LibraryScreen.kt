@@ -848,17 +848,8 @@ internal fun LibraryScreen(
                     }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
+                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
                     ) {
-                        Text(
-                            text = stringResource(
-                                R.string.library_tracks_count,
-                                if (librarySource == LibrarySource.Device) deviceAudioCount else libraryTrackModels.size,
-                            ),
-                            style = SoundoTypography.bodySmall,
-                            color = SoundoColors.textSecondary,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                         SoundoTextField(
                             value = query,
                             onValueChange = { query = it },
@@ -868,14 +859,16 @@ internal fun LibraryScreen(
                             onClear = if (query.isNotEmpty()) { { query = "" } } else null,
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                         ) {
                             librarySourceOptions.forEach { (source, labelRes) ->
                                 SoundoPillChip(
                                     label = stringResource(labelRes),
                                     selected = librarySource == source,
-                                    modifier = Modifier.testTag("library_source_${source.name}"),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("library_source_${source.name}"),
                                     onClick = {
                                         librarySource = source
                                         selectedTrackIds = emptySet()
@@ -884,9 +877,7 @@ internal fun LibraryScreen(
                             }
                         }
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                         ) {
                             libraryTabs.forEachIndexed { index, (tabItem, label) ->
@@ -894,7 +885,9 @@ internal fun LibraryScreen(
                                     label = label,
                                     selected = tab == tabItem,
                                     onClick = { tab = tabItem },
-                                    modifier = Modifier.testTag("segment_$index"),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("segment_$index"),
                                 )
                             }
                         }
