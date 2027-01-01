@@ -30,10 +30,13 @@ class SettingsUiRegressionTest {
             compose.onNodeWithTag("settings_button").performClick()
             val toggle = compose.onNodeWithTag("settings_performance_mode")
             toggle.performScrollTo().assertIsOff().performClick()
-            toggle.assertIsOn()
             compose.waitUntil(5000) { runBlocking { SettingsRepository.performanceMode(context).first() } }
-            toggle.performClick().assertIsOff()
+            compose.waitForIdle()
+            toggle.assertIsOn()
+            toggle.performClick()
             compose.waitUntil(5000) { !runBlocking { SettingsRepository.performanceMode(context).first() } }
+            compose.waitForIdle()
+            toggle.assertIsOff()
         } finally {
             runBlocking { SettingsRepository.setPerformanceMode(context, original) }
         }
