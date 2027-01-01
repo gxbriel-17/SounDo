@@ -90,6 +90,7 @@ internal enum class AppThemeMode { Dark, Light, Mint }
 internal fun SettingsSheet(
     language: String,
     themeMode: AppThemeMode,
+    performanceMode: Boolean,
     isProActive: Boolean,
     audioAccessGranted: Boolean,
     downloadStorageGranted: Boolean,
@@ -233,6 +234,16 @@ internal fun SettingsSheet(
                     },
                 )
             }
+
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_performance_mode),
+                checked = performanceMode,
+                subtitle = stringResource(R.string.settings_performance_mode_description),
+                tag = "settings_performance_mode",
+                onCheckedChange = { enabled ->
+                    scope.launch { SettingsRepository.setPerformanceMode(context, enabled) }
+                },
+            )
 
             // ── Player Section ──
             SettingsGroup(title = stringResource(R.string.settings_player_section)) {
@@ -397,12 +408,13 @@ private fun CompactChoiceRow(
 }
 
 @Composable
-private fun SettingsToggleRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SettingsToggleRow(title: String, checked: Boolean, subtitle: String? = null, tag: String? = null, onCheckedChange: (Boolean) -> Unit) {
     val view = LocalView.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(SoundoRadius.small))
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .toggleable(value = checked, role = Role.Switch, onValueChange = {
                 SoundoHaptics.toggle(view, it)
                 onCheckedChange(it)
@@ -411,7 +423,10 @@ private fun SettingsToggleRow(title: String, checked: Boolean, onCheckedChange: 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(title, style = SoundoTypography.body, color = SoundoColors.textPrimary, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = SoundoTypography.body, color = SoundoColors.textPrimary)
+            if (subtitle != null) Text(subtitle, style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+        }
         Switch(checked = checked, onCheckedChange = null)
     }
 }

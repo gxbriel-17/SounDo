@@ -48,4 +48,6 @@
     <string name="selection_checked">Selected</string>
     <string name="selection_not_checked">Not selected</string>
     <string name="remove_action">Remove</string>
+    <string name="settings_performance_mode">Performance mode</string>
+    <string name="settings_performance_mode_description">Disables the dynamic background and resource-intensive decorative effects to reduce UI load</string>
 </resources>

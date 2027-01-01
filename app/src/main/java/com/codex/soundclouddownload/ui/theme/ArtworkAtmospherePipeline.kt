@@ -239,6 +239,11 @@ fun rememberArtworkAtmosphere(
     fallbackPrimary: Color = SoundoColors.primary,
     isDarkTheme: Boolean = isDarkTheme(),
 ): State<ArtworkAtmosphereColors> {
+    if (!LocalUiVisualProfile.current.artworkAtmosphere) {
+        return remember(fallbackPrimary, isDarkTheme) {
+            androidx.compose.runtime.mutableStateOf(ArtworkAtmospherePipeline.fallbackColors(fallbackPrimary, isDarkTheme))
+        }
+    }
     val artworkKey = remember(artworkUri, artworkUrl) {
         listOfNotNull(artworkUri?.takeIf { it.isNotBlank() }, artworkUrl?.takeIf { it.isNotBlank() })
             .joinToString("|")

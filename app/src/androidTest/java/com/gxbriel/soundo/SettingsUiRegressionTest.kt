@@ -1,5 +1,7 @@
 package com.gxbriel.soundo
 
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -19,6 +21,23 @@ import android.view.inspector.WindowInspector
 
 class SettingsUiRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun performanceModeSwitchPersistsWithoutClosingSettings() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = runBlocking { SettingsRepository.performanceMode(context).first() }
+        try {
+            runBlocking { SettingsRepository.setPerformanceMode(context, false) }
+            compose.onNodeWithTag("settings_button").performClick()
+            val toggle = compose.onNodeWithTag("settings_performance_mode")
+            toggle.performScrollTo().assertIsOff().performClick()
+            toggle.assertIsOn()
+            compose.waitUntil(5000) { runBlocking { SettingsRepository.performanceMode(context).first() } }
+            toggle.performClick().assertIsOff()
+            compose.waitUntil(5000) { !runBlocking { SettingsRepository.performanceMode(context).first() } }
+        } finally {
+            runBlocking { SettingsRepository.setPerformanceMode(context, original) }
+        }
+    }
 
     @Test fun openSettingsWindowUpdatesSystemIconContrastWithTheme() {
         if (Build.VERSION.SDK_INT < 30) return

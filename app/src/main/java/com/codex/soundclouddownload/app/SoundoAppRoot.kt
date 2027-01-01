@@ -91,6 +91,8 @@ internal fun SoundoAppRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val languageFlow = remember(context) { SettingsRepository.language(context) }
+    val performanceMode by remember(context) { SettingsRepository.performanceMode(context) }.collectAsStateWithLifecycle(initialValue = false)
+    val visualProfile = com.gxbriel.soundo.ui.theme.UiVisualProfile.fromPerformanceMode(performanceMode)
     val themeFlow = remember(context) { SettingsRepository.theme(context) }
     val languageState = languageFlow.collectAsStateWithLifecycle(initialValue = null)
     val persistedThemeState = themeFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -448,7 +450,9 @@ internal fun SoundoAppRoot(
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            SoundoAnimatedAuroraBackground(
+            if (!visualProfile.dynamicBackground) {
+                Box(Modifier.fillMaxSize().background(activeColorScheme.background))
+            } else SoundoAnimatedAuroraBackground(
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
                 paused = playerPresentation == PlayerPresentationState.EXPANDED,
                 modifier = Modifier.fillMaxSize(),
@@ -565,17 +569,22 @@ internal fun SoundoAppRoot(
                 }
             }
 
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.gxbriel.soundo.ui.theme.LocalUiVisualProfile provides visualProfile
+            ) {
             UnifiedPlayerHost(
                 presentationState = playerPresentation,
                 bottomChromeHeightPx = bottomChromeHeightPx.toFloat(),
                 onPresentationChange = { playerPresentation = it },
             )
+            }
         }
 
         if (showSettings) {
             SettingsSheet(
                 language = language,
                 themeMode = themeMode,
+                performanceMode = performanceMode,
                 isProActive = isProActive,
                 audioAccessGranted = audioLibraryPermissionGranted,
                 downloadStorageGranted = downloadStoragePermissionGranted,
