@@ -320,13 +320,8 @@ internal fun SettingsSheet(
 
 @Composable
 private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(SoundoRadius.medium),
-        color = SoundoColors.surface,
-    ) {
-        Column(
-            modifier = Modifier.padding(SoundoSpacing.m),
+    Column(
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
         ) {
             Text(
@@ -335,7 +330,6 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
                 color = SoundoColors.textSecondary,
             )
             content()
-        }
     }
 }
 

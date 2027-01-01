@@ -22,6 +22,12 @@ fun SoundoSystemBars() {
         val update = Runnable {
             val window = (view.parent as? DialogWindowProvider)?.window ?: context.activity()?.window
             if (window != null) {
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    window.isStatusBarContrastEnforced = false
+                    window.isNavigationBarContrastEnforced = false
+                }
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = darkIcons
                     isAppearanceLightNavigationBars = darkIcons

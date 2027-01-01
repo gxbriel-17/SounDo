@@ -2,6 +2,7 @@ package com.gxbriel.soundo
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -30,6 +31,7 @@ class MainActivity : AppCompatActivity() {
         trace("SounDo:MainOnCreate") {
             installSplashScreen()
             super.onCreate(savedInstanceState)
+            enableEdgeToEdge()
             consumeSharedText(intent)
             lifecycleScope.launch { SettingsRepository.initializeLanguage(this@MainActivity) }
             trace("SounDo:MainSetContent") {

@@ -158,11 +158,8 @@ internal enum class TrackSortOrder(val titleRes: Int) {
     DURATION_DESC(R.string.sort_duration),
 }
 
-private fun libraryContentBottomPadding(hasPlayer: Boolean, hasSelection: Boolean): Dp = when {
-    hasPlayer && hasSelection -> 184.dp
-    hasPlayer || hasSelection -> 104.dp
-    else -> SoundoSpacing.xxl
-}
+private fun libraryContentBottomPadding(hasSelection: Boolean): Dp =
+    if (hasSelection) SoundoSpacing.xxl else SoundoSpacing.s
 
 internal fun hasAudioLibraryPermission(context: android.content.Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
@@ -828,7 +825,7 @@ internal fun LibraryScreen(
                     start = SoundoSpacing.outerHorizontal,
                     top = SoundoSpacing.l,
                     end = SoundoSpacing.outerHorizontal,
-                    bottom = libraryContentBottomPadding(currentTrackState.currentTrack != null, selectedTrackIds.isNotEmpty()),
+                    bottom = libraryContentBottomPadding(selectedTrackIds.isNotEmpty()),
                 ),
                 verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
             ) {
@@ -2008,7 +2005,7 @@ internal fun PlaylistDetailScreen(
             start = SoundoSpacing.outerHorizontal,
             top = SoundoSpacing.headerTopGap,
             end = SoundoSpacing.outerHorizontal,
-            bottom = if (currentTrackState.currentTrack != null) 104.dp else SoundoSpacing.xxl,
+            bottom = SoundoSpacing.s,
         ),
         verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
     ) {
@@ -2024,14 +2021,14 @@ internal fun PlaylistDetailScreen(
                 val cover = playlist.localCoverUri ?: playlist.coverUrl
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.62f)
+                        .fillMaxWidth(if (tracks.isEmpty()) 0.30f else 0.62f)
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(SoundoRadius.artwork))
                         .background(if (playlist.id == FAVORITES_PLAYLIST_ID) SoundoColors.primary.copy(alpha = 0.14f) else SoundoColors.surfaceElevated),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (playlist.id == FAVORITES_PLAYLIST_ID) {
-                        Icon(Icons.Rounded.Favorite, null, tint = SoundoColors.primary, modifier = Modifier.size(64.dp))
+                        Icon(Icons.Rounded.Favorite, null, tint = SoundoColors.primary, modifier = Modifier.size(if (tracks.isEmpty()) 36.dp else 64.dp))
                     } else if (!cover.isNullOrBlank()) {
                         val context = LocalContext.current
                         val density = LocalDensity.current
@@ -2060,6 +2057,10 @@ internal fun PlaylistDetailScreen(
                 Spacer(Modifier.height(SoundoSpacing.l))
                 Text(playlist.title, style = SoundoTypography.screenTitle, color = SoundoColors.textPrimary, textAlign = TextAlign.Center)
                 Text(pluralStringResource(R.plurals.track_count, tracks.size, tracks.size), style = SoundoTypography.body, color = SoundoColors.textSecondary)
+                if (playlist.id == FAVORITES_PLAYLIST_ID && tracks.isEmpty()) {
+                    Text(stringResource(R.string.favorites_empty_hint), style = SoundoTypography.bodySmall,
+                        color = SoundoColors.textSecondary, textAlign = TextAlign.Center)
+                }
                 if (onDeletePlaylist != null) {
                     Spacer(Modifier.height(SoundoSpacing.xs))
                     TextButton(
@@ -2072,10 +2073,9 @@ internal fun PlaylistDetailScreen(
             }
         }
         item {
-            SoundoPlaybackActions(
-                enabled = tracks.isNotEmpty(),
-                onPlayAll = onPlayAll,
-            )
+            if (tracks.isNotEmpty()) {
+                SoundoPlaybackActions(enabled = true, onPlayAll = onPlayAll)
+            }
         }
         itemsIndexed(tracks, key = { index, track -> "$index:${track.id}" }, contentType = { _, _ -> "track_row" }) { index, track ->
             Row(
@@ -2263,7 +2263,7 @@ private fun ArtistDetailScreen(
                 start = SoundoSpacing.outerHorizontal,
                 top = SoundoSpacing.headerTopGap,
                 end = SoundoSpacing.outerHorizontal,
-                bottom = libraryContentBottomPadding(currentTrackState.currentTrack != null, selectedTrackIds.isNotEmpty()),
+                bottom = libraryContentBottomPadding(selectedTrackIds.isNotEmpty()),
             ),
             verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
         ) {
