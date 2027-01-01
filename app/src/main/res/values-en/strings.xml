@@ -465,4 +465,5 @@
     <string name="settings_permission_storage">File storage</string>
     <string name="settings_permission_notifications">Download notifications</string>
     <string name="favorites_empty_hint">Tracks you add to favorites will appear here.</string>
+    <string name="library_search_short_placeholder">Title or artist</string>
 </resources>
