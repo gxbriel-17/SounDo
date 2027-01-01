@@ -236,6 +236,7 @@ internal fun SettingsSheet(
                 SettingsToggleRow(
                     title = stringResource(R.string.performance_mode_title),
                     subtitle = stringResource(R.string.performance_mode_subtitle),
+                    tag = "settings_performance_mode",
                     checked = performanceMode,
                     onCheckedChange = { enabled ->
                         scope.launch { SettingsRepository.setPerformanceMode(context, enabled) }
@@ -411,12 +412,14 @@ private fun SettingsToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     subtitle: String? = null,
+    tag: String? = null,
 ) {
     val view = LocalView.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(SoundoRadius.small))
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .toggleable(value = checked, role = Role.Switch, onValueChange = {
                 SoundoHaptics.toggle(view, it)
                 onCheckedChange(it)

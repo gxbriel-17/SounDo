@@ -574,11 +574,15 @@ internal fun SoundoAppRoot(
                 }
             }
 
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.gxbriel.soundo.ui.theme.LocalVisualEffectsPolicy provides visualEffectsPolicy,
+            ) {
             UnifiedPlayerHost(
                 presentationState = playerPresentation,
                 bottomChromeHeightPx = bottomChromeHeightPx.toFloat(),
                 onPresentationChange = { playerPresentation = it },
             )
+            }
         }
 
         if (showSettings) {
