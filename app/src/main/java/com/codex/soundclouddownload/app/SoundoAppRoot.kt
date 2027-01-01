@@ -92,8 +92,13 @@ internal fun SoundoAppRoot(
     val view = LocalView.current
     val languageFlow = remember(context) { SettingsRepository.language(context) }
     val themeFlow = remember(context) { SettingsRepository.theme(context) }
+    val performanceModeFlow = remember(context) { SettingsRepository.performanceMode(context) }
     val languageState = languageFlow.collectAsStateWithLifecycle(initialValue = null)
     val persistedThemeState = themeFlow.collectAsStateWithLifecycle(initialValue = null)
+    val performanceMode by performanceModeFlow.collectAsStateWithLifecycle(initialValue = false)
+    val visualEffectsPolicy = remember(performanceMode) {
+        com.gxbriel.soundo.ui.theme.VisualEffectsPolicy(performanceMode = performanceMode)
+    }
     val settingsLoaded = languageState.value != null && persistedThemeState.value != null
     val language = languageState.value ?: SettingsRepository.LANGUAGE_RU
     val persistedTheme = persistedThemeState.value ?: SettingsRepository.THEME_DARK
@@ -448,11 +453,15 @@ internal fun SoundoAppRoot(
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.gxbriel.soundo.ui.theme.LocalVisualEffectsPolicy provides visualEffectsPolicy,
+            ) {
             SoundoAnimatedAuroraBackground(
                 glowIntensity = if (selectedTab == AppTab.Download) 1f else 0.55f,
                 paused = playerPresentation == PlayerPresentationState.EXPANDED,
                 modifier = Modifier.fillMaxSize(),
             )
+            }
             Scaffold(
                 containerColor = Color.Transparent,
                 bottomBar = {
@@ -565,11 +574,15 @@ internal fun SoundoAppRoot(
                 }
             }
 
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.gxbriel.soundo.ui.theme.LocalVisualEffectsPolicy provides visualEffectsPolicy,
+            ) {
             UnifiedPlayerHost(
                 presentationState = playerPresentation,
                 bottomChromeHeightPx = bottomChromeHeightPx.toFloat(),
                 onPresentationChange = { playerPresentation = it },
             )
+            }
         }
 
         if (showSettings) {
