@@ -20,6 +20,7 @@ object SettingsRepository {
     private val KEY_LANGUAGE = stringPreferencesKey("language")
     private val KEY_LANGUAGE_MIGRATED = booleanPreferencesKey("application_language_migrated")
     private val KEY_THEME = stringPreferencesKey("theme")
+    private val KEY_PERFORMANCE_MODE = booleanPreferencesKey("performance_mode")
     private val KEY_SHOW_LAST_TRACK_ON_START = stringPreferencesKey("show_last_track_on_start")
     private val KEY_NETWORK_TEST_AT_MS = longPreferencesKey("network_test_at_ms")
     private val KEY_NETWORK_TEST_PROFILE_ID = stringPreferencesKey("network_test_profile_id")
@@ -37,6 +38,11 @@ object SettingsRepository {
     fun theme(context: Context): Flow<String> =
         context.applicationContext.soundoSettingsDataStore.data.map { preferences ->
             preferences[KEY_THEME] ?: THEME_DARK
+        }
+
+    fun performanceMode(context: Context): Flow<Boolean> =
+        context.applicationContext.soundoSettingsDataStore.data.map { preferences ->
+            preferences[KEY_PERFORMANCE_MODE] ?: false
         }
 
     fun showLastTrackOnStart(context: Context): Flow<Boolean> =
@@ -96,6 +102,12 @@ object SettingsRepository {
         }
         context.applicationContext.soundoSettingsDataStore.edit { preferences ->
             preferences[KEY_THEME] = normalized
+        }
+    }
+
+    suspend fun setPerformanceMode(context: Context, enabled: Boolean) {
+        context.applicationContext.soundoSettingsDataStore.edit { preferences ->
+            preferences[KEY_PERFORMANCE_MODE] = enabled
         }
     }
 

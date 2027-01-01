@@ -195,6 +195,8 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_mint">Mint</string>
+    <string name="performance_mode_title">Performance mode</string>
+    <string name="performance_mode_subtitle">Disables dynamic background and heavy decorative effects to reduce UI load</string>
     <string name="downloads_section">Downloads</string>
     <string name="default_quality">Audio quality</string>
     <string name="default_quality_value">Best available</string>

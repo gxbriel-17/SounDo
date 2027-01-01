@@ -102,6 +102,7 @@ internal fun SettingsSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val showLastTrackOnStart by SettingsRepository.showLastTrackOnStart(context).collectAsState(initial = true)
+    val performanceMode by SettingsRepository.performanceMode(context).collectAsState(initial = false)
     val networkTestAtMs by SettingsRepository.networkTestAtMs(context).collectAsState(initial = null)
     var showDeleteAudioDialog by remember { mutableStateOf(false) }
     var deleteInProgress by remember { mutableStateOf(false) }
@@ -230,6 +231,14 @@ internal fun SettingsSheet(
                             else -> SettingsRepository.THEME_DARK
                         }
                         scope.launch { SettingsRepository.setTheme(context, value) }
+                    },
+                )
+                SettingsToggleRow(
+                    title = stringResource(R.string.performance_mode_title),
+                    subtitle = stringResource(R.string.performance_mode_subtitle),
+                    checked = performanceMode,
+                    onCheckedChange = { enabled ->
+                        scope.launch { SettingsRepository.setPerformanceMode(context, enabled) }
                     },
                 )
             }
@@ -397,7 +406,12 @@ private fun CompactChoiceRow(
 }
 
 @Composable
-private fun SettingsToggleRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SettingsToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null,
+) {
     val view = LocalView.current
     Row(
         modifier = Modifier
@@ -409,9 +423,14 @@ private fun SettingsToggleRow(title: String, checked: Boolean, onCheckedChange: 
             })
             .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
     ) {
-        Text(title, style = SoundoTypography.body, color = SoundoColors.textPrimary, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = SoundoTypography.body, color = SoundoColors.textPrimary)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = SoundoTypography.meta, color = SoundoColors.textMuted)
+            }
+        }
         Switch(checked = checked, onCheckedChange = null)
     }
 }

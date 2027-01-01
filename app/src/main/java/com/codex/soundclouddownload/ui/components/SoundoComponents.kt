@@ -2194,7 +2194,7 @@ fun SoundoAnimatedAuroraBackground(
                 context.applicationContext.getSharedPreferences(BENCHMARK_PREFERENCES, Context.MODE_PRIVATE)
                     .getBoolean(BENCHMARK_DISABLE_AURORA_KEY, false))
     }
-    if (disableAuroraForBenchmark) {
+    if (disableAuroraForBenchmark || !com.gxbriel.soundo.ui.theme.LocalVisualEffectsPolicy.current.animatedAuroraEnabled) {
         Box(modifier = modifier.background(baseBg))
         return
     }
