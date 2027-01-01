@@ -19,6 +19,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -93,6 +94,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
@@ -141,6 +144,7 @@ import com.gxbriel.soundo.ui.components.formatDuration
 import com.gxbriel.soundo.ui.components.stableSoundoArtworkRequest
 import com.gxbriel.soundo.ui.theme.SoundoColors
 import com.gxbriel.soundo.ui.theme.SoundoRadius
+import com.gxbriel.soundo.ui.theme.SoundoHeight
 import com.gxbriel.soundo.ui.theme.SoundoSpacing
 import com.gxbriel.soundo.ui.theme.SoundoTypography
 import com.gxbriel.soundo.ui.theme.SoundoHaptics
@@ -159,7 +163,7 @@ internal enum class TrackSortOrder(val titleRes: Int) {
 }
 
 private fun libraryContentBottomPadding(hasSelection: Boolean): Dp =
-    if (hasSelection) SoundoSpacing.xxl else SoundoSpacing.s
+    if (hasSelection) SoundoHeight.listItem + SoundoSpacing.s * 2 else SoundoSpacing.s
 
 internal fun hasAudioLibraryPermission(context: android.content.Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
@@ -847,32 +851,29 @@ internal fun LibraryScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
                     ) {
-                        Text(
-                            text = stringResource(
-                                R.string.library_tracks_count,
-                                if (librarySource == LibrarySource.Device) deviceAudioCount else libraryTrackModels.size,
-                            ),
-                            style = SoundoTypography.bodySmall,
-                            color = SoundoColors.textSecondary,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
                         SoundoTextField(
                             value = query,
                             onValueChange = { query = it },
                             modifier = Modifier.testTag("library_search"),
-                            placeholderText = stringResource(R.string.library_search_placeholder),
+                            placeholderText = stringResource(
+                                if (maxWidth < 320.dp || LocalDensity.current.fontScale > 1.2f)
+                                    R.string.library_search_short_placeholder
+                                else R.string.library_search_placeholder,
+                            ),
                             leadingIcon = Icons.Rounded.Search,
                             onClear = if (query.isNotEmpty()) { { query = "" } } else null,
                         )
+                        }
                         Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                         ) {
                             librarySourceOptions.forEach { (source, labelRes) ->
-                                SoundoPillChip(
+                                LibrarySegment(
                                     label = stringResource(labelRes),
                                     selected = librarySource == source,
-                                    modifier = Modifier.testTag("library_source_${source.name}"),
+                                    modifier = Modifier.weight(1f).testTag("library_source_${source.name}"),
                                     onClick = {
                                         librarySource = source
                                         selectedTrackIds = emptySet()
@@ -881,17 +882,15 @@ internal fun LibraryScreen(
                             }
                         }
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                         ) {
                             libraryTabs.forEachIndexed { index, (tabItem, label) ->
-                                SoundoPillChip(
+                                LibrarySegment(
                                     label = label,
                                     selected = tab == tabItem,
                                     onClick = { tab = tabItem },
-                                    modifier = Modifier.testTag("segment_$index"),
+                                    modifier = Modifier.weight(1f).testTag("segment_$index"),
                                 )
                             }
                         }
@@ -973,7 +972,7 @@ internal fun LibraryScreen(
                                                 text = if (isDeviceAudioScanning) {
                                                     stringResource(R.string.library_device_loading)
                                                 } else {
-                                                    stringResource(R.string.library_tracks_count, deviceAudioCount)
+                                                    ""
                                                 },
                                                 style = SoundoTypography.bodySmall,
                                                 color = SoundoColors.textSecondary,
@@ -1000,22 +999,27 @@ internal fun LibraryScreen(
                             key = "library_tracks_actions",
                             contentType = "library_tracks_actions",
                         ) {
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val compact = maxWidth < 400.dp
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = stringResource(R.string.library_tracks_count, filteredTracks.size),
                                     style = SoundoTypography.caption.copy(fontWeight = FontWeight.Medium),
                                     color = SoundoColors.textSecondary,
+                                    maxLines = 1,
                                 )
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.End,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (filteredTracks.isNotEmpty()) {
                                         Surface(
+                                            modifier = Modifier.padding(end = SoundoSpacing.xs),
                                             onClick = {
                                                 withCompleteLibraryQueue { queue ->
                                                     PlayerRepository.playQueue(context, queue, shuffle = true)
@@ -1026,11 +1030,11 @@ internal fun LibraryScreen(
                                             border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.heightIn(min = SoundoHeight.segmentedControl).padding(horizontal = SoundoSpacing.s),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
-                                                Icon(
+                                                if (!compact) Icon(
                                                     imageVector = Icons.Rounded.Shuffle,
                                                     contentDescription = stringResource(R.string.shuffle),
                                                     modifier = Modifier.size(16.dp),
@@ -1052,11 +1056,11 @@ internal fun LibraryScreen(
                                             border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.heightIn(min = SoundoHeight.segmentedControl).padding(horizontal = SoundoSpacing.s),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
-                                                Icon(
+                                                if (!compact) Icon(
                                                     imageVector = Icons.Rounded.SwapVert,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(16.dp),
@@ -1098,6 +1102,7 @@ internal fun LibraryScreen(
                                         }
                                     }
                                 }
+                            }
                             }
                         }
                         if (filteredTracks.isEmpty()) {
@@ -1315,7 +1320,7 @@ internal fun LibraryScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(SoundoSpacing.l)
-                .padding(bottom = if (currentTrackState.currentTrack != null) 88.dp else 8.dp),
+                .padding(bottom = SoundoSpacing.s),
         ) {
             Surface(
                 shape = RoundedCornerShape(SoundoRadius.large),
@@ -1686,6 +1691,29 @@ internal fun LibraryScreen(
 
 private val TrackRowShape = RoundedCornerShape(SoundoRadius.small)
 
+@Composable
+private fun LibrarySegment(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        modifier = modifier.heightIn(min = SoundoHeight.segmentedControl),
+        onClick = onClick,
+        shape = RoundedCornerShape(SoundoRadius.pill),
+        color = if (selected) SoundoColors.primary else SoundoColors.surfaceElevated,
+        border = if (selected) null else BorderStroke(1.dp, SoundoColors.outlineSubtle),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = SoundoSpacing.xs, vertical = SoundoSpacing.xs),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = SoundoTypography.caption.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                color = if (selected) SoundoColors.onPrimary else SoundoColors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LightweightTrackRow(
@@ -1745,7 +1773,8 @@ private fun LightweightTrackRow(
             .background(if (isSelected) SoundoColors.surfaceElevated else SoundoColors.surface)
             .then(if (isSelected) Modifier.border(1.5.dp, SoundoColors.primary.copy(alpha = 0.8f), TrackRowShape) else Modifier)
             .then(clickModifier)
-            .padding(horizontal = SoundoSpacing.m, vertical = 7.dp),
+            .heightIn(min = SoundoHeight.listItem)
+            .padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
     ) {
@@ -1762,7 +1791,7 @@ private fun LightweightTrackRow(
             modifier = Modifier
                 .size(48.dp)
                 .clip(TrackRowShape)
-                .background(SoundoColors.surfaceElevated),
+                .background(Brush.linearGradient(listOf(Color(0xFF302019), Color(0xFF171719)))),
             contentAlignment = Alignment.Center,
         ) {
             if (artworkRequest != null) {
@@ -1807,12 +1836,12 @@ private fun LightweightTrackRow(
 
             if (!isSelectionMode) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .clickable(onClick = {
                                 SoundoHaptics.tap(view)
@@ -1828,7 +1857,7 @@ private fun LightweightTrackRow(
                     }
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .clickable(onClick = {
                                 SoundoHaptics.tap(view)
@@ -2380,7 +2409,7 @@ private fun ArtistDetailScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(SoundoSpacing.l)
-                .padding(bottom = if (currentTrackState.currentTrack != null) 88.dp else 8.dp),
+                .padding(bottom = SoundoSpacing.s),
         ) {
             Surface(
                 shape = RoundedCornerShape(SoundoRadius.large),

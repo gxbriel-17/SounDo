@@ -465,4 +465,5 @@
     <string name="settings_permission_storage">Сохранение файлов</string>
     <string name="settings_permission_notifications">Уведомления о загрузке</string>
     <string name="favorites_empty_hint">Добавленные в избранное треки появятся здесь.</string>
+    <string name="library_search_short_placeholder">Название или исполнитель</string>
 </resources>
