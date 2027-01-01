@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,6 +54,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -300,6 +304,14 @@ internal fun SoundoAppRoot(
         }
         var playerPresentation by rememberSaveable { mutableStateOf(PlayerPresentationState.COLLAPSED) }
         var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
+        val playerTrackFlow = remember {
+            com.gxbriel.soundo.playback.PlayerRepository.hostState.map { it.currentTrack != null }.distinctUntilChanged()
+        }
+        val playerTrack by playerTrackFlow.collectAsStateWithLifecycle(initialValue = false)
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val miniHeight = maxOf(72.dp, with(density) {
+            com.gxbriel.soundo.ui.theme.SoundoTypography.body.lineHeight.toDp() + 14.sp.toDp()
+        } + com.gxbriel.soundo.ui.theme.SoundoSpacing.s * 2)
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             permissionRequestInFlight = false
             permissionRefresh++
@@ -444,6 +456,8 @@ internal fun SoundoAppRoot(
             Scaffold(
                 containerColor = Color.Transparent,
                 bottomBar = {
+                    Column {
+                        if (playerTrack) Spacer(Modifier.height(miniHeight + SoundoSpacing.s))
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -487,6 +501,7 @@ internal fun SoundoAppRoot(
                                 }
                             }
                         }
+                    }
                 },
             ) { padding ->
                 val isDownloadActive = remember { derivedStateOf { selectedTab == AppTab.Download } }

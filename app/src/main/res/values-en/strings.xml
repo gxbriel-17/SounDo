@@ -410,14 +410,14 @@
     <string name="pro_subtitle">More music. Fewer distractions.</string>
     <string name="pro_benefit_no_ads_title">No ads</string>
     <string name="pro_benefit_no_ads_description">Ads are fully removed from the app</string>
-    <string name="pro_benefit_lifetime_title">One-time, forever</string>
+    <string name="pro_benefit_lifetime_title">One-time purchase</string>
     <string name="pro_benefit_lifetime_description">No subscription or recurring payments</string>
     <string name="pro_benefit_support_title">Support development</string>
     <string name="pro_benefit_support_description">Help us improve SounDo</string>
     <string name="pro_legal_placeholder">Purchase terms and privacy policy will be available here before payments launch.</string>
     <string name="pro_buy_cta">Buy PRO for 99 ₽</string>
     <string name="pro_one_time_caption">One-time purchase</string>
-    <string name="pro_yookassa_info">Secure payment via YooKassa. Your lifetime license removes all ads forever.</string>
+    <string name="pro_yookassa_info">Secure payment via YooKassa. You can restore your license using your purchase code.</string>
     <string name="pro_restore_purchase">Restore purchase</string>
     <string name="pro_license_rejected_notice">The license could not be verified. PRO was not activated; contact support.</string>
     <string name="pro_restore_dialog_title">Restore SounDo PRO</string>
@@ -462,4 +462,5 @@
     <string name="settings_permission_audio">Music and audio on device</string>
     <string name="settings_permission_storage">File storage</string>
     <string name="settings_permission_notifications">Download notifications</string>
+    <string name="favorites_empty_hint">Tracks you add to favorites will appear here.</string>
 </resources>

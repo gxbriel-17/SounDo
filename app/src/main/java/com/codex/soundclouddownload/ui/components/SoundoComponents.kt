@@ -832,6 +832,34 @@ fun SoundoNetworkTipBanner(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
+    var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (!calibrationState.isRunning && !calibrationState.isComplete &&
+        calibrationState.error == null && !calibrationState.isCancelled) {
+        Surface(
+            modifier = modifier.fillMaxWidth().testTag("network_tip_banner"),
+            shape = RoundedCornerShape(SoundoRadius.medium),
+            color = SoundoColors.surface,
+            border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
+        ) {
+            Column(Modifier.padding(horizontal = SoundoSpacing.m, vertical = SoundoSpacing.xs)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Bolt, null, tint = SoundoColors.primary, modifier = Modifier.size(20.dp))
+                    Text(stringResource(R.string.network_tip_title),
+                        modifier = Modifier.weight(1f).clickable { expanded = !expanded }.padding(horizontal = SoundoSpacing.s),
+                        color = SoundoColors.textPrimary, style = SoundoTypography.bodySmall, maxLines = 2)
+                    TextButton(onClick = onConfigureClick) {
+                        Text(stringResource(R.string.network_tip_action), color = SoundoColors.primary)
+                    }
+                    IconButton(onClick = onDismissClick) {
+                        Icon(Icons.Rounded.Close, stringResource(R.string.close), tint = SoundoColors.textSecondary)
+                    }
+                }
+                if (expanded) Text(stringResource(R.string.network_tip_subtitle),
+                    style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary)
+            }
+        }
+        return
+    }
     Surface(
         modifier = modifier.fillMaxWidth().testTag("network_tip_banner"),
         shape = RoundedCornerShape(SoundoRadius.medium),

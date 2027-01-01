@@ -150,6 +150,7 @@ fun SoundoProDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = true, dismissOnClickOutside = true),
     ) {
+        com.gxbriel.soundo.ui.theme.SoundoSystemBars()
         BoxWithConstraints(Modifier.fillMaxSize()) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f * alpha))
@@ -157,7 +158,6 @@ fun SoundoProDialog(
             )
             Surface(
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().widthIn(max = 480.dp)
-                    .requiredHeight(560.dp)
                     .graphicsLayer { this.alpha = alpha; translationY = size.height * (1f - alpha) }
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                     .testTag("pro_dialog"),
@@ -172,9 +172,8 @@ fun SoundoProDialog(
                     (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED ||
                     (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.LICENSE_REJECTED
                 Column(
-                    Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding()
-                        .verticalScroll(rememberScrollState()).padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.s),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.fillMaxWidth().heightIn(max = maxHeight).navigationBarsPadding()
+                        .padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.s),
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.pro_title),
@@ -185,6 +184,8 @@ fun SoundoProDialog(
                             Icon(Icons.Rounded.Close, stringResource(R.string.close), tint = SoundoColors.textSecondary)
                         }
                     }
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.pro_subtitle),
                         style = SoundoTypography.bodySmall.copy(fontSize = 14.sp), color = SoundoColors.textSecondary)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -206,8 +207,8 @@ fun SoundoProDialog(
                             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("pro_buy_button"),
                             shape = RoundedCornerShape(SoundoRadius.pill),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isDarkTheme()) SoundoColors.primary.copy(alpha = 0.36f) else SoundoColors.primary,
-                                contentColor = SoundoColors.textPrimary,
+                                containerColor = SoundoColors.primary,
+                                contentColor = SoundoColors.onPrimary,
                                 disabledContainerColor = SoundoColors.disabledContainer,
                                 disabledContentColor = SoundoColors.disabledContent,
                             ),
@@ -295,10 +296,7 @@ fun SoundoProDialog(
                             }
                         }
                     }
-                    Spacer(Modifier.height(2.dp))
-                    Text(stringResource(R.string.pro_legal_placeholder),
-                        style = SoundoTypography.meta.copy(lineHeight = 14.sp), color = SoundoColors.textMuted,
-                        modifier = Modifier.fillMaxWidth().testTag("pro_legal_placeholder"))
+                    }
                 }
             }
         }

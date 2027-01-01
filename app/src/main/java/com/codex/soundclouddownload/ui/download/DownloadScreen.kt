@@ -565,7 +565,7 @@ internal fun DownloadScreen(
     val density = LocalDensity.current
     val introSlidePx = remember(density) { with(density) { 24.dp.roundToPx() } }
     val resultsSlidePx = remember(density) { with(density) { 18.dp.roundToPx() } }
-    val bottomPadding = if (currentTrackState.currentTrack != null) 104.dp else SoundoSpacing.xxl
+    val bottomPadding = SoundoSpacing.s
 
     val networkNeedsSetup = currentNetworkProfileId != null && (networkTestAtMs == null ||
         networkTestProfileId.isNullOrBlank() ||
