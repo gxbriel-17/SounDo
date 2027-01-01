@@ -172,7 +172,7 @@ fun SoundoProDialog(
                     (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.PAYMENT_RECONCILIATION_REQUIRED ||
                     (status as? ProLicenseStatus.Error)?.reason == ProPaymentNotice.LICENSE_REJECTED
                 Column(
-                    Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding()
+                    Modifier.fillMaxWidth().navigationBarsPadding()
                         .verticalScroll(rememberScrollState()).padding(horizontal = SoundoSpacing.xl, vertical = SoundoSpacing.s),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -295,10 +295,7 @@ fun SoundoProDialog(
                             }
                         }
                     }
-                    Spacer(Modifier.height(2.dp))
-                    Text(stringResource(R.string.pro_legal_placeholder),
-                        style = SoundoTypography.meta.copy(lineHeight = 14.sp), color = SoundoColors.textMuted,
-                        modifier = Modifier.fillMaxWidth().testTag("pro_legal_placeholder"))
+                    Spacer(Modifier.height(SoundoSpacing.xs))
                 }
             }
         }
