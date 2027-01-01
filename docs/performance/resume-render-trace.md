@@ -63,3 +63,11 @@ JOIN thread t ON tt.utid = t.utid JOIN process p ON p.upid = t.upid
 WHERE p.name = 'com.gxbriel.soundo' AND s.dur > 1000000
 GROUP BY 1, 2 ORDER BY max_ms DESC LIMIT 30;
 ```
+
+## Cold Library entry on the physical device, 2026-12-31
+
+Follow-up used the same Android 14 / API 34 TrebleDroid phone, 1080×2408 at 60 Hz, canonical signed `com.gxbriel.soundo` v1.2 / versionCode 3, and the existing library of 409 tracks. The app task was recreated without clearing app data. APA/Perfetto markers on the first Home → Library transition measured `SounDo:LibraryMeasure` at 76.38 ms and its `LazyColumn` at 74.04 ms. The hero header reached 1.94 ms. Model merge reached 0.78 ms, small-list projection 0.21 ms, and the existing background filter/sort trace 1.73 ms. This localizes most of the measured first-entry work to the initial list layout/composition. It does not identify an individual row or prove that a specific child caused the full interval.
+
+A small Library UI correction removes the second copy of the track count during an unfiltered All or Downloads view. The result count remains visible during text search and in the Device source, where it can differ from the total. A physical screenshot confirmed the default view shows one count, and a search for `Nakama` still showed two filtered results.
+
+The matched cold-entry capture after that UI correction measured `SounDo:LibraryMeasure` at 75.95 ms and `SounDo:LibraryListMeasure` at 73.69 ms. This difference is within trace variation and does not demonstrate a performance improvement. The visible duplication is fixed, while the cold Library frame remains a separate performance follow-up. No emulator was used. Raw traces remain local under `G:\AndroidDev\Tools\SounDoTraces`.

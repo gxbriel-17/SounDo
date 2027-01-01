@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
+import com.gxbriel.soundo.ui.measureTrace
 
 internal enum class AppTab { Download, Library }
 internal enum class PlayerPresentationState { COLLAPSED, EXPANDED }
@@ -69,6 +70,7 @@ internal fun TabScopedBackHandler(
 internal fun TabSlot(
     activeState: State<Boolean>,
     compositingStrategy: CompositingStrategy = CompositingStrategy.Auto,
+    traceMeasureSection: String? = null,
     content: @Composable () -> Unit,
 ) {
     val transition = updateTransition(activeState.value, label = "tabSlotTransition")
@@ -97,6 +99,7 @@ internal fun TabSlot(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(traceMeasureSection?.let { Modifier.measureTrace(it) } ?: Modifier)
                 .then(slotModifier)
                 .then(if (targetActive) Modifier else Modifier.clearAndSetSemantics {}),
         ) {

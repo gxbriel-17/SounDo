@@ -518,6 +518,7 @@ internal fun SoundoAppRoot(
                     TabSlot(
                         activeState = isDownloadActive,
                         compositingStrategy = tabCompositingStrategy,
+                        traceMeasureSection = "SounDo:HomeMeasure",
                     ) {
                         DownloadScreen(
                             permissionActionViewModel = permissionActionViewModel,
@@ -534,6 +535,7 @@ internal fun SoundoAppRoot(
                         TabSlot(
                             activeState = isLibraryActive,
                             compositingStrategy = tabCompositingStrategy,
+                            traceMeasureSection = "SounDo:LibraryMeasure",
                         ) {
                             LibraryScreen(
                                 onOpenUnfinishedDownload = { id ->
