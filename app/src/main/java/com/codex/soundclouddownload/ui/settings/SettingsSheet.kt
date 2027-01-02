@@ -90,6 +90,8 @@ internal enum class AppThemeMode { Dark, Light, Mint }
 internal fun SettingsSheet(
     language: String,
     themeMode: AppThemeMode,
+    performanceMode: Boolean,
+    onPerformanceModeChange: (Boolean) -> Unit,
     isProActive: Boolean,
     audioAccessGranted: Boolean,
     downloadStorageGranted: Boolean,
@@ -102,7 +104,6 @@ internal fun SettingsSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val showLastTrackOnStart by SettingsRepository.showLastTrackOnStart(context).collectAsState(initial = true)
-    val performanceMode by SettingsRepository.performanceMode(context).collectAsState(initial = false)
     val networkTestAtMs by SettingsRepository.networkTestAtMs(context).collectAsState(initial = null)
     var showDeleteAudioDialog by remember { mutableStateOf(false) }
     var deleteInProgress by remember { mutableStateOf(false) }
@@ -238,9 +239,7 @@ internal fun SettingsSheet(
                     subtitle = stringResource(R.string.performance_mode_subtitle),
                     tag = "settings_performance_mode",
                     checked = performanceMode,
-                    onCheckedChange = { enabled ->
-                        scope.launch { SettingsRepository.setPerformanceMode(context, enabled) }
-                    },
+                    onCheckedChange = onPerformanceModeChange,
                 )
             }
 

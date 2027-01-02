@@ -1220,268 +1220,62 @@ fun SoundoTrackResultCard(
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val artworkImageLoader = rememberSoundoArtworkImageLoader(metadata.thumbnailUrl)
     val context = LocalContext.current
-    val artworkSizePx = with(LocalDensity.current) { 200.dp.roundToPx() }
-    val artworkRequest = remember(metadata.thumbnailUrl, artworkSizePx) {
-        stableSoundoArtworkRequest(
-            context = context,
-            url = metadata.thumbnailUrl,
-            contextName = "search_result",
-            targetSizePx = artworkSizePx,
-        )
+    val sizePx = with(LocalDensity.current) { 64.dp.roundToPx() }
+    val loader = rememberSoundoArtworkImageLoader(metadata.thumbnailUrl)
+    val artwork = remember(metadata.thumbnailUrl, sizePx) {
+        stableSoundoArtworkRequest(context, metadata.thumbnailUrl, "search_result", sizePx)
     }
-
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(SoundoRadius.medium),
         color = SoundoColors.surface,
+        border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            if (onDismiss != null) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(SoundoSpacing.xs)
-                        .size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.close),
-                        tint = SoundoColors.textSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
+        Column(Modifier.padding(SoundoSpacing.m), verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s)) {
+                Box(Modifier.size(64.dp).clip(RoundedCornerShape(SoundoRadius.small))
+                    .background(SoundoColors.surfaceElevated), contentAlignment = Alignment.Center) {
+                    if (artwork != null) {
+                        AsyncImage(artwork, null, imageLoader = loader, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    } else Icon(Icons.Rounded.MusicNote, null, tint = SoundoColors.primary)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(metadata.title, style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(metadata.artist ?: stringResource(R.string.unknown_artist), style = SoundoTypography.bodySmall,
+                        color = SoundoColors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (onDismiss != null) IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.close), tint = SoundoColors.textSecondary)
                 }
             }
-            Column(
-                modifier = Modifier.padding(SoundoSpacing.xl),
-                verticalArrangement = Arrangement.spacedBy(SoundoSpacing.l),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // в”Ђв”Ђ Artwork в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-                val artworkSize = 200.dp
-                Box(
-                    modifier = Modifier
-                        .size(artworkSize)
-                        .clip(RoundedCornerShape(SoundoRadius.artwork))
-                        .background(SoundoColors.surfaceElevated),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (artworkRequest != null) {
-                        AsyncImage(
-                            model = artworkRequest,
-                            imageLoader = artworkImageLoader,
-                            contentDescription = stringResource(R.string.cover),
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = SoundoColors.primary,
-                            modifier = Modifier.size(64.dp),
-                        )
-                    }
-                }
-
-                // в”Ђв”Ђ Title / Artist / Duration в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = metadata.title,
-                        style = SoundoTypography.sectionTitle,
-                        color = SoundoColors.textPrimary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = metadata.artist ?: stringResource(R.string.unknown_artist),
-                        style = SoundoTypography.body,
-                        color = SoundoColors.textSecondary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (metadata.durationSeconds > 0) {
-                        Text(
-                            text = formatDuration(metadata.durationSeconds.toLong()),
-                            style = SoundoTypography.caption,
-                            color = SoundoColors.textMuted,
-                        )
-                    }
-                }
-
-                // в”Ђв”Ђ CTA Area (download / progress / success) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-                AnimatedContent(
-                    targetState = when {
-                        downloadedResult != null -> "success"
-                        isDownloading -> "downloading"
-                        else -> "idle"
-                    },
-                    transitionSpec = {
-                        (fadeIn(tween(200)) + slideInVertically { it / 4 }) togetherWith fadeOut(tween(150))
-                    },
-                    label = "ctaState",
-                    modifier = Modifier.fillMaxWidth(),
-                ) { state ->
-                    when (state) {
-                        "success" -> {
-                            val result = downloadedResult ?: return@AnimatedContent
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(SoundoColors.successContainer),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = SoundoColors.success,
-                                        modifier = Modifier.size(28.dp),
-                                    )
-                                }
-                                Text(
-                                    text = stringResource(R.string.downloaded),
-                                    style = SoundoTypography.cardTitle,
-                                    color = SoundoColors.success,
-                                )
-                                Text(
-                                    text = result.displayName,
-                                    style = SoundoTypography.bodySmall,
-                                    color = SoundoColors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
-                                ) {
-                                    SoundoSecondaryButton(
-                                        text = stringResource(R.string.play),
-                                        onClick = { onPlay?.invoke() ?: onOpen(result.uri) },
-                                        modifier = Modifier.weight(1f),
-                                        icon = Icons.Rounded.PlayArrow,
-                                    )
-                                    SoundoSecondaryButton(
-                                        text = if (isFavorite) stringResource(R.string.in_favorites) else stringResource(R.string.add_to_favorites),
-                                        onClick = { onToggleFavorite?.invoke() },
-                                        modifier = Modifier.weight(1f),
-                                        icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                        iconTint = if (isFavorite) Color(0xFFFF4081) else null,
-                                        textColor = if (isFavorite) Color(0xFFFF4081) else null,
-                                    )
-                                }
-                            }
-                        }
-                        "downloading" -> {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    val pct = downloadProgress.percent
-                                    Text(
-                                        text = if (pct != null) "${pct.toInt()}%" else "\u2026",
-                                        style = SoundoTypography.sectionTitle,
-                                        color = SoundoColors.textPrimary,
-                                    )
-                                    TextButton(onClick = onCancel) {
-                                        Text(
-                                            text = stringResource(R.string.cancel),
-                                            style = SoundoTypography.body,
-                                            color = SoundoColors.textSecondary,
-                                        )
-                                    }
-                                }
-                                LinearProgressIndicator(
-                                    progress = { (downloadProgress.percent?.div(100f)) ?: 0f },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(4.dp)),
-                                    color = SoundoColors.primary,
-                                    trackColor = SoundoColors.surfaceElevated,
-                                )
-                                Text(
-                                    text = localizedDownloadProgressText(downloadProgress),
-                                    style = SoundoTypography.bodySmall,
-                                    color = SoundoColors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                val transferDetails = buildList {
-                                    downloadProgress.speedBytesPerSec
-                                        ?.takeIf { it > 0L }
-                                        ?.let { add(stringResource(R.string.transfer_speed, formatBytes(it))) }
-                                    downloadProgress.etaSeconds
-                                        ?.takeIf { it >= 0L }
-                                        ?.let { add(stringResource(R.string.transfer_remaining, formatEta(it))) }
-                                }.joinToString("  \u2022  ")
-                                if (transferDetails.isNotBlank()) {
-                                    Text(
-                                        text = transferDetails,
-                                        style = SoundoTypography.bodySmall,
-                                        color = SoundoColors.textMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                        else -> {
-                            SoundoPrimaryButton(
-                                text = stringResource(R.string.download),
-                                onClick = onDownload,
-                                icon = Icons.Rounded.Download,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+            val original = Uri.parse(metadata.webpageUrl ?: metadata.originalUrl)
+            Row(horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { onOpen(original) }) { Text(stringResource(R.string.open)) }
+                TextButton(onClick = { onShare(original) }) { Text(stringResource(R.string.share)) }
+                Spacer(Modifier.weight(1f))
+                when {
+                    isDownloading -> IconButton(onClick = onCancel) { Icon(Icons.Rounded.Close, stringResource(R.string.cancel_download)) }
+                    downloadedResult != null -> {
+                        if (onPlay != null) IconButton(onClick = onPlay) { Icon(Icons.Rounded.PlayArrow, stringResource(R.string.play)) }
+                        if (onToggleFavorite != null) TextButton(onClick = onToggleFavorite) {
+                            Text(stringResource(if (isFavorite) R.string.in_favorites else R.string.add_to_favorites))
                         }
                     }
+                    else -> IconButton(onClick = onDownload) { Icon(Icons.Rounded.Download, stringResource(R.string.download), tint = SoundoColors.primary) }
                 }
-
-                // в”Ђв”Ђ Format Selector (only if not downloaded) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-                if (downloadedResult == null && !isDownloading && formats.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.formats_title),
-                            style = SoundoTypography.caption.copy(fontWeight = FontWeight.SemiBold),
-                            color = SoundoColors.textSecondary,
-                        )
-                        formats.take(4).forEachIndexed { idx, fmt ->
-                            SoundoFormatRow(
-                                format = fmt,
-                                selected = idx == selectedFormatIndex,
-                                onClick = { onFormatSelect(idx) },
-                                compact = formats.size == 1,
-                            )
-                        }
-                    }
-                }
+            }
+            if (isDownloading) {
+                LinearProgressIndicator(
+                    progress = { ((downloadProgress.percent ?: 0) / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(), color = SoundoColors.primary,
+                )
             }
         }
     }
 }
 
-// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-// Compact Background Download Banner (shown above search results when minimized)
-// в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
 @Composable
 fun SoundoBackgroundDownloadBanner(
     tasks: List<DownloadTask>,

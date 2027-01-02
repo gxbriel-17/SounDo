@@ -23,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -50,6 +51,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
@@ -65,6 +68,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -194,6 +199,7 @@ internal fun DownloadScreen(
     val activity = context as? Activity
     val view = LocalView.current
     val scope = DownloadWorkScope.scope
+    var quickDownloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val searchScope = rememberCoroutineScope()
     val searchState = remember { DownloadSearchResultsState() }
     DisposableEffect(searchScope) {
@@ -876,7 +882,7 @@ internal fun DownloadScreen(
                         }
                     }
                 }
-        if ((isResolving || searchResults.isNotEmpty()) && providerOutcomes.isNotEmpty() && metadata == null && playlistQueue == null) {
+        if (providerOutcomes.isNotEmpty() && metadata == null && playlistQueue == null) {
             item(key = "provider_status_strip", contentType = "provider_status_strip") {
                 SearchProviderStatusStrip(outcomes = providerOutcomes)
             }
@@ -918,6 +924,11 @@ internal fun DownloadScreen(
                     onSelectSourceOption = { idx -> selectedOptionIndex = idx },
                     isDownloading = quickKeys.any(quickQueueIds::contains),
                     isDownloaded = SingleDownloadState.completedSingleDownload(quickKeys) != null,
+                    progress = if (quickKeys.any(quickQueueIds::contains)) progressState.value.percent else null,
+                    onCancelDownload = {
+                        SoundCloudDownloadEngine.cancelDownload()
+                        quickDownloadJob?.cancel()
+                    },
                     onClick = {
                         scope.launch {
                             isResolving = true
@@ -942,7 +953,7 @@ internal fun DownloadScreen(
                     },
                     onDownloadClick = {
                         if (quickKeys.any(quickQueueIds::contains) || SingleDownloadState.completedSingleDownload(quickKeys) != null || isDownloading) return@SearchResultItem
-                        scope.launch {
+                        quickDownloadJob = scope.launch {
                             if (!requireDownloadPermission(PendingPermissionDownloadAction.create(
                                     type = PermissionDownloadActionType.QUICK_TRACK,
                                     url = activeResult.canonicalUrl,
@@ -1251,49 +1262,54 @@ private fun searchSourceColor(source: SearchSource): Color = when (source) {
 }
 
 @Composable
-private fun SearchProviderStatusStrip(
-    outcomes: Map<SearchSource, ProviderSearchOutcome>,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .testTag("search_provider_status_strip"),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun SearchProviderStatusStrip(outcomes: Map<SearchSource, ProviderSearchOutcome>) {
+    var expanded by remember { mutableStateOf(false) }
+    val searching = outcomes.values.count { it.status == ProviderStatus.SEARCHING }
+    val unavailable = outcomes.values.count {
+        it.status in setOf(ProviderStatus.TIMEOUT, ProviderStatus.RATE_LIMITED, ProviderStatus.FAILED)
+    }
+    Column(
+        Modifier.fillMaxWidth().testTag("search_provider_status_strip"),
+        verticalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
     ) {
-        outcomes.values.forEach { outcome ->
-            val accent = searchSourceColor(outcome.source)
-            val statusColor = when (outcome.status) {
-                ProviderStatus.SUCCESS -> accent
-                ProviderStatus.SEARCHING -> SoundoColors.textSecondary
-                ProviderStatus.EMPTY -> SoundoColors.textMuted
-                ProviderStatus.TIMEOUT, ProviderStatus.RATE_LIMITED, ProviderStatus.FAILED -> SoundoColors.error
-                ProviderStatus.DISABLED, ProviderStatus.CANCELLED -> SoundoColors.textMuted
-            }
-            val suffix = when (outcome.status) {
-                ProviderStatus.SEARCHING -> "…"
-                ProviderStatus.SUCCESS -> outcome.results.size.toString()
-                ProviderStatus.EMPTY -> "0"
-                ProviderStatus.TIMEOUT -> "⏱"
-                ProviderStatus.RATE_LIMITED -> "429"
-                ProviderStatus.FAILED -> "!"
-                ProviderStatus.DISABLED, ProviderStatus.CANCELLED -> "–"
-            }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = statusColor.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.25f)),
-            ) {
+        TextButton(onClick = { expanded = !expanded }) {
+            Text(
+                when {
+                    searching > 0 -> stringResource(R.string.search_status_searching)
+                    unavailable > 0 -> stringResource(R.string.search_status_partial)
+                    else -> stringResource(R.string.search_status_sources)
+                },
+                style = SoundoTypography.caption,
+                color = SoundoColors.textSecondary,
+            )
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = SoundoColors.textSecondary)
+        }
+        if (expanded) {
+            outcomes.values.forEach { outcome ->
+                val status = when (outcome.status) {
+                    ProviderStatus.SEARCHING -> R.string.search_status_searching
+                    ProviderStatus.SUCCESS -> R.string.search_status_responded
+                    ProviderStatus.EMPTY -> R.string.search_status_empty
+                    ProviderStatus.TIMEOUT, ProviderStatus.RATE_LIMITED, ProviderStatus.FAILED -> R.string.search_status_unavailable
+                    ProviderStatus.DISABLED, ProviderStatus.CANCELLED -> R.string.search_status_inactive
+                }
                 Text(
-                    text = "${searchSourceLabel(outcome.source)} $suffix",
-                    style = SoundoTypography.meta.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
-                    color = statusColor,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    "${searchSourceName(outcome.source)} · ${stringResource(status)}",
+                    style = SoundoTypography.caption,
+                    color = SoundoColors.textSecondary,
                 )
             }
         }
     }
+}
+
+private fun searchSourceName(source: SearchSource): String = when (source) {
+    SearchSource.MUZOFOND -> "Muzofond"
+    SearchSource.LMUSIC -> "Lmusic"
+    SearchSource.ZVYKI -> "Zvyki"
+    SearchSource.HITMO -> "Hitmo"
+    SearchSource.RUTUBE -> "Rutube"
+    SearchSource.SOUNDCLOUD -> "SoundCloud"
 }
 
 @Composable
@@ -1304,173 +1320,100 @@ private fun SearchResultItem(
     onSelectSourceOption: (Int) -> Unit = {},
     isDownloading: Boolean = false,
     isDownloaded: Boolean = false,
+    progress: Int? = null,
+    onCancelDownload: () -> Unit = {},
     onClick: () -> Unit,
     onDownloadClick: () -> Unit,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val targetSizePx = remember(density) { with(density) { 48.dp.roundToPx() } }
-    val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
-    val artworkRequest = remember(result.artworkUrl, targetSizePx) {
-        stableSoundoArtworkRequest(
-            context = context,
-            url = result.artworkUrl,
-            contextName = "search_item",
-            targetSizePx = targetSizePx,
-        )
-    }
-
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(SoundoRadius.small),
-        color = SoundoColors.surface,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = SoundoSpacing.m, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.m),
+    var sourcesExpanded by remember(result.id) { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val artworkSize = if (maxWidth < 340.dp || density.fontScale > 1.2f) 48.dp else 64.dp
+        val targetSizePx = with(density) { artworkSize.roundToPx() }
+        val imageLoader = remember { SoundoArtworkImageLoaders.get(context) }
+        val artworkRequest = remember(result.artworkUrl, targetSizePx) {
+            stableSoundoArtworkRequest(context, result.artworkUrl, "search_item", targetSizePx)
+        }
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(SoundoRadius.medium),
+            color = SoundoColors.surface,
+            border = BorderStroke(1.dp, SoundoColors.outlineSubtle),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(SoundoRadius.small))
-                    .background(SoundoColors.surfaceElevated),
-                contentAlignment = Alignment.Center,
+            Row(
+                Modifier.fillMaxWidth().padding(SoundoSpacing.m),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.s),
             ) {
-                if (artworkRequest != null) {
-                    AsyncImage(
-                        model = artworkRequest,
-                        imageLoader = imageLoader,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        tint = SoundoColors.primary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = result.title,
-                    style = SoundoTypography.cardTitle,
-                    color = SoundoColors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs),
+                Box(
+                    Modifier.size(artworkSize).clip(RoundedCornerShape(SoundoRadius.small))
+                        .background(SoundoColors.surfaceElevated),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    val displayedOptions = if (sourceOptions.size > 1) {
-                        sourceOptions
+                    if (artworkRequest != null) {
+                        AsyncImage(artworkRequest, null, imageLoader = imageLoader,
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     } else {
-                        listOf(
-                            com.gxbriel.soundo.backend.TrackSourceOption(
-                                id = result.id,
-                                source = result.source,
-                                canonicalUrl = result.canonicalUrl,
-                                durationMs = result.durationMs,
-                                artworkUrl = result.artworkUrl,
-                                bitrateKbps = result.bitrateKbps,
-                            ),
-                        )
+                        Icon(Icons.Rounded.MusicNote, null, tint = SoundoColors.primary, modifier = Modifier.size(24.dp))
                     }
-                    displayedOptions.forEachIndexed { idx, option ->
-                        val isSelected = idx == selectedOptionIndex || displayedOptions.size == 1
-                        val optColor = searchSourceColor(option.source)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(optColor.copy(alpha = if (isSelected) 0.22f else 0.08f))
-                                .then(
-                                    if (displayedOptions.size > 1 && isSelected) {
-                                        Modifier.border(1.dp, optColor.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .then(
-                                    if (displayedOptions.size > 1) {
-                                        Modifier.clickable { onSelectSourceOption(idx) }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                        ) {
-                            Text(
-                                text = searchSourceLabel(option.source),
-                                style = SoundoTypography.meta.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                ),
-                                color = if (isSelected) optColor else optColor.copy(alpha = 0.65f),
-                            )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(result.title, style = SoundoTypography.cardTitle, color = SoundoColors.textPrimary,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(result.artist, style = SoundoTypography.bodySmall, color = SoundoColors.textSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SoundoSpacing.xs)) {
+                        Box {
+                            if (sourceOptions.size > 1) {
+                                TextButton(onClick = { sourcesExpanded = true },
+                                    contentPadding = PaddingValues(0.dp)) {
+                                    Text(searchSourceName(result.source), style = SoundoTypography.caption,
+                                        color = SoundoColors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Icon(Icons.Rounded.ArrowDropDown, null, modifier = Modifier.size(16.dp), tint = SoundoColors.primary)
+                                }
+                                DropdownMenu(expanded = sourcesExpanded, onDismissRequest = { sourcesExpanded = false }) {
+                                    sourceOptions.forEachIndexed { index, option ->
+                                        DropdownMenuItem(
+                                            text = { Text(searchSourceName(option.source)) },
+                                            onClick = { onSelectSourceOption(index); sourcesExpanded = false },
+                                            leadingIcon = if (index == selectedOptionIndex) {
+                                                { Icon(Icons.Rounded.Check, null) }
+                                            } else null,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(searchSourceName(result.source), style = SoundoTypography.caption,
+                                    color = SoundoColors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (result.durationMs != null && result.durationMs > 0 && this@BoxWithConstraints.maxWidth >= 320.dp) {
+                            Text("·", style = SoundoTypography.caption, color = SoundoColors.textMuted)
+                            Text(formatDuration(result.durationMs / 1000), style = SoundoTypography.caption,
+                                color = SoundoColors.textMuted, maxLines = 1)
                         }
                     }
-                    Text(
-                        text = result.artist,
-                        style = SoundoTypography.caption,
-                        color = SoundoColors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (result.durationMs != null && result.durationMs > 0) {
-                        Text(
-                            text = "\u00B7",
-                            style = SoundoTypography.caption,
-                            color = SoundoColors.textMuted,
-                        )
-                        Text(
-                            text = formatDuration(result.durationMs / 1000),
-                            style = SoundoTypography.meta,
-                            color = SoundoColors.textMuted,
-                        )
-                    }
                 }
-            }
-
-            IconButton(
-                onClick = onDownloadClick,
-                enabled = !isDownloading,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(if (isDownloaded) Color(0xFF51CF66).copy(alpha = 0.16f) else SoundoColors.primary.copy(alpha = 0.12f)),
-            ) {
-                if (isDownloading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = SoundoColors.primary,
-                    )
-                } else if (isDownloaded) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = stringResource(R.string.download_ready),
-                        tint = Color(0xFF51CF66),
-                        modifier = Modifier.size(20.dp),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = stringResource(R.string.download),
-                        tint = SoundoColors.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
+                IconButton(
+                    onClick = { if (isDownloading) onCancelDownload() else if (!isDownloaded) onDownloadClick() },
+                    modifier = Modifier.size(48.dp).clip(CircleShape)
+                        .background(SoundoColors.primary.copy(alpha = if (isDownloaded) 0.06f else 0.14f)),
+                ) {
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            progress = { ((progress ?: 0) / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.size(36.dp), strokeWidth = 2.dp, color = SoundoColors.primary,
+                        )
+                        Icon(Icons.Rounded.Close, stringResource(R.string.cancel_download),
+                            tint = SoundoColors.primary, modifier = Modifier.size(20.dp))
+                    } else {
+                        Icon(if (isDownloaded) Icons.Rounded.Check else Icons.Rounded.Download,
+                            stringResource(if (isDownloaded) R.string.download_ready else R.string.download),
+                            tint = SoundoColors.primary, modifier = Modifier.size(24.dp))
+                    }
                 }
             }
         }
