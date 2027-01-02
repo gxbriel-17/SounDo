@@ -468,4 +468,11 @@
     <string name="settings_permission_notifications">Уведомления о загрузке</string>
     <string name="favorites_empty_hint">Добавленные в избранное треки появятся здесь.</string>
     <string name="library_search_short_placeholder">Название или исполнитель</string>
+    <string name="search_status_sources">Источники</string>
+    <string name="search_status_searching">Ищем в источниках</string>
+    <string name="search_status_partial">Некоторые источники не ответили</string>
+    <string name="search_status_responded">Источник отвечает</string>
+    <string name="search_status_empty">Результатов нет</string>
+    <string name="search_status_unavailable">Источник временно недоступен</string>
+    <string name="search_status_inactive">Источник неактивен</string>
 </resources>

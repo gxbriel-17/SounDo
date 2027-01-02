@@ -466,4 +466,11 @@
     <string name="settings_permission_notifications">Download notifications</string>
     <string name="favorites_empty_hint">Tracks you add to favorites will appear here.</string>
     <string name="library_search_short_placeholder">Title or artist</string>
+    <string name="search_status_sources">Sources</string>
+    <string name="search_status_searching">Searching sources</string>
+    <string name="search_status_partial">Some sources did not respond</string>
+    <string name="search_status_responded">Source responded</string>
+    <string name="search_status_empty">No results</string>
+    <string name="search_status_unavailable">Source temporarily unavailable</string>
+    <string name="search_status_inactive">Source inactive</string>
 </resources>

@@ -95,7 +95,8 @@ internal fun SoundoAppRoot(
     val performanceModeFlow = remember(context) { SettingsRepository.performanceMode(context) }
     val languageState = languageFlow.collectAsStateWithLifecycle(initialValue = null)
     val persistedThemeState = themeFlow.collectAsStateWithLifecycle(initialValue = null)
-    val performanceMode by performanceModeFlow.collectAsStateWithLifecycle(initialValue = false)
+    val performanceModeState = performanceModeFlow.collectAsStateWithLifecycle(initialValue = null)
+    val performanceMode = performanceModeState.value ?: true
     val visualEffectsPolicy = remember(performanceMode) {
         com.gxbriel.soundo.ui.theme.VisualEffectsPolicy(performanceMode = performanceMode)
     }
@@ -589,6 +590,8 @@ internal fun SoundoAppRoot(
             SettingsSheet(
                 language = language,
                 themeMode = themeMode,
+                performanceMode = performanceMode,
+                onPerformanceModeChange = { enabled -> proScope.launch { SettingsRepository.setPerformanceMode(context, enabled) } },
                 isProActive = isProActive,
                 audioAccessGranted = audioLibraryPermissionGranted,
                 downloadStorageGranted = downloadStoragePermissionGranted,
